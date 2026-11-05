@@ -1,7 +1,7 @@
 import os
 from functools import cached_property
 from pathlib import Path
-from typing import Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard
 
 import numpy as np
 
@@ -180,10 +180,8 @@ class SentencePieceTokenizer(Tokenizer):
 
         # reload tokenizer
         assert os.path.isfile(model_path), model_path
-        # SentencePiece is optional and conditionally imported, so narrow its dynamic result to this local protocol.
-        self._model: _SentencePieceModel = cast(
-            _SentencePieceModel,
-            SentencePieceProcessor(model_file=model_path if isinstance(model_path, str) else model_path.as_posix()),
+        self._model: _SentencePieceModel = SentencePieceProcessor(
+            model_file=model_path if isinstance(model_path, str) else model_path.as_posix()
         )
 
         assert self._model.vocab_size() == self._model.get_piece_size()
