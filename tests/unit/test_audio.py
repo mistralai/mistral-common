@@ -8,7 +8,7 @@ from mistral_common.audio import hertz_to_mel, mel_filter_bank, mel_to_hertz
     ("num_frequency_bins", "num_mel_bins", "min_frequency", "max_frequency", "match"),
     [
         (1, 128, 0.0, 8_000.0, r"Require num_frequency_bins: 1 >= 2"),
-        (201, 128, 8_000.0, 0.0, r"Require min_frequency: 8000\.0 <= max_frequency: 0\.0"),
+        (201, 128, 8_000.0, 0.0, r"Require finite min_frequency: 8000\.0 < max_frequency: 0\.0"),
         # 1 + 64 // 2 frequency bins (64-sample window) are too few for 128 mel bins
         (33, 128, 0.0, 8_000.0, r"At least one mel filter has all zero values\..*\(128\).*\(33\)"),
     ],
@@ -104,3 +104,44 @@ def test_mel_filter_bank() -> None:
     )
     diff = np.abs(mel_filters.sum(0) - expected_array)
     assert (diff < 1e-5).all()
+
+
+def test_mel_filter_bank_returns_a_new_array() -> None:
+    filter_bank = mel_filter_bank(201, 128, 0.0, 8_000.0, 16_000)
+    expected = filter_bank.copy()
+    filter_bank *= 2
+
+    again = mel_filter_bank(201, 128, 0.0, 8_000.0, 16_000)
+    assert again is not filter_bank
+    np.testing.assert_array_equal(again, expected)
+
+
+@pytest.mark.parametrize(
+    ("num_mel_bins", "min_frequency", "max_frequency", "sampling_rate", "match"),
+    [
+        (0, 0.0, 8_000.0, 16_000, r"Require num_mel_bins: 0 >= 1"),
+        (128, 0.0, 8_000.0, 0, r"Require sampling_rate: 0 > 0"),
+        (128, 8_000.0, 8_000.0, 16_000, r"Require finite min_frequency: 8000\.0 < max_frequency: 8000\.0"),
+        (128, float("nan"), 8_000.0, 16_000, r"Require finite min_frequency: nan < max_frequency: 8000\.0"),
+        (128, 0.0, float("inf"), 16_000, r"Require finite min_frequency: 0\.0 < max_frequency: inf"),
+        (128, 0.0, 12_000.0, 16_000, r"all zero values\..* Or, \[0\.0, 12000\.0\] Hz goes beyond \[0, 8000\.0\] Hz\."),
+        (128, -1_000.0, 8_000.0, 16_000, r"all zero values\..* Or, \[-1000\.0, 8000\.0\] Hz goes beyond"),
+    ],
+    ids=["no_mel_bins", "zero_rate", "empty_range", "nan", "inf", "above_nyquist", "negative"],
+)
+def test_mel_filter_bank_rejects_degenerate_arguments(
+    num_mel_bins: int, min_frequency: float, max_frequency: float, sampling_rate: int, match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        mel_filter_bank(201, num_mel_bins, min_frequency, max_frequency, sampling_rate)
+
+
+@pytest.mark.parametrize("freq", [500.0, 2_000.0], ids=["linear_region", "log_region"])
+def test_mel_conversions_accept_0d_arrays(freq: float) -> None:
+    mel = hertz_to_mel(np.array(freq))
+    assert isinstance(mel, np.ndarray) and mel.shape == ()
+    assert mel == hertz_to_mel(freq)
+
+    hertz = mel_to_hertz(mel)
+    assert hertz.shape == ()
+    np.testing.assert_allclose(hertz, freq)
