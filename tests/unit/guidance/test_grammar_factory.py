@@ -1351,14 +1351,14 @@ def test_get_lark_from_jinja_json_schema_with_tools_forces_required(version: Tok
 
 
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
-def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVersion) -> None:
-    r"""An empty schema renders no JSON branch, so it must not force the `required` branch either."""
+def test_get_lark_from_jinja_empty_json_schema_forces_required(version: TokenizerVersion) -> None:
+    r"""An empty schema allows any JSON value, so with tools it forces the `required` branch like any other schema."""
     factory = _factory_for(version=version)
 
-    def render(json_schema: dict[str, Any] | None) -> str:
+    def render(mode: ToolChoiceEnum, json_schema: dict[str, Any] | None) -> str:
         return factory.get_lark_from_jinja(
             template=factory.select_jinja_template(),
-            mode=ToolChoiceEnum.auto,
+            mode=mode,
             tools=[ToolProvider.make(name="get_weather")],
             json_schema=json_schema,
             parallel_tool_calls=True,
@@ -1366,7 +1366,8 @@ def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVe
             force_tool_names=False,
         )
 
-    assert render(json_schema={}) == render(json_schema=None)
+    assert render(mode=ToolChoiceEnum.auto, json_schema={}) == render(mode=ToolChoiceEnum.required, json_schema={})
+    assert render(mode=ToolChoiceEnum.auto, json_schema={}) != render(mode=ToolChoiceEnum.auto, json_schema=None)
 
 
 @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])

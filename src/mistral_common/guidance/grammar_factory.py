@@ -423,8 +423,9 @@ class GrammarFactory:
                 ignored when mode is none.
             json_schema: Optional JSON schema additionally allowed by the grammar,
                 unioned with tool call and text alternatives. If `None`, no JSON
-                section is added. With tools and a mode other than `none`, the
-                `required` branch is rendered so plain text cannot replace the JSON
+                section is added; an empty schema `{}` allows any JSON value. With
+                tools and a mode other than `none`, the `required` branch is
+                rendered so plain text cannot replace the JSON
                 answer; think templates still allow text that does not start
                 like JSON before a tool call.
             parallel_tool_calls: If `True`, the grammar allows one or more tool
@@ -467,7 +468,7 @@ class GrammarFactory:
         if mode == _GrammarMode.required and not tools:
             raise ValueError(f"A forced tool call requires tools, please ensure to pass tools, got {tools=}.")
 
-        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema else None
+        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema is not None else None
         if json_schema_str is not None and tools and not json_only and mode == _GrammarMode.auto:
             # Free text before a tool call would also match the JSON answer and defeat the schema,
             # so the union with tools only allows JSON or tool calls.
