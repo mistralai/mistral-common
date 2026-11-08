@@ -1247,6 +1247,45 @@ def test_encode_speech_request_audio_resampled(tts_tokenizer: InstructTokenizerV
     assert np.allclose(tokenized.audios[0].audio_array, expected.audio_array, atol=1e-3)
 
 
+# At 24 kHz / 12.5 Hz one audio token covers 1920 samples; the +1 is the end-of-audio token.
+@pytest.mark.parametrize(
+    ("num_samples", "expected_num_audio_tokens"),
+    [
+        pytest.param(1, 2, id="one-sample"),
+        pytest.param(1_919, 2, id="stride-minus-one"),
+        pytest.param(1_920, 2, id="one-frame"),
+        pytest.param(1_921, 3, id="stride-plus-one"),
+        pytest.param(7 * 1_920, 8, id="7-frames"),
+        pytest.param(14 * 1_920, 15, id="14-frames"),
+        pytest.param(28 * 1_920, 29, id="28-frames"),
+        pytest.param(55 * 1_920, 56, id="55-frames"),
+        pytest.param(55 * 1_920 + 1, 57, id="55-frames-plus-one"),
+    ],
+)
+def test_encode_audio_for_speech_request_num_audio_tokens(
+    tts_tokenizer: InstructTokenizerV7, num_samples: int, expected_num_audio_tokens: int
+) -> None:
+    audio_encoder = tts_tokenizer.audio_encoder
+    assert isinstance(audio_encoder, AudioEncoder)
+    audio = Audio(audio_array=np.zeros(num_samples, dtype=np.float32), sampling_rate=24_000, format="wav")
+
+    encoding = audio_encoder.encode_audio_for_speech_request(audio=audio, voice=None)
+
+    expected = [audio_encoder.begin_audio_token] + [audio_encoder.audio_token] * expected_num_audio_tokens
+    assert encoding.tokens == expected
+
+
+def test_mistral_tokenizer_speech_request_exact_frame_multiple() -> None:
+    tokenizer = build_synthetic_v7_audio_tokenizer(profile=SYNTHETIC_V7_SPEECH)
+    audio = Audio(audio_array=np.zeros(7 * 1_920, dtype=np.float32), sampling_rate=24_000, format="wav")
+    request = SpeechRequest(input="hello", ref_audio=audio.to_base64("wav"))
+
+    tokenized = tokenizer.encode_speech_request(request)
+
+    AUDIO = tokenizer.instruct_tokenizer.tokenizer.get_special_token(SpecialTokens.audio.value)
+    assert tokenized.tokens.count(AUDIO) == 7 + 1
+
+
 PUBLIC_SPEECH_ERROR_CASES = (
     pytest.param(
         None,

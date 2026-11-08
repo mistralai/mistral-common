@@ -806,11 +806,11 @@ class AudioEncoder:
             audio_length: Number of audio samples.
 
         Returns:
-            Number of audio tokens (includes +1 for END_OUTPUT_AUDIO).
+            Number of audio tokens: one per started block of `raw_audio_length_per_tok` samples,
+            plus 1 for END_OUTPUT_AUDIO.
         """
-        return (
-            math.ceil((audio_length / self.audio_config.sampling_rate) * self.audio_config.frame_rate) + 1
-        )  # +1 for eoa (END_OUTPUT_AUDIO)
+        stride = self.audio_config.raw_audio_length_per_tok
+        return math.ceil(audio_length / stride) + 1  # +1 for eoa (END_OUTPUT_AUDIO)
 
     def encode_audio_for_speech_request(self, audio: Audio | None, voice: str | None) -> AudioEncoding:
         r"""Encode audio or voice preset into an AudioEncoding for speech synthesis.
