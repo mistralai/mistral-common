@@ -1,7 +1,11 @@
 import json
 from typing import Generic, Sequence, assert_never
 
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+)
 from mistral_common.protocol.instruct.chunk import (
     ContentChunk,
     TextChunk,
@@ -107,7 +111,6 @@ class InstructRequestNormalizer(
     """
 
     _system_prompt_in_begin: bool = False
-    _allow_tool_call_and_content: bool = False
     _chunk_join_str: str = _DEFAULT_JOIN_STR
     _msg_join_str: str = _DEFAULT_JOIN_STR
 
@@ -169,13 +172,14 @@ class InstructRequestNormalizer(
     def build_settings(self, request: ChatCompletionRequest) -> ModelSettings:
         r"""Build model settings from a chat completion request.
 
-        For pre-v15 normalizers, model settings are all `None`.
+        For pre-v15 normalizers, only the reasoning effort is carried over, so
+        that the validator can reject it for models that do not support it.
 
         Args:
             request: The chat completion request whose settings are built.
 
         Returns:
-            Returns `ModelSettings.none()`.
+            The model settings with the request's reasoning effort.
 
         Raises:
             InvalidRequestException: If a model settings builder is configured
@@ -185,7 +189,7 @@ class InstructRequestNormalizer(
             raise InvalidRequestException(
                 f"model_settings_builder should be None for {type(self).__name__}, got {self._model_settings_builder}"
             )
-        return ModelSettings.none()
+        return ModelSettings(reasoning_effort=request.reasoning_effort)
 
     def _build_instruct_request(
         self,
@@ -240,25 +244,36 @@ class InstructRequestNormalizer(
 
         Returns:
             The aggregated content as a string.
+
+        Raises:
+            InvalidSystemPromptException: If a system message contains non-text chunks.
+            InvalidToolMessageException: If a tool message contains non-text chunks.
         """
         assert message.role in (Roles.system, Roles.tool), message.role
         aggregated = self._aggregate_content_chunks([message])
-        assert isinstance(aggregated, str), f"Expected aggregated content to be str, got {type(aggregated).__name__}."
+        if not isinstance(aggregated, str):
+            invalid = sorted({type(chunk).__name__ for chunk in aggregated if not isinstance(chunk, TextChunk)})
+            if message.role == Roles.system:
+                raise InvalidSystemPromptException(f"Unexpected content chunk types in system message: {invalid}")
+            raise InvalidToolMessageException(f"Unexpected content chunk types in tool message: {invalid}")
         return aggregated
 
     def _aggregate_system_prompts(self, messages: list[UATS]) -> str | None:
         system_prompt: list[str] = []
 
         for message in messages:
-            if message.role == Roles.system and message.content:
-                system_prompt.append(self._aggregate_content_chunks_to_str_same_message(message))
+            if message.role == Roles.system:
+                if message.content is None:
+                    raise InvalidSystemPromptException("System prompt must have content")
+                if message.content:
+                    system_prompt.append(self._aggregate_content_chunks_to_str_same_message(message))
 
         return self._msg_join_str.join(system_prompt) if len(system_prompt) else None
 
     def _aggregate_tool_messages(self, messages: list[UATS], latest_call_ids: list[str]) -> list[ToolMessageType]:
         r"""Normalize tool messages without aggregation across messages.
 
-        Each tool message's content is JSON-normalized; chunk types are guaranteed by the validator.
+        Each tool message's content is flattened to a string and JSON-normalized.
 
         Returns:
             The tool messages with normalized content, one per input message.
@@ -266,10 +281,7 @@ class InstructRequestNormalizer(
         tool_messages: list[ToolMessageType] = []
         for message in messages:
             assert isinstance(message, self._tool_message_class), "Expected tool message"
-            content = self._aggregate_content_chunks([message])
-            assert isinstance(content, str), (
-                f"Unexpected content chunk types in tool message: {[type(c).__name__ for c in content]}"
-            )
+            content = self._aggregate_content_chunks_to_str_same_message(message)
             normalized_content = self._normalize_json_content(content)
 
             tool_messages.append(
@@ -294,14 +306,12 @@ class InstructRequestNormalizer(
         tool_calls: list[ToolCall] = []
         prefix: bool = False
         weight: float | None = None
+        is_finetuning: bool = False
 
         content = self._aggregate_content_chunks(messages)
 
         for message in messages:
             assert isinstance(message, self._assistant_message_class), "Expected assistant message"
-
-            if not self._allow_tool_call_and_content and (message.tool_calls and message.content):
-                raise ValueError("Tool calls and content cannot be used together in the same message.")
 
             if message.tool_calls:
                 for tool_call in message.tool_calls:
@@ -311,17 +321,19 @@ class InstructRequestNormalizer(
             prefix |= message.prefix
 
             if isinstance(message, FinetuningAssistantMessage):
+                is_finetuning = True
                 if weight is not None:
                     assert weight == message.weight, (
                         "Expected weights of aggregated FinetuningAssistantMessage to be equal"
                     )
                 weight = message.weight
 
-        aggregated_message = self._assistant_message_class(
+        aggregated_message = (FinetuningAssistantMessage if is_finetuning else self._assistant_message_class)(
             content=content,
             tool_calls=tool_calls or None,
             prefix=prefix,
         )
+        assert isinstance(aggregated_message, self._assistant_message_class), "Expected assistant message"
 
         if weight is not None and hasattr(aggregated_message, "weight"):
             aggregated_message.weight = weight
@@ -339,8 +351,12 @@ class InstructRequestNormalizer(
             return [self._aggregate_assistant_messages(messages)]
         elif role == Roles.user:
             return [self._aggregate_user_messages(messages)]
-        else:  # System messages are ignored
+        elif role == Roles.system:
             return self._aggregate_system_messages(messages)
+        elif role is None and len(messages) == 0:
+            return []
+        else:
+            raise InvalidRequestException(f"Unsupported message type {type(messages[0])}")
 
     def _aggregate_messages(self, messages: list[UATS]) -> list[UATS]:
         aggregated_messages: list[UATS] = []
@@ -377,9 +393,11 @@ class InstructRequestNormalizer(
         aggregated_messages.extend(self._aggregate_role(messages_to_aggregate, current_role, latest_call_ids))
 
         # If the first message is not a user message, or we didn't aggregate
-        # anything (all system messages) for example, add an empty user message
-        if len(aggregated_messages) == 0 or (
-            not self._system_prompt_in_begin and aggregated_messages[0].role != Roles.user
+        # anything (all system messages) for example, add an empty user message.
+        # An empty conversation stays empty so that the validator rejects it.
+        if messages and (
+            len(aggregated_messages) == 0
+            or (not self._system_prompt_in_begin and aggregated_messages[0].role != Roles.user)
         ):
             aggregated_messages.insert(0, self._user_message_class(content=""))
 
@@ -390,17 +408,12 @@ class InstructRequestNormalizer(
 
         Aggregates system prompts into a single `system_prompt` string, merges
         consecutive same-role messages, and normalizes tool call arguments.
-        Requires model settings to be empty for this normalizer version.
 
         Args:
             request: The chat completion request to convert.
 
         Returns:
             The converted instruct request, ready for tokenization.
-
-        Raises:
-            InvalidRequestException: If the request carries model settings that
-                this normalizer version does not support.
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage, AssistantMessage
@@ -417,8 +430,6 @@ class InstructRequestNormalizer(
         messages = self._aggregate_messages(request.messages)
 
         settings = self.build_settings(request)
-        if settings != ModelSettings.none():
-            raise InvalidRequestException(f"Model settings are not supported for {type(self).__name__}, got {settings}")
 
         return self._build_instruct_request(
             messages=messages,
@@ -440,7 +451,6 @@ class InstructRequestNormalizerV7(
     """
 
     _system_prompt_in_begin: bool = True
-    _allow_tool_call_and_content: bool = True
 
     @staticmethod
     def normalizer(model_settings_builder: ModelSettingsBuilder | None = None) -> "InstructRequestNormalizerV7":
@@ -469,8 +479,8 @@ class InstructRequestNormalizerV7(
     def _aggregate_tool_messages(self, messages: list[UATS], latest_call_ids: list[str]) -> list[ToolMessageType]:
         r"""Normalize tool messages without JSON normalization.
 
-        V7+ normalizers skip JSON content normalization for tool messages (chunk-type validation is
-        handled by the validator).
+        V7–V13 normalizers skip JSON content normalization for tool messages and
+        flatten each tool message's content to a string.
 
         Returns:
             The tool messages with their content coalesced to a string, one per input message.
@@ -478,10 +488,7 @@ class InstructRequestNormalizerV7(
         tool_messages: list[ToolMessageType] = []
         for message in messages:
             assert isinstance(message, self._tool_message_class), "Expected tool message"
-            content = self._aggregate_content_chunks([message])
-            assert isinstance(content, str), (
-                f"Unexpected content chunk types in tool message: {[type(c).__name__ for c in content]}"
-            )
+            content = self._aggregate_content_chunks_to_str_same_message(message)
             tool_messages.append(
                 self._tool_message_class(content=content, tool_call_id=message.tool_call_id, name=message.name)
             )
@@ -491,22 +498,11 @@ class InstructRequestNormalizerV7(
         aggregated: list[SystemMessageType] = []
         for message in messages:
             if isinstance(message, self._system_message_class):
+                if message.content is None:
+                    raise InvalidSystemPromptException("System prompt must have content")
                 content = self._aggregate_content_chunks([message])
                 aggregated.append(self._system_message_class(content=content))
         return aggregated
-
-    def _aggregate_role(self, messages: list[UATS], role: Roles | None, latest_call_ids: list[str]) -> Sequence[UATS]:
-        if role == Roles.tool:
-            return self._aggregate_tool_messages(messages, latest_call_ids)
-        elif role == Roles.assistant:
-            return [self._aggregate_assistant_messages(messages)]
-        elif role == Roles.user:
-            return [self._aggregate_user_messages(messages)]
-        elif role == Roles.system:
-            return self._aggregate_system_messages(messages)
-        else:
-            assert role is None and len(messages) == 0
-            return []
 
     def _aggregate_system_prompts(self, messages: list[UATS]) -> str | None:
         raise NotImplementedError("We should not aggregate system prompts")
@@ -533,8 +529,6 @@ class InstructRequestNormalizerV7(
         """
         messages = self._aggregate_messages(request.messages)
         settings = self.build_settings(request)
-        if settings != ModelSettings.none():
-            raise InvalidRequestException(f"Model settings are not supported for {type(self).__name__}, got {settings}")
         return self._build_instruct_request(
             messages=messages,
             system_prompt=None,
