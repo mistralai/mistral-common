@@ -24,8 +24,8 @@ Every chat completion request are defined via [ChatCompletionRequest][mistral_co
 
 To perform actual task every requests should follow the following structure:
 
-1. validate the request via a [MistralRequestValidator][mistral_common.protocol.instruct.validator.MistralRequestValidator]
-2. normalize the requests via the [InstructRequestNormalizer][mistral_common.protocol.instruct.normalize.InstructRequestNormalizer].
+1. normalize the request into an [InstructRequest][mistral_common.protocol.instruct.request.InstructRequest] via the [InstructRequestNormalizer][mistral_common.protocol.instruct.normalize.InstructRequestNormalizer], which merges consecutive messages of the same role and gathers the system prompts.
+2. validate the normalized instruct request via [MistralRequestValidator.validate_request][mistral_common.protocol.instruct.validator.MistralRequestValidator.validate_request].
 3. encode the request.
 
 Using the [MistralTokenizer.encode_chat_completion][mistral_common.tokens.tokenizers.mistral.MistralTokenizer.encode_chat_completion] method will perform all these steps for you.

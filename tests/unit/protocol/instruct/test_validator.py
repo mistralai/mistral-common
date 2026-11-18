@@ -42,6 +42,8 @@ from mistral_common.protocol.instruct.messages import (
 )
 from mistral_common.protocol.instruct.request import (
     ChatCompletionRequest,
+    InstructRequest,
+    ModelSettings,
     ReasoningEffort,
 )
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
@@ -288,14 +290,10 @@ class TestChatStructureAcrossVersions:
                 ],
             )
 
-    def test_serving_requires_model_across_versions(self, version: TokenizerVersion) -> None:
+    def test_rejects_chat_completion_request(self, version: TokenizerVersion) -> None:
         validator = get_validator(version, ValidationMode.serving)
-        with pytest.raises(InvalidRequestException, match=r"Model name parameter is required for serving mode"):
-            validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))
-
-    def test_test_mode_allows_missing_model_across_versions(self, version: TokenizerVersion) -> None:
-        validator = get_validator(version, ValidationMode.test)
-        validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))
+        with pytest.raises(InvalidRequestException, match=r"expects a normalized InstructRequest"):
+            validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))  # type: ignore[type-var]
 
     def test_tool_calls_OK(self, validator_serving: MistralRequestValidator) -> None:
         validator_serving.validate_messages(
@@ -418,7 +416,9 @@ class TestChatStructureAcrossVersions:
         self, version: TokenizerVersion, validator_serving: MistralRequestValidator
     ) -> None:
         # v15 acceptance is covered by test_v15_accepts_every_reasoning_effort below.
-        request = ChatCompletionRequest(messages=[UserMessage(content="Hello")], reasoning_effort=ReasoningEffort.none)
+        request = InstructRequest[ChatMessage, Tool](
+            messages=[UserMessage(content="Hello")], settings=ModelSettings(reasoning_effort=ReasoningEffort.none)
+        )
         with pytest.raises(InvalidRequestException, match="reasoning_effort='none' is not supported for this model"):
             validator_serving._validate_model_settings(request)
 
@@ -426,7 +426,9 @@ class TestChatStructureAcrossVersions:
     def test_v15_accepts_every_reasoning_effort(
         self, reasoning_effort: ReasoningEffort | None, validator_v15: MistralRequestValidatorV15
     ) -> None:
-        request = ChatCompletionRequest(messages=[UserMessage(content="Hello")], reasoning_effort=reasoning_effort)
+        request = InstructRequest[ChatMessage, Tool](
+            messages=[UserMessage(content="Hello")], settings=ModelSettings(reasoning_effort=reasoning_effort)
+        )
         validator_v15._validate_model_settings(request)
 
 
@@ -712,10 +714,10 @@ class TestToolCallIdPolicyAcrossVersionsAndModes:
         validator = get_validator(version, mode)
         match = self._expected_rejection(version, mode, variant)
         if match is None:
-            validator.validate_request(ChatCompletionRequest(messages=messages, model="test"))
+            validator.validate_request(InstructRequest(messages=messages))
         else:
             with pytest.raises(InvalidFunctionCallException, match=match):
-                validator.validate_request(ChatCompletionRequest(messages=messages, model="test"))
+                validator.validate_request(InstructRequest(messages=messages))
 
     @pytest.mark.parametrize(
         ("version", "variant", "exc_type", "match"),
