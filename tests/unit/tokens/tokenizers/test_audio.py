@@ -254,6 +254,13 @@ def test_from_file_missing_path() -> None:
         Audio.from_file("invalid_file_path.wav")
 
 
+def test_from_file_rejects_undecodable(tmp_path: Path) -> None:
+    path = tmp_path / "not_audio.wav"
+    path.write_bytes(b"<html>this is not audio</html>")
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        Audio.from_file(str(path))
+
+
 def test_from_bytes_rejects_multichannel_strict() -> None:
     import io
 
