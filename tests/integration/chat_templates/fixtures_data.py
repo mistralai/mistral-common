@@ -400,6 +400,35 @@ REQUEST_TOOL_THEN_USER_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
     tools=_build_tools(),
 )
 
+REQUEST_ASSISTANT_FIRST_TOOL_CALLS_TEST = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        AssistantMessage(
+            content=None,
+            tool_calls=[
+                build_tool_call(tool_call_id="123456789", name="tool1", arguments={"location": "San Francisco, CA"}),
+            ],
+        ),
+        build_tool_message(content="32", tool_call_id="123456789"),
+        UserMessage(content="What does that mean?"),
+    ],
+    tools=_build_tools(),
+)
+
+REQUEST_ASSISTANT_FIRST_TOOL_CALLS_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        AssistantMessage(
+            content=None,
+            tool_calls=[
+                build_tool_call(tool_call_id="123456789", name="tool1", arguments={"location": "San Francisco, CA"}),
+            ],
+        ),
+        build_tool_message(content="32", tool_call_id="123456789"),
+        UserMessage(content="What does that mean?"),
+        AssistantMessage(content="The temperature is 32 degrees in San Francisco."),
+    ],
+    tools=_build_tools(),
+)
+
 REQUEST_TOOL_THEN_USER_FULL_LOOP_TEST = ChatCompletionRequest(  # type: ignore[type-var]
     messages=[
         SystemMessage(content="You are a helpful assistant."),
@@ -1207,6 +1236,7 @@ def get_conversations(
                     REQUEST_MULTI_TURN_WITH_TOOLS_CALLS_TEST_2,
                     REQUEST_TOOL_THEN_USER_TEST,
                     REQUEST_TOOL_THEN_USER_FULL_LOOP_TEST,
+                    REQUEST_ASSISTANT_FIRST_TOOL_CALLS_TEST,
                 ]
             )
         else:
@@ -1217,6 +1247,7 @@ def get_conversations(
                     REQUEST_MULTI_TURN_WITH_TOOLS_CALLS_TRAIN_2,
                     REQUEST_TOOL_THEN_USER_TRAIN,
                     REQUEST_TOOL_THEN_USER_FULL_LOOP_TRAIN,
+                    REQUEST_ASSISTANT_FIRST_TOOL_CALLS_TRAIN,
                 ]
             )
     # v2 rejects multiple tool results for one assistant turn.
