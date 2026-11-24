@@ -1,11 +1,15 @@
 import base64
+import copy
 import json
+import pickle
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Sequence, cast
+from typing import Callable, Sequence, cast
 
 import numpy as np
 import pytest
 
+import mistral_common
 from mistral_common.protocol.instruct.request import ReasoningEffort
 from mistral_common.tokens.tokenizers.audio import AudioConfig, AudioSpectrogramConfig
 from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, Tokenizer, TokenizerVersion
@@ -564,6 +568,35 @@ def test_string_and_piece_helpers_keep_special_token_text(tekkenizer: Tekkenizer
     assert tekkenizer.vocab()[1] == "<s>"
     assert tekkenizer.vocab()[20] == "\x00"
     assert tekkenizer.vocab()[276] == "hello"
+
+
+def test_vocab_is_built_on_first_use() -> None:
+    # A full-size vocabulary, so that the concurrent first calls below overlap.
+    tokenizer = Tekkenizer.from_file(path=Path(mistral_common.__file__).parent / "data" / "tekken_240911.json")
+    assert "_vocab" not in vars(tokenizer)
+    expected = [tokenizer.id_to_piece(token_id=i) for i in range(tokenizer.n_words)]
+
+    # Concurrent first calls may each build the list; every build is equal.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        vocabs = list(pool.map(lambda _: tokenizer.vocab(), range(4)))
+
+    assert vocabs == [expected] * 4
+    assert tokenizer.vocab() is tokenizer.vocab()
+
+
+@pytest.mark.parametrize(
+    "round_trip", [lambda t: pickle.loads(pickle.dumps(t)), copy.deepcopy], ids=["pickle", "deepcopy"]
+)
+@pytest.mark.parametrize("built_before_copy", [False, True], ids=["unbuilt", "built"])
+def test_vocab_survives_copies(round_trip: Callable[[Tekkenizer], Tekkenizer], built_before_copy: bool) -> None:
+    tokenizer = tekkenizer_v3()
+    if built_before_copy:
+        tokenizer.vocab()
+
+    copied = round_trip(tokenizer)
+
+    assert ("_vocab" in vars(copied)) is built_before_copy
+    assert copied.vocab() == tokenizer.vocab()
 
 
 @pytest.mark.parametrize(
