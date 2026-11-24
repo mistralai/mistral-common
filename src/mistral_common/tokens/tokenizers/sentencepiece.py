@@ -187,7 +187,6 @@ class SentencePieceTokenizer(Tokenizer):
         )
 
         assert self._model.vocab_size() == self._model.get_piece_size()
-        self._vocab = [self._model.id_to_piece(i) for i in range(self.n_words)]
 
         self._version: TokenizerVersion = tokenizer_version or get_spm_version(model_path, raise_deprecated=False)
 
@@ -233,8 +232,13 @@ class SentencePieceTokenizer(Tokenizer):
         r"""The number of special tokens of the tokenizer."""
         return len(self.special_ids)
 
+    # Listing every piece takes most of a load, and only `vocab()` reads the result.
+    @cached_property
+    def _vocab(self) -> list[str]:
+        return [self._model.id_to_piece(i) for i in range(self.n_words)]
+
     def vocab(self) -> list[str]:
-        r"""Get all tokens in the vocabulary as strings."""
+        r"""Get all tokens in the vocabulary as strings, built on the first call and reused afterwards."""
         return self._vocab
 
     @cached_property
