@@ -282,6 +282,25 @@ REQUEST_MULTI_TURN_WITH_TOOLS_CALLS_TRAIN_2 = ChatCompletionRequest(  # type: ig
     tools=_build_tools(),
 )
 
+# Parallel tool results sent in a different order than their tool calls.
+REQUEST_OUT_OF_ORDER_TOOL_RESULTS_TEST = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content="What is the temperature in Paris and Rome?"),
+        AssistantMessage(
+            content=None,
+            tool_calls=[
+                build_tool_call(tool_call_id="123456789", name="tool1", arguments={"location": "Paris"}),
+                build_tool_call(tool_call_id="023456789", name="tool1", arguments={"location": "Rome"}),
+            ],
+        ),
+        build_tool_message(content="25", tool_call_id="023456789"),
+        build_tool_message(content="15", tool_call_id="123456789"),
+        AssistantMessage(content="It is 15 degrees in Paris and 25 degrees in Rome."),
+        UserMessage(content="Thanks!"),
+    ],
+    tools=_build_tools(),
+)
+
 REQUEST_MULTI_TURN_WITH_CONTENT_AND_TOOLS_CALLS_TEST = ChatCompletionRequest(  # type: ignore[type-var]
     messages=[
         SystemMessage(content="You are a helpful assistant."),
@@ -1200,6 +1219,9 @@ def get_conversations(
                     REQUEST_TOOL_THEN_USER_FULL_LOOP_TRAIN,
                 ]
             )
+    # v2 rejects multiple tool results for one assistant turn.
+    if tokenizer_version >= TokenizerVersion.v3 and validation_mode == ValidationMode.test:
+        conversations.append(REQUEST_OUT_OF_ORDER_TOOL_RESULTS_TEST)
     if tokenizer_version > TokenizerVersion.v7:
         if validation_mode == ValidationMode.test:
             conversations.extend(
