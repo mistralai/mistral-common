@@ -5,12 +5,12 @@
 {{- bos_token }}
 
 
-{#- Reject an empty conversation, as the tokenizer does. #}
+{#- Reject an empty conversation. #}
 {%- if messages | length == 0 %}
     {{- raise_exception('Conversation must have at least one message') }}
 {%- endif %}
 
-{#- A single message must be a user or system message, as the tokenizer requires. #}
+{#- A single message must be a user or system message. #}
 {%- if messages | length == 1 and messages[0]['role'] not in ['user', 'system', 'developer'] %}
     {{- raise_exception('Conversation must start with a user message or system message') }}
 {%- endif %}
@@ -94,11 +94,47 @@
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set ns_agg = namespace(messages=[], current_group=[], current_role=none) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
-    {#- Read the developer role as system, as the tokenizer does. #}
+    {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
-    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
+    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' %}
         {%- if ns_agg.current_role == 'tool' %}
-            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}
+            {#- Check the tool results against the preceding assistant's tool calls and sort them by the call order. #}
+            {%- set ns_t = namespace(call_ids=[], result_ids=[], results=[]) %}
+            {%- if ns_agg.messages | length > 0 and ns_agg.messages[-1]['role'] == 'assistant' %}
+                {%- if ns_agg.messages[-1]['tool_calls'] is defined %}
+                    {%- for tool_call in ns_agg.messages[-1]['tool_calls'] %}
+                        {%- if tool_call['id'] is defined and tool_call['id'] not in ns_t.call_ids %}
+                            {%- set ns_t.call_ids = ns_t.call_ids + [tool_call['id']] %}
+                        {%- endif %}
+                    {%- endfor %}
+                {%- endif %}
+                {%- for msg in ns_agg.current_group %}
+                    {%- if msg['tool_call_id'] is defined and msg['tool_call_id'] %}
+                        {%- set tool_id = msg['tool_call_id'] %}
+                    {%- elif msg['call_id'] is defined and msg['call_id'] %}
+                        {%- set tool_id = msg['call_id'] %}
+                    {%- else %}
+                        {{- raise_exception('Tool message must have a call_id or tool_call_id.') }}
+                    {%- endif %}
+                    {%- if tool_id in ns_t.result_ids %}
+                        {{- raise_exception('Duplicate tool call id ' ~ tool_id ~ ' in tool results') }}
+                    {%- elif tool_id not in ns_t.call_ids %}
+                        {{- raise_exception('Unexpected tool call id ' ~ tool_id ~ ' in tool results') }}
+                    {%- endif %}
+                    {%- set ns_t.result_ids = ns_t.result_ids + [tool_id] %}
+                {%- endfor %}
+                {%- for call_id in ns_t.call_ids %}
+                    {%- for result_id in ns_t.result_ids %}
+                        {%- if result_id == call_id %}
+                            {%- set ns_t.results = ns_t.results + [ns_agg.current_group[loop.index0]] %}
+                        {%- endif %}
+                    {%- endfor %}
+                {%- endfor %}
+            {%- else %}
+                {#- The role order check below rejects tool results that do not follow an assistant message. #}
+                {%- set ns_t.results = ns_agg.current_group %}
+            {%- endif %}
+            {%- set ns_agg.messages = ns_agg.messages + ns_t.results %}
         {%- elif ns_agg.current_role is not none %}
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
             {%- for msg in ns_agg.current_group %}

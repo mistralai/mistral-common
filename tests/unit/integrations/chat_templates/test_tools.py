@@ -1,9 +1,12 @@
+import re
 from typing import Any
 
 import pytest
 
+from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.protocol.instruct.messages import AssistantMessage, ToolMessage, UserMessage
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
+from mistral_common.protocol.instruct.validator import ValidationMode, get_validator
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
 from tests.integration.chat_recipes import (
     build_aggregated_tool_calls_request,
@@ -413,6 +416,104 @@ class TestV11ToolCalls:
         )
         assert "abc123def" in output
         assert "[TOOL_RESULTS]" in output
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v11, TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize(
+        ("result_ids", "error"),
+        [
+            (["call0001a", "call0003a"], "Unexpected tool call id call0003a in tool results"),
+            (["call0001a", "call0001a"], "Duplicate tool call id call0001a in tool results"),
+        ],
+    )
+    def test_unmatched_tool_result_raises(self, version: TokenizerVersion, result_ids: list[str], error: str) -> None:
+        # Tool results must answer distinct tool calls of the preceding assistant message, like in the validator.
+        request = build_conversation_request(
+            messages=[
+                UserMessage(content="Add 2+2 and 3+3"),
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                        for call_id in ("call0001a", "call0002a")
+                    ],
+                ),
+                *(ToolMessage(content="4", tool_call_id=result_id) for result_id in result_ids),
+            ],
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        with pytest.raises(InvalidMessageStructureException, match=error):
+            get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        with pytest.raises(ValueError, match=error):
+            render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+
+    @staticmethod
+    def _render_raw_tool_results(version: TokenizerVersion, results: list[dict[str, Any]]) -> str:
+        # Raw dicts, as the request model has no `call_id` alias and no tool message without an ID.
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Add 2+2 and 3+3"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": call_id, "type": "function", "function": {"name": "add", "arguments": "{}"}}
+                    for call_id in ("abc123def", "bcd234efg")
+                ],
+            },
+            *({"role": "tool", **result} for result in results),
+        ]
+        tools = [{"type": "function", "function": {"name": "add", "parameters": _ADD_PARAMETERS}}]
+        return render_template(build_test_template(TestConfig(version=version)), messages, tools=tools)
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v11, TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_null_tool_call_id_uses_call_id_alias(self, version: TokenizerVersion) -> None:
+        output = self._render_raw_tool_results(
+            version,
+            [
+                {"content": "6", "tool_call_id": "bcd234efg"},
+                {"content": "4", "tool_call_id": None, "call_id": "abc123def"},
+            ],
+        )
+        assert output.index("4[/TOOL_RESULTS]") < output.index("6[/TOOL_RESULTS]")
+
+    def test_v11_tool_results_sorted_by_rendered_id(self) -> None:
+        # v11 renders `call_id` before `tool_call_id`, so results are checked and sorted by that ID too.
+        output = self._render_raw_tool_results(
+            TokenizerVersion.v11,
+            [
+                {"content": "6", "call_id": "bcd234efg", "tool_call_id": "abc123def"},
+                {"content": "4", "call_id": "abc123def", "tool_call_id": "bcd234efg"},
+            ],
+        )
+        assert output.index("[TOOL_RESULTS]abc123def[TOOL_CONTENT]4") < output.index(
+            "[TOOL_RESULTS]bcd234efg[TOOL_CONTENT]6"
+        )
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_v13_plus_tool_results_sorted_by_tool_call_id(self, version: TokenizerVersion) -> None:
+        # From v13 no ID is rendered, so results are sorted by `tool_call_id`, the request model's field.
+        output = self._render_raw_tool_results(
+            version,
+            [
+                {"content": "6", "call_id": "abc123def", "tool_call_id": "bcd234efg"},
+                {"content": "4", "call_id": "bcd234efg", "tool_call_id": "abc123def"},
+            ],
+        )
+        assert output.index("4[/TOOL_RESULTS]") < output.index("6[/TOOL_RESULTS]")
+
+    @pytest.mark.parametrize(
+        ("version", "result", "error"),
+        [
+            (TokenizerVersion.v11, {}, "Tool message must have a call_id or tool_call_id of 9 characters or numbers."),
+            (TokenizerVersion.v13, {}, "Tool message must have a call_id or tool_call_id."),
+            (TokenizerVersion.v13, {"tool_call_id": None}, "Tool message must have a call_id or tool_call_id."),
+            (TokenizerVersion.v13, {"tool_call_id": ""}, "Tool message must have a call_id or tool_call_id."),
+            (TokenizerVersion.v15, {}, "Tool message must have a call_id or tool_call_id."),
+        ],
+    )
+    def test_tool_result_without_id_raises(self, version: TokenizerVersion, result: dict[str, Any], error: str) -> None:
+        with pytest.raises(ValueError, match=re.escape(error)):
+            self._render_raw_tool_results(version, [{"content": "4", **result}])
 
 
 class TestV13PlusToolCalls:
