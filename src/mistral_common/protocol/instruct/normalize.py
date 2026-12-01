@@ -357,7 +357,9 @@ class InstructRequestNormalizer(
 
                 if current_role == Roles.assistant:
                     assistant_message = aggregated_messages[-1]
-                    assert isinstance(aggregated_messages[-1], AssistantMessage)
+                    assert isinstance(assistant_message, self._assistant_message_class), (
+                        f"Expected {self._assistant_message_class}, got {type(assistant_message)}"
+                    )
                     if assistant_message.tool_calls is not None:
                         for tool_call in assistant_message.tool_calls:
                             latest_call_ids.append(tool_call.id)
