@@ -1,5 +1,7 @@
 import builtins
 import logging
+import sys
+import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib.machinery import ModuleSpec
@@ -156,6 +158,38 @@ def test_is_package_installed(
     assert is_package_installed("package_name") is expected_installed
 
     mock_find_spec.assert_called_once_with("package_name")
+
+
+@pytest.mark.parametrize(
+    "delete_spec",
+    [
+        pytest.param(False, id="spec-is-none"),
+        pytest.param(True, id="spec-not-set"),
+    ],
+)
+def test_is_package_installed_when_module_in_sys_modules_has_no_spec(
+    monkeypatch: pytest.MonkeyPatch, delete_spec: bool
+) -> None:
+    package_name = "fake_mid_import_pkg"
+    module = types.ModuleType(package_name)
+    module.__spec__ = None
+    if delete_spec:
+        del module.__spec__
+    monkeypatch.setitem(sys.modules, package_name, module)
+
+    assert is_package_installed(package_name) is True
+
+
+@patch("importlib.util.find_spec", side_effect=ValueError("invalid spec"))
+def test_is_package_installed_returns_false_on_value_error_when_not_in_sys_modules(
+    mock_find_spec: MagicMock,
+) -> None:
+    package_name = "not_in_sys_modules_pkg"
+    assert package_name not in sys.modules
+
+    assert is_package_installed(package_name) is False
+
+    mock_find_spec.assert_called_once_with(package_name)
 
 
 @pytest.mark.parametrize(
