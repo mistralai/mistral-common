@@ -7,7 +7,7 @@ from openai.types.audio.transcription_create_params import TranscriptionCreatePa
 from pydantic import ValidationError
 from pydantic_extra_types.language_code import LanguageAlpha2
 
-from mistral_common.exceptions import AudioDecodeException
+from mistral_common.exceptions import AudioDecodeException, InvalidRequestException
 from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
@@ -207,3 +207,8 @@ def test_transcription_request_json_serializes_bytes_as_base64() -> None:
     expected = TranscriptionRequest(audio=base64.b64encode(b"RIFF\xff\xfb\xef").decode("ascii"), language=None)
 
     assert TranscriptionRequest.model_validate_json(request.model_dump_json()) == expected
+
+
+def test_transcription_request_from_openai_rejects_missing_file() -> None:
+    with pytest.raises(InvalidRequestException, match="file must be provided for transcription requests."):
+        TranscriptionRequest.from_openai({"model": "model"})

@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from pydantic import ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from mistral_common.base import MistralBase
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import InvalidContentChunkException, InvalidRequestException
 from mistral_common.image import SerializableImage
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
 from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
@@ -205,14 +205,16 @@ class ImageChunk(BaseContentChunk):
             An ImageChunk with the base64 prefix stripped if present.
 
         Raises:
-            AssertionError: If the chunk type is not `image_url` or the
+            InvalidContentChunkException: If the chunk type is not `image_url` or the
                 `image_url` entry is malformed.
             ValueError: If the URL is a malformed data URL.
         """
-        assert openai_chunk.get("type") == "image_url", openai_chunk
+        if openai_chunk.get("type") != "image_url":
+            raise InvalidContentChunkException("Expected chunk type 'image_url'.")
 
-        image_url_dict = openai_chunk["image_url"]
-        assert isinstance(image_url_dict, dict) and "url" in image_url_dict, image_url_dict
+        image_url_dict = openai_chunk.get("image_url")
+        if not isinstance(image_url_dict, Mapping) or "url" not in image_url_dict:
+            raise InvalidContentChunkException("image_url must be a mapping containing a 'url' key.")
 
         url = maybe_strip_base64_data_url_prefix(image_url_dict["url"])
 
@@ -293,10 +295,10 @@ class ImageURLChunk(BaseContentChunk):
             An ImageURLChunk with the `image_url` parsed from the OpenAI format.
 
         Raises:
-            InvalidRequestException: If the `image_url` key is missing.
+            InvalidContentChunkException: If the `image_url` key is missing.
         """
         if "image_url" not in openai_chunk:
-            raise InvalidRequestException("image_url must be provided for image_url chunks.")
+            raise InvalidContentChunkException("image_url must be provided for image_url chunks.")
         return cls.model_validate({"image_url": openai_chunk["image_url"]})
 
 
@@ -549,17 +551,24 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
         The ContentChunk instance corresponding to the OpenAI chunk type.
 
     Raises:
-        InvalidRequestException: If the chunk is not a mapping.
-        ValueError: If the chunk has no "type" field or the type is unknown.
+        InvalidContentChunkException: If the chunk is not a mapping, has no
+            "type" field, or has an unknown type.
     """
     if not isinstance(openai_content_chunks, Mapping):
-        raise InvalidRequestException(f"Content chunk must be a mapping, got {type(openai_content_chunks).__name__}.")
+        raise InvalidContentChunkException(
+            f"Content chunk must be a mapping, got {type(openai_content_chunks).__name__}."
+        )
     content_type_str = openai_content_chunks.get("type")
 
     if content_type_str is None:
-        raise ValueError("Content chunk must have a type field.")
+        raise InvalidContentChunkException("Content chunk must have a type field.")
 
-    content_type = ChunkTypes(content_type_str)
+    try:
+        content_type = ChunkTypes(content_type_str)
+    except ValueError:
+        raise InvalidContentChunkException(
+            f"Unknown content chunk type. Expected one of: {', '.join(ChunkTypes)}."
+        ) from None
 
     if content_type == ChunkTypes.text:
         return TextChunk.from_openai(openai_content_chunks)
@@ -576,4 +585,4 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
     elif content_type == ChunkTypes.thinking:
         return ThinkChunk.from_openai(openai_content_chunks)
     else:
-        raise ValueError(f"Unknown content chunk type: {content_type}")
+        raise InvalidContentChunkException(f"Unknown content chunk type. Expected one of: {', '.join(ChunkTypes)}.")
