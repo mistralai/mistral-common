@@ -24,6 +24,11 @@ def download_image(url: str, timeout: TimeoutType | None) -> Image.Image:
 
     Returns:
        The downloaded image as a PIL Image object.
+
+    Raises:
+        ValueError: If `timeout` is not a positive finite number.
+        requests.exceptions.Timeout: If the download times out.
+        ImageDecodeException: If downloading or decoding the image fails.
     """
     timeout = resolve_download_timeout(timeout)
 
@@ -37,18 +42,19 @@ def download_image(url: str, timeout: TimeoutType | None) -> Image.Image:
         img = Image.open(io.BytesIO(response.content))
         return img
 
-    except requests.exceptions.Timeout as e:
+    except requests.exceptions.Timeout:
         raise requests.exceptions.Timeout(
-            f"Error downloading the image from {url}: timed out after {timeout} seconds. "
+            f"Error downloading the image: timed out after {timeout} seconds. "
             f"Pass a larger `timeout` or set the environment variable `{DOWNLOAD_TIMEOUT_ENV_KEY}` "
-            "to increase the timeout.",
-            request=e.request,
-            response=e.response,
-        ) from e
+            "to increase the timeout."
+        ) from None
+    except requests.exceptions.HTTPError as e:
+        status = f": HTTP {e.response.status_code}" if e.response is not None else ""
+        raise ImageDecodeException(f"Error downloading the image{status}.") from None
+    except requests.exceptions.RequestException:
+        raise ImageDecodeException("Error downloading the image.") from None
     except Exception as e:
-        if isinstance(e, requests.exceptions.RequestException):
-            raise
-        raise ImageDecodeException(f"Error converting to PIL image: {e}") from e
+        raise ImageDecodeException("Error decoding downloaded image.") from e
 
 
 def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Image:
@@ -87,9 +93,8 @@ def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Im
         return image
     except Exception as e:
         raise ValueError(
-            f"Encountered an error when loading image from bytes starting "
-            f"with '{x[:20]}'. Expected either a PIL.Image.Image or a base64 "
-            f"encoded string of bytes."
+            "Encountered an error when decoding base64 image payload. "
+            "Expected a PIL.Image.Image, bytes, or a valid base64-encoded image string."
         ) from e
 
 

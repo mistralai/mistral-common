@@ -389,14 +389,14 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         Returns:
             The encoded tokens.
         """
-        assert isinstance(message, AssistantMessage), message
+        assert isinstance(message, AssistantMessage), f"Expected AssistantMessage, got {type(message).__name__}."
         if message.tool_calls is not None and len(message.tool_calls) > 0:
             raise TokenizerException("Tools not implemented for tokenizer V1")
         elif message.content:
             assert isinstance(message.content, str), "Message content must be a string for tokenizer < V13"
             curr_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
         else:
-            raise TokenizerException(f"{message.content} // {message.tool_calls}")
+            raise TokenizerException("Invalid assistant message: must have non-empty content.")
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
@@ -633,14 +633,14 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         }
 
     def _encode_normal_content_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.content, f"Assistant message must have content. Got {message}"
+        assert message.content, "Assistant message must have non-empty content."
         assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
         # Only a prefix is continued by the model, so only its trailing spaces are stripped.
         content = message.content.rstrip(" ") if message.prefix else message.content
         return self.tokenizer.encode(content, bos=False, eos=False)
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.tool_calls, f"Assistant message must have tool calls. Got {message}"
+        assert message.tool_calls, "Assistant message must have non-empty tool_calls."
         prepared_tool_calls = []
         for tool_call in message.tool_calls:
             prepared_tool_calls.append(self._prepare_function_call(tool_call))
@@ -670,7 +670,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             The encoded tokens.
         """
         if message.tool_calls and message.content:
-            raise ValueError(f"Cannot have tool calls and content defined in the same assistant message {message}")
+            raise ValueError("Cannot have tool calls and content defined in the same assistant message.")
         if message.tool_calls:
             if is_before_last_user_message:
                 # don't tokenize tool call before last user message
@@ -680,7 +680,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
             curr_tokens = self._encode_normal_content_assistant_message(message)
         else:
-            raise TokenizerException(f"Invalid assistant message: {message.content}")
+            raise TokenizerException("Invalid assistant message: must have non-empty content or tool_calls.")
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
@@ -836,7 +836,7 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
 
             return audio_encoding.tokens, None, audio_encoding.audio
         else:
-            raise ValueError(f"Unknown chunk type: {chunk}")
+            raise ValueError(f"Unknown chunk type: {type(chunk).__name__}.")
 
     @staticmethod
     def _maybe_put_image_first(content: list[ContentChunk]) -> list[ContentChunk]:
@@ -1271,7 +1271,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
             The encoded tokens.
         """
         if not message.content and not message.tool_calls:
-            raise TokenizerException(f"Invalid assistant message: {message}")
+            raise TokenizerException("Invalid assistant message: must have non-empty content or tool_calls.")
         curr_tokens: list = []
         if message.content:
             if isinstance(message.content, str):
@@ -1372,7 +1372,7 @@ class InstructTokenizerV11(InstructTokenizerV7):
         self.CALL_ID = self.tokenizer.get_special_token(SpecialTokens.call_id.value)
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.tool_calls, f"Assistant message must have tool calls. Got {message}"
+        assert message.tool_calls, "Assistant message must have non-empty tool_calls."
         curr_tokens = []
         for tool_call in message.tool_calls:
             prepared = self._prepare_function_call(tool_call)
@@ -1420,7 +1420,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
             self.END_THINK = None
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.tool_calls, f"Assistant message must have tool calls. Got {message}"
+        assert message.tool_calls, "Assistant message must have non-empty tool_calls."
         curr_tokens = []
         for tool_call in message.tool_calls:
             assert tool_call.id and tool_call.id != "null"

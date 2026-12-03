@@ -388,9 +388,7 @@ class TestChatStructureAcrossVersions:
     ) -> None:
         # The id-aware validator rejects the duplicate id inside the assistant message.
         messages = build_tool_call_messages(call_ids=("123456789", "123456789"), result_ids=("123456789",))
-        with pytest.raises(
-            InvalidMessageStructureException, match=r"Duplicate tool call id 123456789 in assistant message"
-        ):
+        with pytest.raises(InvalidMessageStructureException, match=r"Duplicate tool call id in assistant message"):
             validator_serving.validate_messages(messages=messages)
 
     def test_tool_call_duplicate_ids_different_assistant_messages(
@@ -459,7 +457,7 @@ def _tool_message_id_expectation(version: TokenizerVersion, variant: str) -> tup
         return (None, None)
     if variant == "missing":
         return (InvalidRequestException, r"Tool call id has to be defined")
-    return (InvalidToolMessageException, r"Tool call id was .* but must be a-z, A-Z, 0-9, with a length of 9")
+    return (InvalidToolMessageException, r"Tool call id must be a-z, A-Z, 0-9, with a length of 9")
 
 
 _TOOL_MESSAGE_ID_ROWS = [
@@ -1128,7 +1126,7 @@ class TestAgnosticPolicyAcrossVersions:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "123456789"))
         with pytest.raises(
             InvalidMessageStructureException,
-            match=r"Duplicate tool call id 123456789 in tool results",
+            match=r"Duplicate tool call id in tool results",
         ):
             validator_agnostic.validate_messages(messages=messages)
 
@@ -1232,7 +1230,7 @@ class TestValidateTools:
     def test_tool_function_invalid_schema(self, version: TokenizerVersion) -> None:
         validator = get_validator(version, ValidationMode.test)
         with pytest.raises(
-            InvalidToolSchemaException, match=r"^Invalid tool schema: 32 is not valid under any of the given schemas"
+            InvalidToolSchemaException, match=r"^Invalid tool schema: must be a valid Draft 7 JSON Schema\.$"
         ):
             validator._validate_tools(tools=[Tool(function=Function(name="function_name", parameters={"type": 32}))])
 

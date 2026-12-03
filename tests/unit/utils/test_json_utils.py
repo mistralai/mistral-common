@@ -1,4 +1,3 @@
-import jsonschema.exceptions
 import pytest
 
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
@@ -9,17 +8,19 @@ def test_valid_schema_passes() -> None:
 
 
 def test_invalid_schema_raises() -> None:
-    with pytest.raises(ValueError, match="123 is not valid under any of the given schemas"):
+    with pytest.raises(ValueError, match=r"Schema is not a valid Draft 7 JSON Schema \(failed `anyOf` check\)\."):
         validate_json_schema_by_draft7(value={"type": 123})
 
 
 def test_non_dict_schema_raises() -> None:
-    with pytest.raises(ValueError, match="'not a dict' is not of type 'object', 'boolean'"):
+    with pytest.raises(ValueError, match=r"Schema is not a valid Draft 7 JSON Schema \(failed `type` check\)\."):
         validate_json_schema_by_draft7(value="not a dict")  # type: ignore[arg-type]
 
 
-def test_invalid_schema_error_chains_the_schema_error() -> None:
-    with pytest.raises(ValueError, match="123 is not valid under any of the given schemas") as excinfo:
+def test_invalid_schema_error_suppresses_schema_error_cause() -> None:
+    with pytest.raises(
+        ValueError, match=r"Schema is not a valid Draft 7 JSON Schema \(failed `anyOf` check\)\."
+    ) as excinfo:
         validate_json_schema_by_draft7(value={"type": 123})
 
-    assert isinstance(excinfo.value.__cause__, jsonschema.exceptions.SchemaError)
+    assert excinfo.value.__cause__ is None

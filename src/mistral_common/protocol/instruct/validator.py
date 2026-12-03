@@ -220,13 +220,12 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         """
         try:
             validate_json_schema_by_draft7(value=function.parameters)
-        except ValueError as e:
-            raise InvalidToolSchemaException(f"Invalid tool schema: {e}") from e
+        except ValueError:
+            raise InvalidToolSchemaException("Invalid tool schema: must be a valid Draft 7 JSON Schema.") from None
 
         if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function.name):
             raise InvalidToolException(
-                f"Function name was {function.name} but must be a-z, A-Z, 0-9, "
-                "or contain underscores and dashes, with a maximum length of 64."
+                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
             )
 
     def _validate_tools(self, tools: list[Tool]) -> None:
@@ -272,8 +271,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         if message.name is not None:
             if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", message.name):
                 raise InvalidToolMessageException(
-                    f"Function name was {message.name} but must be a-z, A-Z, 0-9, "
-                    "or contain underscores and dashes, with a maximum length of 64."
+                    "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, "
+                    "with a maximum length of 64."
                 )
         self._validate_tool_message_id(message)
 
@@ -300,8 +299,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         """
         if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function_call.name):
             raise InvalidFunctionCallException(
-                f"Function name was {function_call.name} but must be a-z, A-Z, 0-9, "
-                "or contain underscores and dashes, with a maximum length of 64."
+                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
             )
 
     def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
@@ -548,9 +546,7 @@ class MistralRequestValidatorV3(MistralRequestValidator):
             raise InvalidRequestException("Tool call id has to be defined.")
 
         if not _TOOL_CALL_ID_REGEX.match(message.tool_call_id):
-            raise InvalidToolMessageException(
-                f"Tool call id was {message.tool_call_id} but must be a-z, A-Z, 0-9, with a length of 9."
-            )
+            raise InvalidToolMessageException("Tool call id must be a-z, A-Z, 0-9, with a length of 9.")
 
     def _validate_tool_call_id(self, tool_call: ToolCall, is_last_message: bool) -> None:
         r"""Check that a tool call ID is valid for the mode.
@@ -585,9 +581,7 @@ class MistralRequestValidatorV3(MistralRequestValidator):
                     )
 
         if not _TOOL_CALL_ID_REGEX.match(tool_call.id):
-            raise InvalidFunctionCallException(
-                f"Tool call id was {tool_call.id} but must be a-z, A-Z, 0-9, with a length of 9."
-            )
+            raise InvalidFunctionCallException("Tool call id must be a-z, A-Z, 0-9, with a length of 9.")
 
     def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
         self._validate_tool_call_id(tool_call, is_last_message=is_last_message)
@@ -694,9 +688,9 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
             if message.role == Roles.tool:
                 tool_call_id = message.tool_call_id
                 if tool_call_id in observed_tool_ids:
-                    raise InvalidMessageStructureException(f"Duplicate tool call id {tool_call_id} in tool results")
+                    raise InvalidMessageStructureException("Duplicate tool call id in tool results")
                 if tool_call_id not in expected_tool_ids:
-                    raise InvalidMessageStructureException(f"Unexpected tool call id {tool_call_id} in tool results")
+                    raise InvalidMessageStructureException("Unexpected tool call id in tool results")
                 observed_tool_ids.add(tool_call_id)
 
             elif message.role == Roles.assistant:
@@ -711,9 +705,7 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
                     # Validate that the number of function calls and ids are the same
                     for tool_call in message.tool_calls:
                         if tool_call.id in expected_tool_ids:
-                            raise InvalidMessageStructureException(
-                                f"Duplicate tool call id {tool_call.id} in assistant message"
-                            )
+                            raise InvalidMessageStructureException("Duplicate tool call id in assistant message")
                         expected_tool_ids.add(tool_call.id)
 
             prev_role = message.role

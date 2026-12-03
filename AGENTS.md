@@ -137,7 +137,10 @@ mistral-common/
 
 ### Error Handling
 - Use custom exceptions from `mistral_common.exceptions`
-- Provide meaningful error messages
+- Provide meaningful structural, enum, or type diagnostics (e.g. expected vs. actual Python type names, allowed enum/role/chunk values, HTTP status codes, schema validator keywords)
+- Never expose sensitive user data in exception messages or chained tracebacks — including message text/chunks, tool names/arguments/JSON schemas/tool-call IDs, image/audio URLs, local file paths, base64 payloads, voice names, or Pydantic `input_value`
+- Inherit Pydantic models from `MistralBase` (which sets `hide_input_in_errors=True`)
+- Use `raise ... from None` when wrapping exceptions whose messages may contain sensitive user data (such as `requests`, `OSError`, or `jsonschema.exceptions.SchemaError`), and do not attach `request`/`response` objects to re-raised HTTP exceptions
 
 ### Docstrings (Required)
 - Use Google-style docstrings

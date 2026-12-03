@@ -555,15 +555,15 @@ def test_encode_invalid_audio_url_chunk(tekkenizer: InstructTokenizerV7) -> None
     # Mock an invalid URL
     with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
         mock_get.side_effect = requests.RequestException("connection failed")
-        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from URL"):
+        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from the provided URL\.$"):
             tekkenizer.audio_encoder(AudioURLChunk(audio_url="https://example.com/invalid_audio.wav"))
 
     # Test with an invalid base64 string
     with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
         tekkenizer.audio_encoder(AudioURLChunk(audio_url="data:audio/wav;base64,invalid_base64_string"))
 
-    # Test with an invalide file path
-    with pytest.raises(FileNotFoundError, match=r"file='invalid_file_path.wav' does not exist"):
+    # Test with an invalid file path
+    with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
         tekkenizer.audio_encoder(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
 
 
@@ -1289,7 +1289,7 @@ def test_direct_invalid_speech_request() -> None:
     tokenizer = build_synthetic_v7_audio_tokenizer(profile=SYNTHETIC_V7_SPEECH)
     request = unknown_voice_speech_request()
 
-    with pytest.raises(InvalidRequestException, match=r"Unknown voice 'not-configured', expected one of \['preset'\]"):
+    with pytest.raises(InvalidRequestException, match=r"Unknown voice, expected one of \['preset'\]"):
         tokenizer.instruct_tokenizer.encode_speech_request(request)
 
 

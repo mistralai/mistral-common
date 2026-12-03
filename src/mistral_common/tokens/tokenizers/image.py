@@ -78,6 +78,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         ValueError: If the URL scheme is unsupported, a file URI points to a non-local host or to a file
             that cannot be read or is not a decodable image, or a data URL is malformed, its payload is not
             valid base64, or its payload is not a decodable image.
+        ImageDecodeException: If downloading or decoding the image from an HTTP(S) URL fails.
     """
     if isinstance(chunk, ImageChunk):
         return chunk.image
@@ -87,15 +88,15 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         try:
             image_data = base64.b64decode(data)
         except ValueError as e:
-            raise ValueError(f"Invalid image data URL {url[:64]}: payload is not valid base64.") from e
+            raise ValueError("Invalid image data URL: payload is not valid base64.") from e
         try:
             return Image.open(BytesIO(image_data))
         except Exception as e:
-            raise ValueError(f"Invalid image data URL {url[:64]}: payload is not a decodable image.") from e
+            raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
     if url.startswith("file://"):
         parsed = urlparse(url)
         if parsed.netloc not in ("", "localhost"):
-            raise ValueError(f"Unsupported file URI host {parsed.netloc!r}: only local files are supported.")
+            raise ValueError("Unsupported file URI host: only local files are supported.")
         try:
             with open(url2pathname(parsed.path), "rb") as file:
                 image = Image.open(file)
@@ -110,7 +111,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
     if url.startswith("http"):
         return download_image(url=url, timeout=None)
 
-    raise ValueError(f"Unsupported image url scheme {url}")
+    raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
 
 
 DATASET_MEAN = (0.48145466, 0.4578275, 0.40821073)  # RGB
