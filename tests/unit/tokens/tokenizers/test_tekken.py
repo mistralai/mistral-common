@@ -727,3 +727,77 @@ def test_init_rejects_vocab_smaller_than_inner_vocab_size() -> None:
 def test_is_tekkenizer_distinguishes_tekken_from_other_tokenizers(tekkenizer: Tekkenizer) -> None:
     assert is_tekkenizer(tekkenizer)
     assert not is_tekkenizer(cast(Tokenizer, object()))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "hello world",
+        "<s>[INST]hello[/INST]</s><pad><unk><SPECIAL_10>",
+        "café 🦊 日本語",
+        "lone surrogate \ud800 and \udfff and pair \ud83d\ude00",
+        " " * 10_000 + "hello",
+    ],
+    ids=["empty", "ascii", "literal-special-tokens", "unicode-emoji", "surrogates", "long-whitespace"],
+)
+@pytest.mark.parametrize(
+    ("bos", "eos"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["no-boundaries", "bos-only", "eos-only", "both-boundaries"],
+)
+def test_encode_matches_tiktoken_encode_for_ordinary_and_edge_inputs(
+    tekkenizer: Tekkenizer, text: str, bos: bool, eos: bool
+) -> None:
+    expected = [t + tekkenizer.num_special_tokens for t in tekkenizer._model.encode(text)]
+    if bos:
+        expected = [tekkenizer.bos_id, *expected]
+    if eos:
+        expected = [*expected, tekkenizer.eos_id]
+
+    assert tekkenizer.encode(s=text, bos=bos, eos=eos) == expected
+
+
+def test_encode_backtracking_error_raises_value_error() -> None:
+    pattern = (
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|"
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|"
+        r"\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+    )
+    vocab = quick_vocab([])
+    tokenizer = Tekkenizer(
+        vocab=vocab,
+        special_tokens=deprecated_special_tokens(),
+        pattern=pattern,
+        vocab_size=len(vocab) + 20,
+        num_special_tokens=20,
+        version=TokenizerVersion.v3,
+    )
+
+    with pytest.raises(ValueError, match="Failed to encode string") as exc_info:
+        tokenizer.encode(s=" " * 1_000_000, bos=False, eos=False)
+
+    cause = exc_info.value.__cause__
+    assert cause is not None
+    assert (type(cause).__module__, type(cause).__name__) == ("pyo3_runtime", "PanicException")
+
+
+def test_encode_reraises_non_panic_base_exceptions(tekkenizer: Tekkenizer, monkeypatch: pytest.MonkeyPatch) -> None:
+    class PanicException(BaseException):
+        pass
+
+    for exc in (KeyboardInterrupt(), PanicException("not from pyo3_runtime")):
+
+        def _raise(*args: object, _exc: BaseException = exc, **kwargs: object) -> list[int]:
+            raise _exc
+
+        monkeypatch.setattr(tekkenizer._model, "encode_ordinary", _raise)
+        with pytest.raises(type(exc)) as exc_info:
+            tekkenizer.encode(s="hello", bos=False, eos=False)
+        assert exc_info.value is exc
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+def test_decode_all_empty_input_across_policies(tekkenizer: Tekkenizer, policy: SpecialTokenPolicy) -> None:
+    assert tekkenizer._decode_all(tokens=[], special_token_policy=policy) == []
+    assert tekkenizer.decode(tokens=[], special_token_policy=policy) == ""
