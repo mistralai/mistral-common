@@ -209,14 +209,11 @@ class Tekkenizer(Tokenizer):
             special_tokens
         )
         inner_vocab_size = vocab_size - num_special_tokens
+        assert inner_vocab_size >= 0, (vocab_size, num_special_tokens)
 
         # reload vocab
         logger.info(f"Non special vocabulary size is {inner_vocab_size} with {num_special_tokens} special tokens.")
         self._tekken_token2id_nospecial = _reload_mergeable_ranks(vocab, max_vocab=inner_vocab_size)
-        assert set(range(inner_vocab_size)) == set(self._tekken_token2id_nospecial.values()), (
-            inner_vocab_size,
-            self._tekken_token2id_nospecial,
-        )
         self._model = tiktoken.Encoding(
             name=name,
             pat_str=pattern,
@@ -591,8 +588,17 @@ class Tekkenizer(Tokenizer):
         Returns:
             The string representation of the token. Special tokens are decoded as their
             token string; regular tokens are decoded using the underlying tiktoken model.
+
+        Raises:
+            ValueError: If `token_id` is negative.
+            KeyError: If `token_id` is not in the vocabulary.
         """
-        return self.decode([token_id], special_token_policy=SpecialTokenPolicy.KEEP)
+        n_special = self.num_special_tokens
+        if token_id < n_special:
+            if token_id < 0:
+                raise ValueError(f"Token ID must be non-negative, got {token_id}")
+            return self._all_special_tokens[token_id]["token_str"]
+        return self._model.decode_single_token_bytes(token_id - n_special).decode("utf-8", errors="replace")
 
     def id_to_byte_piece(
         self, token_id: int, special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE
@@ -627,6 +633,9 @@ class Tekkenizer(Tokenizer):
         return self._model.decode_single_token_bytes(token_id - self.num_special_tokens)
 
 
+_TOKEN_INFO_KEYS = frozenset({"rank", "token_bytes", "token_str"})
+
+
 def _reload_mergeable_ranks(
     vocab: list[TokenInfo],
     max_vocab: int | None = None,
@@ -643,7 +652,7 @@ def _reload_mergeable_ranks(
         Dictionary mapping byte sequences to their integer ranks.
     """
     if max_vocab is not None:
-        assert len(vocab) >= max_vocab, (len(vocab), max_vocab)
+        assert 0 <= max_vocab <= len(vocab), (len(vocab), max_vocab)
         if len(vocab) > max_vocab:
             vocab = vocab[:max_vocab]
             logger.info(f"Cutting non special vocabulary to first {len(vocab)} tokens.")
@@ -651,15 +660,14 @@ def _reload_mergeable_ranks(
     # build ranks
     ranks: dict[bytes, int] = {}
     for i, x in enumerate(vocab):
-        assert x.keys() == {"rank", "token_bytes", "token_str"}
+        assert x.keys() == _TOKEN_INFO_KEYS
         assert x["rank"] == i
         merge = base64.b64decode(x["token_bytes"])
         assert i >= 256 or merge == bytes([i]), (i, merge)
-        ranks[merge] = x["rank"]
+        ranks[merge] = i
 
-    # sanity check
+    # sanity check: unique keys with `x["rank"] == i` guarantee ranks are 0..len(vocab)-1
     assert len(ranks) == len(vocab)
-    assert set(ranks.values()) == set(range(len(ranks)))
 
     return ranks
 

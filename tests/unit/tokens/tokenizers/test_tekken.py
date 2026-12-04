@@ -19,6 +19,7 @@ from mistral_common.tokens.tokenizers.tekken import (
     SpecialTokenInfo,
     Tekkenizer,
     TokenInfo,
+    _reload_mergeable_ranks,
     is_tekken,
     is_tekkenizer,
 )
@@ -577,6 +578,40 @@ def test_string_and_piece_helpers_keep_special_token_text(tekkenizer: Tekkenizer
     assert tekkenizer.vocab()[276] == "hello"
 
 
+def test_id_to_piece_and_vocab_match_decode_across_piece_types() -> None:
+    tokenizer = build_tekkenizer_with_vocab(
+        vocab=quick_vocab(extra_toks=[b"hello", "café".encode(), "🦊".encode()]),
+        vocab_size=259 + 20,
+    )
+    # Special token, valid ASCII byte, invalid-UTF-8 byte (0x80 -> replacement char), valid UTF-8 merges.
+    assert tokenizer.id_to_piece(token_id=0) == "<unk>"
+    assert tokenizer.id_to_piece(token_id=1) == "<s>"
+    assert tokenizer.id_to_piece(token_id=20 + ord("A")) == "A"
+    assert tokenizer.id_to_piece(token_id=20 + 0x80) == "\ufffd"
+    assert tokenizer.id_to_piece(token_id=20 + 0xFF) == "\ufffd"
+    assert tokenizer.id_to_piece(token_id=276) == "hello"
+    assert tokenizer.id_to_piece(token_id=277) == "café"
+    assert tokenizer.id_to_piece(token_id=278) == "🦊"
+
+    expected = [
+        tokenizer.decode(tokens=[i], special_token_policy=SpecialTokenPolicy.KEEP) for i in range(tokenizer.n_words)
+    ]
+    assert [tokenizer.id_to_piece(token_id=i) for i in range(tokenizer.n_words)] == expected
+    assert tokenizer.vocab() == expected
+
+
+@pytest.mark.parametrize("token_id", [-1, -100], ids=["minus-one", "negative-hundred"])
+def test_id_to_piece_rejects_negative_token_id(tekkenizer: Tekkenizer, token_id: int) -> None:
+    with pytest.raises(ValueError, match="Token ID must be non-negative"):
+        tekkenizer.id_to_piece(token_id=token_id)
+
+
+@pytest.mark.parametrize("offset", [0, 10], ids=["at-n-words", "past-n-words"])
+def test_id_to_piece_rejects_out_of_range_token_id(tekkenizer: Tekkenizer, offset: int) -> None:
+    with pytest.raises(KeyError):
+        tekkenizer.id_to_piece(token_id=tekkenizer.n_words + offset)
+
+
 def test_vocab_is_built_on_first_use() -> None:
     # A full-size vocabulary, so that the concurrent first calls below overlap.
     tokenizer = Tekkenizer.from_file(path=Path(mistral_common.__file__).parent / "data" / "tekken_240911.json")
@@ -722,6 +757,48 @@ def test_init_rejects_vocab_smaller_than_inner_vocab_size() -> None:
     # 256 byte tokens cannot fill an inner vocab of 257 mergeable ranks
     with pytest.raises(AssertionError, match=r"\(277, 256, 20\)"):
         build_tekkenizer_with_vocab(vocab=quick_vocab(extra_toks=()), vocab_size=257 + 20)
+
+
+def test_init_rejects_vocab_size_smaller_than_num_special_tokens() -> None:
+    with pytest.raises(AssertionError, match=r"\(19, 20\)"):
+        build_tekkenizer_with_vocab(vocab=quick_vocab(extra_toks=()), vocab_size=19)
+
+
+@pytest.mark.parametrize(
+    ("vocab", "max_vocab"),
+    [
+        ([cast(TokenInfo, {"rank": 0, "token_bytes": "AA=="})], None),
+        ([cast(TokenInfo, {"rank": 0, "token_bytes": "AA==", "token_str": "\x00", "extra": 1})], None),
+        (
+            [
+                TokenInfo(rank=0, token_bytes="AA==", token_str="\x00"),
+                TokenInfo(rank=2, token_bytes="AQ==", token_str="\x01"),
+            ],
+            None,
+        ),
+        (
+            [
+                *quick_vocab(extra_toks=()),
+                TokenInfo(rank=256, token_bytes=base64.b64encode(b"dup").decode(), token_str="dup"),
+                TokenInfo(rank=257, token_bytes=base64.b64encode(b"dup").decode(), token_str="dup"),
+            ],
+            None,
+        ),
+        (quick_vocab(extra_toks=()), -1),
+        (quick_vocab(extra_toks=()), 257),
+    ],
+    ids=[
+        "missing-key",
+        "extra-key",
+        "non-contiguous-rank",
+        "duplicate-bytes",
+        "negative-max-vocab",
+        "oversized-max-vocab",
+    ],
+)
+def test_reload_mergeable_ranks_rejects_malformed_inputs(vocab: list[TokenInfo], max_vocab: int | None) -> None:
+    with pytest.raises(AssertionError):
+        _reload_mergeable_ranks(vocab, max_vocab=max_vocab)
 
 
 def test_is_tekkenizer_distinguishes_tekken_from_other_tokenizers(tekkenizer: Tekkenizer) -> None:
