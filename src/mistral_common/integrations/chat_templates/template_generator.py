@@ -441,11 +441,14 @@ def _generate_system_prompt_handling_v7_plus(config: TemplateConfig) -> list[str
     if config.audio_support and config.version < TokenizerVersion.v13:
         lines.extend(
             [
-                "{%- if messages[0]['role'] in ['system', 'developer'] or default_system_message != '' %}",
-                "    {%- set has_sp = true %}",
-                "{%- else %}",
-                "    {%- set has_sp = false %}",
-                "{%- endif %}",
+                "{#- Look for a system message anywhere in the conversation, as the tokenizer does. #}",
+                "{%- set ns_sp = namespace(has_sp=default_system_message != '') %}",
+                "{%- for message in messages %}",
+                "    {%- if message['role'] in ['system', 'developer'] %}",
+                "        {%- set ns_sp.has_sp = true %}",
+                "    {%- endif %}",
+                "{%- endfor %}",
+                "{%- set has_sp = ns_sp.has_sp %}",
             ]
         )
 
