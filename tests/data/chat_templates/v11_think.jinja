@@ -70,7 +70,7 @@
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
             {%- for msg in ns_agg.current_group %}
                 {#- Convert reasoning / reasoning_content to a leading thinking chunk. #}
-                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg else (msg['reasoning'] if 'reasoning' in msg else none) %}
+                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg and msg['reasoning_content'] is not none else (msg['reasoning'] if 'reasoning' in msg else none) %}
                 {%- if reasoning is not none and reasoning != '' %}
                     {%- if msg['content'] is not none and msg['content'] is not string %}
                         {%- for block in msg['content'] %}
