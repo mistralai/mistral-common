@@ -24,6 +24,19 @@ _AUDIO = 24
 _BEGIN_AUDIO = 25
 
 
+@pytest.mark.parametrize("filename", ["clip one.wav", "clip%20one.wav"])
+def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str) -> None:
+    """A local filename and its encoded file URI load the same samples."""
+    path = tmp_path / filename
+    sf.write(file=path, data=np.zeros(16, dtype=np.float32), samplerate=16_000)
+
+    local_audio = Audio.from_file(file=str(path))
+    uri_audio = Audio.from_file(file=path.as_uri())
+
+    assert uri_audio.sampling_rate == local_audio.sampling_rate
+    np.testing.assert_array_equal(uri_audio.audio_array, local_audio.audio_array)
+
+
 def _encode(num_samples: int, chunk_length_s: float | None) -> tuple[np.ndarray, list[int]]:
     # Voxtral audio settings: 16 kHz, 12.5 audio tokens per second, hop 160 and window 400.
     # One audio token covers 16_000 / 12.5 / 160 = 8 spectrogram frames.
