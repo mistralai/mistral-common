@@ -825,7 +825,7 @@ def _generate_reasoning_to_thinking_inline() -> list[str]:
     return [
         "                {#- Convert reasoning / reasoning_content to a leading thinking chunk. #}",
         "                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg "
-        "else (msg['reasoning'] if 'reasoning' in msg else none) %}",
+        "and msg['reasoning_content'] is not none else (msg['reasoning'] if 'reasoning' in msg else none) %}",
         "                {%- if reasoning is not none and reasoning != '' %}",
         "                    {%- if msg['content'] is not none and msg['content'] is not string %}",
         "                        {%- for block in msg['content'] %}",
