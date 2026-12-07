@@ -56,7 +56,13 @@ class Audio:
     constructors.
     """
 
-    def __init__(self, audio_array: np.ndarray, sampling_rate: int, format: str) -> None:
+    def __init__(
+        self,
+        audio_array: np.ndarray,
+        sampling_rate: int,
+        format: str,
+        subtype: str | None = None,
+    ) -> None:
         r"""Initialize an Audio instance with audio data, sampling rate, and format.
 
         Args:
@@ -64,14 +70,17 @@ class Audio:
             sampling_rate: The sampling rate of the audio in Hz.
             format: The audio file format (e.g., "wav", "mp3"). Must be a
                 format supported by soundfile.
+            subtype: Optional soundfile sample encoding subtype (e.g., "PCM_16",
+                "PCM_24"). When provided, must be valid for `format`.
 
         Raises:
-            AssertionError: If `audio_array` is not a 1-D numpy array, or format
-                is not supported.
+            AssertionError: If `audio_array` is not a 1-D numpy array, `format`
+                is not supported, or `subtype` is not valid for `format`.
         """
         self.audio_array = audio_array
         self.sampling_rate = sampling_rate
         self.format = format
+        self.subtype = subtype
         self._check_valid()
 
     def __repr__(self) -> str:
@@ -86,6 +95,10 @@ class Audio:
         assert self.audio_array.ndim == 1, f"{self.audio_array.ndim=}"
         assert_soundfile_installed()
         assert self.format in EXPECTED_FORMAT_VALUES, f"{self.format=} not in {EXPECTED_FORMAT_VALUES=}"
+        if self.subtype is not None:
+            assert sf.check_format(format=self.format.upper(), subtype=self.subtype), (
+                f"{self.subtype=} is not valid for {self.format=}"
+            )
 
     @property
     def duration(self) -> float:
@@ -218,11 +231,15 @@ class Audio:
                     audio_array = f.read(dtype="float32")
                     sampling_rate = f.samplerate
                     audio_format = f.format
+                    audio_subtype = f.subtype
         except Exception as e:
             raise AudioDecodeException("Could not decode the audio.") from e
 
         format_enum = AudioFormat(audio_format)
         format = format_enum.value.lower()
+        subtype = (
+            audio_subtype if audio_subtype and sf.check_format(format=audio_format, subtype=audio_subtype) else None
+        )
 
         if audio_array.ndim != 1:
             if strict:
@@ -230,7 +247,7 @@ class Audio:
             else:
                 audio_array = audio_array.mean(axis=1)
 
-        return Audio(audio_array=audio_array, sampling_rate=sampling_rate, format=format)
+        return Audio(audio_array=audio_array, sampling_rate=sampling_rate, format=format, subtype=subtype)
 
     def to_base64(self, format: str, prefix: bool = False) -> str:
         r"""Convert the audio data to a base64 encoded string.
@@ -251,8 +268,22 @@ class Audio:
 
         assert format in EXPECTED_FORMAT_VALUES, f"{format=} not in {EXPECTED_FORMAT_VALUES=}"
 
+        sf_format = format.upper()
+        # Retain the source encoding subtype when compatible with the target format so
+        # higher-bit-depth PCM (e.g. PCM_24) is not silently truncated to PCM_16.
+        subtype = (
+            self.subtype
+            if self.subtype is not None and sf.check_format(format=sf_format, subtype=self.subtype)
+            else None
+        )
         with io.BytesIO() as audio_file:
-            sf.write(audio_file, self.audio_array, self.sampling_rate, format=format.upper())
+            sf.write(
+                file=audio_file,
+                data=self.audio_array,
+                samplerate=self.sampling_rate,
+                format=sf_format,
+                subtype=subtype,
+            )
             audio_file.seek(0)
             base64_str = base64.b64encode(audio_file.read()).decode("utf-8")
         if prefix:

@@ -158,7 +158,13 @@ class TranscriptionRequest(BaseCompletionRequest):
             fmt = audio.format.lower()
 
             buffer = io.BytesIO()
-            sf.write(buffer, audio.audio_array, audio.sampling_rate, format=audio.format)
+            sf.write(
+                file=buffer,
+                data=audio.audio_array,
+                samplerate=audio.sampling_rate,
+                format=audio.format,
+                subtype=audio.subtype,
+            )
             # reset cursor to beginning
             buffer.seek(0)
 

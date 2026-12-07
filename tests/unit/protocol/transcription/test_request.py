@@ -1,10 +1,13 @@
 import base64
+import io
 
 import numpy as np
 import pytest
+import soundfile as sf
 from openai.types.audio.transcription_create_params import TranscriptionCreateParamsBase
 from pydantic_extra_types.language_code import LanguageAlpha2
 
+from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
 
@@ -97,3 +100,46 @@ def test_transcription_request_to_openai_rejects_invalid_audio_bytes() -> None:
 
     with pytest.raises(ValueError, match="Failed to detect audio format"):
         request.to_openai()
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_transcription_request_preserves_pcm24_mono_wav(representation: str) -> None:
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    source = io.BytesIO()
+    sf.write(file=source, data=signal, samplerate=16_000, format="WAV", subtype="PCM_24")
+    source_bytes = source.getvalue()
+    source_b64 = base64.b64encode(source_bytes).decode("ascii")
+
+    request = TranscriptionRequest(
+        audio=source_b64 if representation == "base64" else source_bytes,
+        language=None,
+        target_streaming_delay_ms=None,
+    )
+    exported = request.to_openai()
+    with sf.SoundFile(exported["file"]) as exported_file:
+        assert exported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(exported_file.read(dtype="float32"), signal)
+
+    imported = TranscriptionRequest.from_openai(openai_request={"file": io.BytesIO(source_bytes), "model": "model"})
+    assert isinstance(imported.audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(imported.audio))) as imported_file:
+        assert imported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(imported_file.read(dtype="float32"), signal)
+
+
+def test_transcription_request_from_openai_pcm24_stereo_strict_and_downmix() -> None:
+    mono_expected = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    stereo = np.stack([mono_expected, mono_expected], axis=1)
+    source = io.BytesIO()
+    sf.write(file=source, data=stereo, samplerate=16_000, format="WAV", subtype="PCM_24")
+    source_bytes = source.getvalue()
+
+    with pytest.raises(AudioDecodeException, match="expected mono"):
+        TranscriptionRequest.from_openai(openai_request={"file": io.BytesIO(source_bytes)}, strict=True)
+
+    imported = TranscriptionRequest.from_openai(openai_request={"file": io.BytesIO(source_bytes)}, strict=False)
+    assert isinstance(imported.audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(imported.audio))) as imported_file:
+        assert imported_file.channels == 1
+        assert imported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(imported_file.read(dtype="float32"), mono_expected)
