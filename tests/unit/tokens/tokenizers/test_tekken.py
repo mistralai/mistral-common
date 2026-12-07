@@ -2,6 +2,7 @@ import base64
 import copy
 import json
 import pickle
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Sequence, cast
@@ -878,3 +879,63 @@ def test_encode_reraises_non_panic_base_exceptions(tekkenizer: Tekkenizer, monke
 def test_decode_all_empty_input_across_policies(tekkenizer: Tekkenizer, policy: SpecialTokenPolicy) -> None:
     assert tekkenizer._decode_all(tokens=[], special_token_policy=policy) == []
     assert tekkenizer.decode(tokens=[], special_token_policy=policy) == ""
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+@pytest.mark.parametrize(
+    ("make_tokens", "expected_bad_id"),
+    [
+        (lambda _n: [-1], lambda _n: -1),
+        (lambda _n: [-1000], lambda _n: -1000),
+        (lambda _n: [276, -1], lambda _n: -1),
+        (lambda _n: [1, -1], lambda _n: -1),
+        (lambda n: [n], lambda n: n),
+        (lambda n: [n + 1], lambda n: n + 1),
+        (lambda _n: [10**30], lambda _n: 10**30),
+        (lambda n: [276, n], lambda n: n),
+    ],
+    ids=[
+        "neg-one",
+        "neg-large",
+        "mixed-regular-and-neg",
+        "mixed-special-and-neg",
+        "at-n-words",
+        "above-n-words",
+        "overflow",
+        "mixed-regular-and-oob",
+    ],
+)
+def test_decode_rejects_out_of_range_token_ids(
+    tekkenizer: Tekkenizer,
+    policy: SpecialTokenPolicy,
+    make_tokens: Callable[[int], list[int]],
+    expected_bad_id: Callable[[int], int],
+) -> None:
+    tokens = make_tokens(tekkenizer.n_words)
+    bad_id = expected_bad_id(tekkenizer.n_words)
+    expected_msg = re.escape(f"Token ID must be in [0, {tekkenizer.n_words}), got {bad_id}")
+    with pytest.raises(ValueError, match=expected_msg):
+        tekkenizer.decode(tokens=tokens, special_token_policy=policy)
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+@pytest.mark.parametrize(
+    "make_token_id",
+    [
+        lambda _n: -1,
+        lambda _n: -1000,
+        lambda n: n,
+        lambda n: n + 1,
+        lambda _n: 10**30,
+    ],
+    ids=["neg-one", "neg-large", "at-n-words", "above-n-words", "overflow"],
+)
+def test_id_to_byte_piece_rejects_out_of_range_token_ids(
+    tekkenizer: Tekkenizer,
+    policy: SpecialTokenPolicy,
+    make_token_id: Callable[[int], int],
+) -> None:
+    token_id = make_token_id(tekkenizer.n_words)
+    expected_msg = re.escape(f"Token ID must be in [0, {tekkenizer.n_words}), got {token_id}")
+    with pytest.raises(ValueError, match=expected_msg):
+        tekkenizer.id_to_byte_piece(token_id=token_id, special_token_policy=policy)
