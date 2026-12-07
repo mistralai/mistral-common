@@ -5,9 +5,19 @@
 {{- bos_token }}
 
 
+{#- Reject an empty conversation, as the tokenizer does. #}
+{%- if messages | length == 0 %}
+    {{- raise_exception('Conversation must have at least one message') }}
+{%- endif %}
+
+{#- A single message must be a user or system message, as the tokenizer requires. #}
+{%- if messages | length == 1 and messages[0]['role'] not in ['user', 'system', 'developer'] %}
+    {{- raise_exception('Conversation must start with a user message or system message') }}
+{%- endif %}
+
 {#- Handle system prompt if it exists. #}
 {%- set loop_messages = messages %}
-{%- if messages[0]['role'] != 'system' and default_system_message != '' %}
+{%- if messages[0]['role'] not in ['system', 'developer'] and default_system_message != '' %}
     {{- '[SYSTEM_PROMPT]' ~ default_system_message ~ '[/SYSTEM_PROMPT]' }}
 {%- endif %}
 
@@ -65,6 +75,8 @@
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set ns_agg = namespace(messages=[], current_group=[], current_role=none) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
+    {#- Read the developer role as system, as the tokenizer does. #}
+    {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
     {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
         {%- if ns_agg.current_role == 'tool' %}
             {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}
@@ -72,7 +84,7 @@
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
             {%- for msg in ns_agg.current_group %}
                 {#- Convert reasoning / reasoning_content to a leading thinking chunk. #}
-                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg else (msg['reasoning'] if 'reasoning' in msg else none) %}
+                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg and msg['reasoning_content'] is not none else (msg['reasoning'] if 'reasoning' in msg else none) %}
                 {%- if reasoning is not none and reasoning != '' %}
                     {%- if msg['content'] is not none and msg['content'] is not string %}
                         {%- for block in msg['content'] %}
@@ -96,12 +108,12 @@
                     {%- endif %}
                 {%- endif %}
                 {%- if msg['content'] is string %}
-                    {%- set ns_c.text_parts = ns_c.text_parts + [msg['content']] %}
+                    {%- set ns_c.text_parts = ns_c.text_parts + ([msg['content']] if msg['content'] else []) %}
                 {%- elif msg['content'] is not none %}
                     {%- set ns_msg = namespace(msg_text_parts=[]) %}
                     {%- for block in msg['content'] %}
                         {%- if block['type'] == 'text' %}
-                            {%- set ns_msg.msg_text_parts = ns_msg.msg_text_parts + [block['text']] %}
+                            {%- set ns_msg.msg_text_parts = ns_msg.msg_text_parts + ([block['text']] if block['text'] else []) %}
                         {%- else %}
                             {%- if ns_msg.msg_text_parts | length > 0 %}
                                 {%- set ns_c.text_parts = ns_c.text_parts + [ns_msg.msg_text_parts | join('')] %}
@@ -149,8 +161,8 @@
 
 {#- Validates message ordering. #}
 {%- set ns = namespace(available_tools_and_settings_emitted=false) %}
-{%- if loop_messages | length > 0 and loop_messages[0]['role'] not in ['user', 'system'] %}
-    {{- raise_exception('Conversation must start with a user or system message, got ' ~ loop_messages[0]['role'] ~ '.') }}
+{%- if loop_messages | length > 0 and loop_messages[0]['role'] not in ['user', 'system', 'assistant'] %}
+    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ loop_messages[0]['role'] ~ '.') }}
 {%- endif %}
 {%- set ns_order = namespace(previous_role=none) %}
 {%- for message in loop_messages %}
@@ -203,6 +215,7 @@
 
     {#- Assistant messages supports text and thinking content. #}
     {%- elif message['role'] == 'assistant' %}
+        {%- generation -%}
         {%- if (message['content'] is none or message['content'] == '' or message['content']|length == 0) and (message['tool_calls'] is not defined or message['tool_calls'] is none or message['tool_calls']|length == 0) %}
             {{- raise_exception('Assistant message must have a string or a list of chunks in content or a list of tool calls.') }}
         {%- endif %}
@@ -226,6 +239,7 @@
         {%- endif %}
 
         {{- eos_token }}
+        {%- endgeneration -%}
 
     {#- Tool messages (multimodal). #}
     {%- elif message['role'] == 'tool' %}
