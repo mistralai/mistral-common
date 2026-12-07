@@ -120,11 +120,19 @@ def _build_response_template(version: TokenizerVersion, thinking_mode: ThinkingM
             }
         else:
             assert version.uses_pre_v11_tool_format, f"Unsupported tool-call format for tokenizer version {version}"
-            transform: dict[str, Any] = {"id": "{id}"} if version != TokenizerVersion.v2 else {}
+            has_id = version != TokenizerVersion.v2
+            transform: dict[str, Any] = {"id": "{id}"} if has_id else {}
             transform["type"] = "function"
             transform["function"] = {"name": "{name}", "arguments": "{arguments}"}
+            # v3/v7 tool calls may omit "id" in the JSON payload; an empty named
+            # capture seeds a default id="" that each call's own "id" overrides.
+            open_field = (
+                {"open_pattern": re.escape(SpecialTokens.tool_calls.value) + "(?P<id>)"}
+                if has_id
+                else {"open": SpecialTokens.tool_calls.value}
+            )
             fields["tool_calls"] = {
-                "open": SpecialTokens.tool_calls.value,
+                **open_field,
                 "close": SpecialTokens.eos.value,
                 "content": "json",
                 "transform_each": True,
