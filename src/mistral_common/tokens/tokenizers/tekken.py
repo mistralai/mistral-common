@@ -504,9 +504,13 @@ class Tekkenizer(Tokenizer):
         decoded: list[str] = []
         for is_special, group in groupby(tokens, lambda t: t < n_special):
             if is_special:
+                group_tokens = list(group)
+                min_token = min(group_tokens)
+                if min_token < 0:
+                    raise ValueError(f"Token ID must be in [0, {self._vocab_size}), got {min_token}")
                 if special_token_policy == SpecialTokenPolicy.RAISE:
                     raise ValueError(
-                        f"Decoding `tokens` that contain special tokens ({list(group)}) is not allowed. \n"
+                        f"Decoding `tokens` that contain special tokens ({group_tokens}) is not allowed. \n"
                         "Either make sure `tokens` do not include any special tokens or, "
                         "if you want to decode `tokens` that includes special tokens, "
                         "pass `special_token_policy=SpecialTokenPolicy.IGNORE` or `SpecialTokenPolicy.KEEP` "
@@ -517,13 +521,23 @@ class Tekkenizer(Tokenizer):
                         "\n```"
                     )
                 elif special_token_policy == SpecialTokenPolicy.KEEP:
-                    decoded.extend(self._all_special_tokens[t]["token_str"] for t in group)
+                    decoded.extend(self._all_special_tokens[t]["token_str"] for t in group_tokens)
                 elif special_token_policy == SpecialTokenPolicy.IGNORE:
                     continue
                 # TODO: Could use "tokens_str" from vocab.json
                 # but need to handle null cases.
             else:
-                decoded.append(self._model.decode([t - n_special for t in group]))
+                regular_tokens = [t - n_special for t in group]
+                try:
+                    decoded.append(self._model.decode(regular_tokens))
+                except (KeyError, OverflowError) as e:
+                    bad_token = next(
+                        (t + n_special for t in regular_tokens if t + n_special >= self._vocab_size),
+                        None,
+                    )
+                    if bad_token is None:
+                        raise
+                    raise ValueError(f"Token ID must be in [0, {self._vocab_size}), got {bad_token}") from e
         return decoded
 
     def is_byte(self, token_id: int) -> bool:
@@ -588,8 +602,8 @@ class Tekkenizer(Tokenizer):
             The decoded UTF-8 string.
 
         Raises:
-            ValueError: If `special_token_policy` is invalid or RAISE is set and
-                special tokens are encountered.
+            ValueError: If `special_token_policy` is invalid, RAISE is set and
+                special tokens are encountered, or any token ID is outside `[0, n_words)`.
         """
         special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
@@ -634,11 +648,14 @@ class Tekkenizer(Tokenizer):
 
         Raises:
             ValueError: If `special_token_policy` is RAISE and `token_id` is a special token,
-                or if `special_token_policy` is invalid.
+                if `special_token_policy` is invalid, or if `token_id` is outside `[0, n_words)`.
         """
         special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
-        if token_id < self.num_special_tokens:
+        if not 0 <= token_id < self._vocab_size:
+            raise ValueError(f"Token ID must be in [0, {self._vocab_size}), got {token_id}")
+
+        if token_id < self._num_special_tokens:
             if special_token_policy == SpecialTokenPolicy.KEEP:
                 return self._all_special_tokens[token_id]["token_str"].encode("utf-8")
             elif special_token_policy == SpecialTokenPolicy.RAISE:
@@ -646,7 +663,7 @@ class Tekkenizer(Tokenizer):
             else:
                 return b""
 
-        return self._model.decode_single_token_bytes(token_id - self.num_special_tokens)
+        return self._model.decode_single_token_bytes(token_id - self._num_special_tokens)
 
 
 _TOKEN_INFO_KEYS = frozenset({"rank", "token_bytes", "token_str"})
