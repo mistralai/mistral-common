@@ -1,4 +1,5 @@
 import base64
+import traceback
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,73 @@ def test_image_from_chunk_file_uri_with_localhost(tmp_path: Path) -> None:
 def test_image_from_chunk_file_uri_with_remote_host_is_unsupported() -> None:
     with pytest.raises(ValueError, match="Unsupported file URI host 'remote-host'"):
         image_from_chunk(chunk=ImageURLChunk(image_url="file://remote-host/image.png"))
+
+
+def _assert_anonymized_file_uri_error(exc: BaseException, *, url: str, path: Path) -> None:
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
+    rendered = f"{exc}\n{''.join(traceback.format_exception(exc))}"
+    for secret in (url, str(path), path.name):
+        assert secret not in rendered
+
+
+def test_image_from_chunk_file_uri_missing_file_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "missing.png"
+    url = path.as_uri()
+
+    with pytest.raises(
+        ValueError, match=r"^Invalid image file URI: cannot load file: No such file or directory\.$"
+    ) as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+def test_image_from_chunk_file_uri_directory_raises_value_error(tmp_path: Path) -> None:
+    directory = tmp_path / "secret_dir"
+    directory.mkdir()
+    url = directory.as_uri()
+
+    with pytest.raises(ValueError, match=r"^Invalid image file URI: cannot load file: Is a directory\.$") as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=directory)
+
+
+def test_image_from_chunk_file_uri_not_an_image_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "not_an_image.png"
+    path.write_text("hello")
+    url = path.as_uri()
+
+    with pytest.raises(ValueError, match=r"^Invalid image file URI: file is not a decodable image\.$") as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+def test_image_from_chunk_file_uri_truncated_image_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "truncated.png"
+    Image.new("RGB", (64, 64), color="red").save(path)
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+    url = path.as_uri()
+
+    with pytest.raises(ValueError, match=r"^Invalid image file URI: cannot load file\.$") as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+def test_image_from_chunk_file_uri_os_error_without_errno_does_not_leak_path(tmp_path: Path) -> None:
+    path = _save_image(tmp_path / "secret_image.png")
+    url = path.as_uri()
+
+    with (
+        patch("mistral_common.tokens.tokenizers.image.Image.open", side_effect=OSError(f"failed to decode {path}")),
+        pytest.raises(ValueError, match=r"^Invalid image file URI: cannot load file\.$") as e,
+    ):
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
 
 
 @pytest.mark.parametrize("spatial_merge_size", [1, 2])
