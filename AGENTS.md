@@ -136,6 +136,8 @@ mistral-common/
 - Use absolute imports for modules within the project
 - Do NOT use wildcard imports
 - Do NOT add import inside `__init__`
+- Keep imports at module top-level; do NOT add function-local imports unless required for optional dependencies or circular imports
+- Use `mistral_common.imports` helpers (`is_package_installed`, `assert_package_installed`, and the `is_*_installed` / `assert_*_installed` helpers) instead of ad-hoc `try/except ImportError` flags
 - Use `TYPE_CHECKING` blocks for type-only imports
 - Do NOT use `from __future__ import annotations`
 
