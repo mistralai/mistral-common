@@ -21,6 +21,7 @@ mistral-common/
 │       ├── integrations/
 │       ├── protocol/
 │       ├── tokens/
+│       ├── utils/
 │       └── ...
 ├── scripts/
 ├── tests/
@@ -32,13 +33,14 @@ mistral-common/
 ```
 
 ### Root-level files in src/mistral_common/
-- `audio.py`: Audio processing utilities including Audio class and mel-scale conversions
+- `audio.py`: Mel-scale conversions and mel filter bank utilities
 - `base.py`: Base Pydantic model configuration
 - `deprecation.py`: Deprecation utilities (`deprecated_import`, `warn_once`) for emitting one-shot warnings on moved or removed symbols
 - `exceptions.py`: Custom exception classes for the library
 - `image.py`: Image processing utilities including download and serialization
 - `imports.py`: Import utilities and dependency checks
-- `multimodal.py`: Multimodal processing utilities deprecated in favor to `image.py`
+- `multimodal.py`: Multimodal processing utilities deprecated in favor of `image.py`
+- `types.py`: Shared type aliases (`TimeoutType`, `JSONSchemaDict`)
 
 ### Protocol
 - `src/mistral_common/protocol/`: Protocol handling
@@ -56,13 +58,13 @@ mistral-common/
     - `request.py`: Definition of `TranscriptionRequest`. This is the entry point of user queries for Transcription requests
   - `speech/`: Speech protocol
     - `request.py`: Definition of `SpeechRequest`. This is the entry point of user queries for Speech requests
-  - `base.py`: Definition of `BaseCompletionRequest` subclassed by FIM and Instruct requests
+  - `base.py`: Definition of `BaseCompletionRequest` subclassed by Instruct, FIM, Transcription, and Speech requests
   - `utils.py`: Utility functions
 
 ### Tokenization
 - `src/mistral_common/tokens/`: Tokenization
   - `tokenizers/`: Tokenizer implementations
-    - `audio.py`: Audio processing
+    - `audio.py`: Audio processing including `Audio` class and `AudioEncoder`
     - `base.py`: Base Tokenizer implementation
     - `image.py`: Image processing
     - `instruct.py`: Instruct Tokenizer that encodes requests via Tekken tokenizer
@@ -72,7 +74,6 @@ mistral-common/
     - `sentencepiece.py`: Sentence Piece tokenizer (deprecated)
     - `tekken.py`: Tekken tokenizer used by all recent models
     - `utils.py`: Utility functions for the tokenizers
-  - `instruct/`: deprecated in favor of `src/mistral_common/protocol/instruct/request.py`
 
 ### Guidance (Grammar)
 - `src/mistral_common/guidance/`: Creates Lark grammars for tool calls, JSON schema and reasoning using llguidance
@@ -88,11 +89,18 @@ mistral-common/
   - `hf_tokenizers/`: HuggingFace `response_template` generation for `parse_response`
     - `response_template.py`: `generate_response_template` / `convert_tokenizer_to_response_template` with `ThinkingMode`
 
+### Utilities
+- `src/mistral_common/utils/`: Shared utilities
+  - `data_url.py`: Base64 data URL prefix stripping (`maybe_strip_base64_data_url_prefix`)
+  - `download.py`: Download timeout validation and `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` resolution
+  - `json_utils.py`: Draft 7 JSON Schema validation (`validate_json_schema_by_draft7`)
+
 ### Scripts
 - `scripts/generate_chat_template.py`: CLI for generating and saving chat templates
+- `scripts/publish_docs.sh`: Builds documentation and pushes `site/` to the `gh-pages` branch
 - `scripts/run_downstream_tests.py`: Runs this repository's downstream tests (`tests/integration/downstream/`) and vLLM's and Transformers' own Mistral tests against the latest releases
 
-## Experimental
+### Experimental
 - `src/mistral_common/experimental/`: Experimental features
   - `utils.py`: Utility functions
   - `tools.py`: Tool calls parser
@@ -102,7 +110,7 @@ mistral-common/
     - `main.py`: Application entry point
     - `models.py`: Pydantic models
 
-## Data
+### Data
 - `src/mistral_common/data/`: Data files for tokenizers
 
 ### Other files and directories
@@ -128,6 +136,8 @@ mistral-common/
 - Use absolute imports for modules within the project
 - Do NOT use wildcard imports
 - Do NOT add import inside `__init__`
+- Keep imports at module top-level; do NOT add function-local imports unless required for optional dependencies or circular imports
+- Use `mistral_common.imports` helpers (`is_package_installed`, `assert_package_installed`, and the `is_*_installed` / `assert_*_installed` helpers) instead of ad-hoc `try/except ImportError` flags
 - Use `TYPE_CHECKING` blocks for type-only imports
 - Do NOT use `from __future__ import annotations`
 
@@ -156,14 +166,14 @@ mistral-common/
 
 ### Test organization
 
-- New unit tests belong under `tests/unit/` and mirror the source package structure.
-- Tests for scripts in `scripts/` live under `tests/scripts/`.
-- New integration tests belong under `tests/integration/` and exercise public workflows.
-- Existing tests elsewhere are legacy during the ongoing migration and are removed as their replacements land.
+- Unit tests belong under `tests/unit/` and mirror the source package structure.
+- Tests for scripts in `scripts/` live under `tests/unit/scripts/`.
+- Integration tests belong under `tests/integration/` and exercise public workflows.
+- Shared test helpers (and their unit tests) live under `tests/utils/`, fixtures under `tests/fixtures/`, and test data under `tests/data/`.
 
 ## Development Workflow
 
-1. Set up using uv
+1. Set up using uv (`pyproject.toml` pins `[tool.uv] required-version = "==0.12.6"`)
 
 ```bash
 uv sync --frozen --all-extras --group dev --python 3.12
@@ -179,6 +189,12 @@ uv run pre-commit install
 - Backward Compatibility: Don't break existing functionality
 
 3. Run checks
+
+   - Verify the lockfile is up to date:
+
+   ```bash
+   uv lock --check
+   ```
 
    - Lint and check formatting:
 
