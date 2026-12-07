@@ -4,17 +4,19 @@ This module contains helpers that depend on `transformers` and
 `tokenizers`.  General-purpose helpers live in `helpers.py`.
 """
 
+import base64
 import json
+from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
-try:
-    from transformers import PreTrainedTokenizerFast
-    from transformers.utils.chat_template_utils import render_jinja_template
-
-    _HAS_TRANSFORMERS = True
-except ImportError:
-    _HAS_TRANSFORMERS = False
+from tokenizers import Regex, decoders, pre_tokenizers, processors
+from tokenizers import Tokenizer as HFTokenizer
+from tokenizers.models import BPE
+from transformers import AddedToken, PreTrainedTokenizerFast
+from transformers.integrations.mistral.tokenizer import MistralConverter
+from transformers.utils.chat_template_utils import render_jinja_template
 
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 
@@ -57,7 +59,6 @@ def encode_transformers(
     Converts a ChatCompletionRequest to OpenAI format and renders through
     the HuggingFace transformers rendering pipeline.
     """
-    assert _HAS_TRANSFORMERS, "transformers is required"
     openai_request = _to_openai_request(chat_request, keep_name_for_tools)
     return _render_via_transformers(chat_template, openai_request)
 
@@ -68,11 +69,28 @@ def encode_transformers_from_openai(chat_template: str, openai_request: dict[str
     Use this for tests with hand-crafted dicts (e.g., invalid input tests)
     that cannot be represented as a ChatCompletionRequest.
     """
-    assert _HAS_TRANSFORMERS, "transformers is required"
     return _render_via_transformers(chat_template, openai_request)
 
 
-def build_hf_tokenizer(tekken_path: Path, chat_template: str) -> "PreTrainedTokenizerFast":
+@lru_cache(maxsize=4)
+def _build_base_bpe(
+    token_bytes_b64: tuple[str, ...], num_special: int
+) -> tuple[MappingProxyType[str, int], tuple[tuple[str, str], ...]]:
+    r"""Extract immutable base BPE token-to-ID mapping and merges from Tekken vocab bytes.
+
+    Args:
+        token_bytes_b64: Base64-encoded token byte strings from the Tekken vocabulary.
+        num_special: Number of reserved special token slots offsetting regular token IDs.
+
+    Returns:
+        Immutable base vocab mapping (offset by `num_special`) and ordered BPE merge pairs.
+    """
+    bpe_ranks = {base64.b64decode(token_b64): rank + num_special for rank, token_b64 in enumerate(token_bytes_b64)}
+    base_vocab, bpe_merges = MistralConverter._extract_merges(bpe_ranks)
+    return MappingProxyType(base_vocab), tuple(bpe_merges)
+
+
+def build_hf_tokenizer(tekken_path: Path, chat_template: str) -> PreTrainedTokenizerFast:
     r"""Build a `PreTrainedTokenizerFast` from a tekken.json file.
 
     Converts the Tekken BPE vocabulary to a HuggingFace tokenizers format,
@@ -97,15 +115,6 @@ def build_hf_tokenizer(tekken_path: Path, chat_template: str) -> "PreTrainedToke
     Returns:
         A configured `PreTrainedTokenizerFast` with matching token IDs.
     """
-    import base64
-    from functools import lru_cache
-
-    from tokenizers import Regex, decoders, pre_tokenizers, processors
-    from tokenizers import Tokenizer as HFTokenizer
-    from tokenizers.models import BPE
-    from transformers import AddedToken
-    from transformers.convert_slow_tokenizer import bytes_to_unicode
-
     with open(tekken_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
@@ -116,16 +125,8 @@ def build_hf_tokenizer(tekken_path: Path, chat_template: str) -> "PreTrainedToke
     inner_vocab_size = vocab_size - num_special
     vocab_entries: list[dict[str, Any]] = data["vocab"][:inner_vocab_size]
 
-    byte_encoder = bytes_to_unicode()
-
-    @lru_cache
-    def token_bytes_to_string(b: bytes) -> str:
-        return "".join([byte_encoder[ord(char)] for char in b.decode("latin-1")])
-
-    # Decode raw bytes for each vocab entry
-    raw_tokens = [base64.b64decode(entry["token_bytes"]) for entry in vocab_entries]
-    rank_set = set(raw_tokens)
-    token_to_rank: dict[bytes, int] = {token: rank for rank, token in enumerate(raw_tokens)}
+    token_bytes_b64 = tuple(entry["token_bytes"] for entry in vocab_entries)
+    base_bpe_vocab, bpe_merges = _build_base_bpe(token_bytes_b64=token_bytes_b64, num_special=num_special)
 
     # Build BPE vocab with regular tokens at IDs num_special+ and special tokens at 0..num_special-1.
     # All special token slots (active and filler) must appear in the BPE vocab so the
@@ -138,23 +139,7 @@ def build_hf_tokenizer(tekken_path: Path, chat_template: str) -> "PreTrainedToke
     for i in range(num_special):
         if i not in defined_ids:
             bpe_vocab[f"<SPECIAL_{i}>"] = i
-    for rank, token in enumerate(raw_tokens):
-        bpe_vocab[token_bytes_to_string(token)] = rank + num_special
-
-    # Extract BPE merges (same algorithm as MistralConverter.extract_vocab_merges_from_model)
-    merges: list[tuple[bytes, bytes, int]] = []
-    for rank, token in enumerate(raw_tokens):
-        if len(token) == 1:
-            continue
-        local: list[tuple[bytes, bytes, int]] = []
-        for index in range(1, len(token)):
-            piece_l, piece_r = token[:index], token[index:]
-            if piece_l in rank_set and piece_r in rank_set and (piece_l + piece_r) in rank_set:
-                local.append((piece_l, piece_r, rank))
-        local = sorted(local, key=lambda x: (token_to_rank[x[0]], token_to_rank[x[1]]))
-        merges.extend(local)
-    merges = sorted(merges, key=lambda val: val[2])
-    bpe_merges = [(token_bytes_to_string(m[0]), token_bytes_to_string(m[1])) for m in merges]
+    bpe_vocab.update(base_bpe_vocab)
 
     # Create tokenizer with BPE model
     tokenizer = HFTokenizer(BPE(bpe_vocab, bpe_merges, fuse_unk=False))
@@ -190,7 +175,7 @@ def build_hf_tokenizer(tekken_path: Path, chat_template: str) -> "PreTrainedToke
 
 
 def encode_hf_tokens(
-    hf_tokenizer: "PreTrainedTokenizerFast", chat_request: ChatCompletionRequest, keep_name_for_tools: bool = False
+    hf_tokenizer: PreTrainedTokenizerFast, chat_request: ChatCompletionRequest, keep_name_for_tools: bool = False
 ) -> list[int]:
     r"""Get token IDs from a standard HuggingFace tokenizer.
 
@@ -209,7 +194,7 @@ def encode_hf_tokens(
 
 
 def encode_hf_assistant_tokens(
-    hf_tokenizer: "PreTrainedTokenizerFast", chat_request: ChatCompletionRequest, keep_name_for_tools: bool = False
+    hf_tokenizer: PreTrainedTokenizerFast, chat_request: ChatCompletionRequest, keep_name_for_tools: bool = False
 ) -> list[int]:
     r"""Get the token IDs a HuggingFace tokenizer masks as assistant tokens.
 
@@ -231,7 +216,7 @@ def encode_hf_assistant_tokens(
 
 
 def _apply_chat_template(
-    hf_tokenizer: "PreTrainedTokenizerFast",
+    hf_tokenizer: PreTrainedTokenizerFast,
     chat_request: ChatCompletionRequest,
     keep_name_for_tools: bool,
     **kwargs: Any,
