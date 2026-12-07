@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from transformers.utils.chat_parsing import ResponseParser
 
 from mistral_common.integrations.chat_templates.chat_templates import generate_chat_template
 from mistral_common.integrations.hf_tokenizers.response_template import ThinkingMode, generate_response_template
@@ -143,6 +144,78 @@ def test_parse_response_v11_without_call_id(tmp_path: Path) -> None:
     assert parsed_message["tool_calls"][0]["function"]["name"] == "get_weather"
     assert parsed_message["tool_calls"][0]["id"] == ""
     assert parsed_message["content"] == "Sure."
+
+
+@pytest.mark.parametrize("version", [TokenizerVersion.v3, TokenizerVersion.v7], ids=["v3", "v7"])
+@pytest.mark.parametrize(
+    ("generation", "expected_tool_calls"),
+    [
+        (
+            'Sure.[TOOL_CALLS][{"name": "get_weather", "arguments": {"city": "Paris"}}]</s>',
+            [{"id": "", "type": "function", "function": {"name": "get_weather", "arguments": {"city": "Paris"}}}],
+        ),
+        (
+            'Sure.[TOOL_CALLS][{"id": "abcdefghi", "name": "get_weather", "arguments": {"city": "Paris"}}]</s>',
+            [
+                {
+                    "id": "abcdefghi",
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": {"city": "Paris"}},
+                }
+            ],
+        ),
+        (
+            'Sure.[TOOL_CALLS][{"id": "abcdefghi", "name": "get_weather", "arguments": {"city": "Paris"}}, '
+            '{"name": "get_time", "arguments": {"tz": "CET"}}]</s>',
+            [
+                {
+                    "id": "abcdefghi",
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": {"city": "Paris"}},
+                },
+                {"id": "", "type": "function", "function": {"name": "get_time", "arguments": {"tz": "CET"}}},
+            ],
+        ),
+    ],
+    ids=["without-id", "with-id", "mixed"],
+)
+def test_parse_response_pre_v11_tool_call_id_variants(
+    version: TokenizerVersion,
+    generation: str,
+    expected_tool_calls: list[dict[str, Any]],
+    tmp_path: Path,
+) -> None:
+    chat_template, hf_tokenizer, messages = _build(version=version, thinking_mode=ThinkingMode.none, tmp_path=tmp_path)
+    prompt = render_template(template=chat_template, messages=messages)
+
+    parsed_message = hf_tokenizer.parse_response(response=generation, prefix=prompt)
+
+    assert parsed_message["content"] == "Sure."
+    assert parsed_message["tool_calls"] == expected_tool_calls
+
+
+@pytest.mark.parametrize("version", [TokenizerVersion.v3, TokenizerVersion.v7], ids=["v3", "v7"])
+def test_parse_response_pre_v11_streaming_matches_batch(version: TokenizerVersion, tmp_path: Path) -> None:
+    # Splitting a chunk right at [TOOL_CALLS] exercises open_pattern's 1-chunk
+    # streaming deferral and verifies the finalized message matches batch parsing.
+    chat_template, hf_tokenizer, messages = _build(version=version, thinking_mode=ThinkingMode.none, tmp_path=tmp_path)
+    prompt = render_template(template=chat_template, messages=messages)
+    chunks = [
+        "Sure.",
+        "[TOOL_CALLS]",
+        '[{"id": "abcdefghi", "name": "get_weather", "arguments": {"city": "Paris"}}, ',
+        '{"name": "get_time", "arguments": {"tz": "CET"}}]',
+        "</s>",
+    ]
+    generation = "".join(chunks)
+
+    parser = ResponseParser(response_template=hf_tokenizer.response_template, prefix=prompt)
+    for chunk in chunks:
+        parser.feed(text=chunk)
+    streamed_message, _ = parser.finalize()
+
+    batch_message = hf_tokenizer.parse_response(response=generation, prefix=prompt)
+    assert streamed_message == batch_message
 
 
 def test_parse_response_system_then_assistant(tmp_path: Path) -> None:
