@@ -474,7 +474,7 @@ class Tekkenizer(Tokenizer):
             # pathological regex backtracking (e.g., long whitespace runs).
             if (type(e).__module__, type(e).__name__) != ("pyo3_runtime", "PanicException"):
                 raise
-            raise ValueError(f"Failed to encode string: {e}") from e
+            raise ValueError(f"Regex error while tokenizing: {e}") from e
 
     def encode(self, s: str, bos: bool, eos: bool) -> list[int]:
         r"""Encode a string into a list of token ids.

@@ -851,7 +851,7 @@ def test_encode_backtracking_error_raises_value_error() -> None:
         version=TokenizerVersion.v3,
     )
 
-    with pytest.raises(ValueError, match="Failed to encode string") as exc_info:
+    with pytest.raises(ValueError, match=r"^Regex error while tokenizing") as exc_info:
         tokenizer.encode(s=" " * 1_000_000, bos=False, eos=False)
 
     cause = exc_info.value.__cause__
@@ -859,19 +859,25 @@ def test_encode_backtracking_error_raises_value_error() -> None:
     assert (type(cause).__module__, type(cause).__name__) == ("pyo3_runtime", "PanicException")
 
 
-def test_encode_reraises_non_panic_base_exceptions(tekkenizer: Tekkenizer, monkeypatch: pytest.MonkeyPatch) -> None:
-    class PanicException(BaseException):
-        pass
+class PanicException(BaseException):
+    pass
 
-    for exc in (KeyboardInterrupt(), PanicException("not from pyo3_runtime")):
 
-        def _raise(*args: object, _exc: BaseException = exc, **kwargs: object) -> list[int]:
-            raise _exc
+@pytest.mark.parametrize(
+    "exc",
+    [KeyboardInterrupt(), PanicException("not from pyo3_runtime")],
+    ids=["keyboard-interrupt", "foreign-panic"],
+)
+def test_encode_reraises_non_panic_base_exceptions(
+    tekkenizer: Tekkenizer, monkeypatch: pytest.MonkeyPatch, exc: BaseException
+) -> None:
+    def _raise(*args: object, **kwargs: object) -> list[int]:
+        raise exc
 
-        monkeypatch.setattr(tekkenizer._model, "encode_ordinary", _raise)
-        with pytest.raises(type(exc)) as exc_info:
-            tekkenizer.encode(s="hello", bos=False, eos=False)
-        assert exc_info.value is exc
+    monkeypatch.setattr(tekkenizer._model, "encode_ordinary", _raise)
+    with pytest.raises(type(exc)) as exc_info:
+        tekkenizer.encode(s="hello", bos=False, eos=False)
+    assert exc_info.value is exc
 
 
 @pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
