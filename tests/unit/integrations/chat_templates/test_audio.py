@@ -29,6 +29,25 @@ class TestAudioSystemPrompt:
         ):
             render_template(template, **build_render_args(request))
 
+    @pytest.mark.parametrize("version", [TokenizerVersion.v7, TokenizerVersion.v11])
+    @pytest.mark.parametrize("audio_first", [True, False])
+    def test_audio_with_later_system_message_raises(self, version: TokenizerVersion, audio_first: bool) -> None:
+        template = build_test_template(config=TestConfig(version=version, audio=True))
+        audio_message = UserMessage(content=[TextChunk(text="What is this audio?"), get_dummy_audio_url_chunk()])
+        text_message = UserMessage(content="Hello")
+        request = build_conversation_request(
+            messages=[
+                audio_message if audio_first else text_message,
+                SystemMessage(content="You are helpful."),
+                text_message if audio_first else audio_message,
+            ]
+        )
+
+        with pytest.raises(
+            ValueError, match="Audio chunks are not supported in user message content when system prompt is provided"
+        ):
+            render_template(template=template, **build_render_args(request=request))
+
     @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
     def test_audio_with_system_prompt_succeeds(self, version: TokenizerVersion) -> None:
         template = build_test_template(TestConfig(version=version, audio=True))
