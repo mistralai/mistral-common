@@ -79,7 +79,13 @@ class SpeechRequest(BaseCompletionRequest):
                 fmt = audio.format.lower()
 
                 buffer = io.BytesIO()
-                sf.write(buffer, audio.audio_array, audio.sampling_rate, format=audio.format)
+                sf.write(
+                    file=buffer,
+                    data=audio.audio_array,
+                    samplerate=audio.sampling_rate,
+                    format=audio.format,
+                    subtype=audio.subtype,
+                )
                 buffer.seek(0)
 
             # OpenAI's client uses the filename extension from .name to set the Content-Type.
