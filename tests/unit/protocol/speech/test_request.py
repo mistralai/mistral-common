@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from mistral_common import imports
+from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
@@ -53,6 +54,18 @@ def test_speech_request_from_openai_null_sampling_param_maps_to_default(field: s
     request = SpeechRequest.from_openai({"input": "Hello", "voice": "female", field: None})
 
     assert request == SpeechRequest(input="Hello", voice="female")
+
+
+@pytest.mark.parametrize(
+    ("ref_audio", "strict"),
+    [
+        pytest.param(b"not valid audio data", False, id="undecodable"),
+        pytest.param(audio_bytes(samples=np.zeros((1600, 2), dtype=np.float32), fmt="wav"), True, id="multichannel"),
+    ],
+)
+def test_speech_request_from_openai_rejects_undecodable_reference_audio(ref_audio: bytes, strict: bool) -> None:
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        SpeechRequest.from_openai({"input": "Hello world", "ref_audio": io.BytesIO(ref_audio)}, strict=strict)
 
 
 @pytest.mark.parametrize(

@@ -115,7 +115,10 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            ValueError: If the download or decoding fails.
+            AudioDecodeException: If the download or decoding fails, or the
+                audio is multi-channel and `strict` is `True`.
+            ValueError: If `timeout`, or the environment variable it falls back
+                to, is not a positive finite number.
         """
         timeout = resolve_download_timeout(timeout)
         try:
@@ -144,8 +147,10 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            ValueError: If the input is a malformed data URL, is not valid
-                base64, or the payload cannot be decoded as audio.
+            AudioDecodeException: If the input is not valid base64, the payload
+                cannot be decoded as audio, or the audio is multi-channel and
+                `strict` is `True`.
+            ValueError: If the input is a malformed data URL.
         """
         assert_soundfile_installed()
 
@@ -177,6 +182,8 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
+            AudioDecodeException: If the file cannot be decoded as audio, or the
+                audio is multi-channel and `strict` is `True`.
             FileNotFoundError: If the file does not exist.
         """
         assert_soundfile_installed()
@@ -207,8 +214,8 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            ValueError: If the audio is multi-channel and strict is `True`, or
-                the bytes cannot be decoded.
+            AudioDecodeException: If the bytes cannot be decoded, or the audio
+                is multi-channel and `strict` is `True`.
         """
         assert_soundfile_installed()
 
