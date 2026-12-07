@@ -11,11 +11,12 @@ HuggingFace-specific helpers live in the parity-owned `hf_utils.py`.
 
 import json
 import shutil
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from jinja2 import BaseLoader, nodes
+from jinja2 import BaseLoader, Template, nodes
 from jinja2.ext import Extension
 from jinja2.parser import Parser
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -200,6 +201,25 @@ class GenerationBlock(Extension):
         return nodes.Scope(body, lineno=lineno)
 
 
+def _raise_template_exception(msg: str) -> None:
+    raise ValueError(msg)
+
+
+def _tojson_filter(value: Any) -> str:
+    return json.dumps(obj=value, ensure_ascii=False)
+
+
+_JINJA_ENV = ImmutableSandboxedEnvironment(loader=BaseLoader(), extensions=[GenerationBlock])
+_JINJA_ENV.globals["raise_exception"] = _raise_template_exception
+_JINJA_ENV.filters["tojson"] = _tojson_filter
+
+
+@lru_cache(maxsize=64)
+def _compile_jinja_template(template: str) -> Template:
+    r"""Compile and cache a Jinja2 template in the shared immutable sandbox."""
+    return _JINJA_ENV.from_string(source=template)
+
+
 def render_template(
     template: str,
     messages: list[Any],
@@ -214,17 +234,7 @@ def render_template(
     tests integration with the HuggingFace `render_jinja_template` function.
     Both should produce identical output for the same input.
     """
-
-    def raise_exception(msg: str) -> None:
-        raise ValueError(msg)
-
-    def tojson(value: Any) -> str:
-        return json.dumps(obj=value, ensure_ascii=False)
-
-    env = ImmutableSandboxedEnvironment(loader=BaseLoader(), extensions=[GenerationBlock])
-    env.globals["raise_exception"] = raise_exception
-    env.filters["tojson"] = tojson
-    jinja_template = env.from_string(template)
+    jinja_template = _compile_jinja_template(template=template)
 
     render_kwargs: dict[str, Any] = {
         "messages": messages,
@@ -313,6 +323,18 @@ DUMMY_IMAGE = _create_dummy_image()
 DUMMY_AUDIO_BASE64 = _sample_audio().to_base64("wav")
 
 
+@lru_cache(maxsize=1)
+def _load_base_tekken_fields() -> tuple[str, int, str]:
+    r"""Load immutable base pattern, vocab size, and pre-serialized vocab JSON from `tekken_240911.json`."""
+    with open(MistralTokenizer._data_path() / "tekken_240911.json", "r", encoding="utf-8") as f:
+        base_data = json.load(f)
+    return (
+        str(base_data["config"]["pattern"]),
+        int(base_data["config"]["default_vocab_size"]),
+        json.dumps(obj=base_data["vocab"], ensure_ascii=False),
+    )
+
+
 def build_tekken_json(config: TestConfig, output_dir: Path) -> Path:
     r"""Build a tekken.json file for the given test config.
 
@@ -329,33 +351,31 @@ def build_tekken_json(config: TestConfig, output_dir: Path) -> Path:
     Returns:
         Path to the written tekken.json file.
     """
-    with open(MistralTokenizer._data_path() / "tekken_240911.json", "r", encoding="utf-8") as f:
-        base_data = json.load(f)
+    pattern, default_vocab_size, vocab_json = _load_base_tekken_fields()
 
     special_tokens = get_special_tokens(
         tokenizer_version=config.version, add_audio=config.audio, add_think=config.think
     )
 
-    tekken_data: dict[str, Any] = {
+    tekken_metadata: dict[str, Any] = {
         "config": {
-            "pattern": base_data["config"]["pattern"],
-            "default_vocab_size": base_data["config"]["default_vocab_size"],
+            "pattern": pattern,
+            "default_vocab_size": default_vocab_size,
             "default_num_special_tokens": 100,
             "version": config.version.value,
         },
-        "vocab": base_data["vocab"],
         "special_tokens": special_tokens,
     }
 
     if config.image:
-        tekken_data["image"] = {
+        tekken_metadata["image"] = {
             "image_patch_size": 2,
             "max_image_size": 10,
             "spatial_merge_size": 1,
         }
 
     if config.audio:
-        tekken_data["audio"] = {
+        tekken_metadata["audio"] = {
             "sampling_rate": 24_000,
             "frame_rate": 12.5,
             "audio_encoding_config": {
@@ -365,13 +385,18 @@ def build_tekken_json(config: TestConfig, output_dir: Path) -> Path:
             },
         }
 
-    model_settings_builder = _build_model_settings_builder(config)
+    model_settings_builder = _build_model_settings_builder(config=config)
     if model_settings_builder is not None:
-        tekken_data["model_settings_builder"] = model_settings_builder.model_dump(mode="json")
+        tekken_metadata["model_settings_builder"] = model_settings_builder.model_dump(mode="json")
 
+    # Splice the cached vocab JSON directly to avoid re-serializing the 131k-entry vocab on every call.
+    metadata_json = json.dumps(obj=tekken_metadata, ensure_ascii=False)
     tekken_path = output_dir / "tekken.json"
     with open(tekken_path, "w", encoding="utf-8") as f:
-        json.dump(tekken_data, f, ensure_ascii=False)
+        f.write(metadata_json[:-1])
+        f.write(', "vocab": ')
+        f.write(vocab_json)
+        f.write("}")
 
     return tekken_path
 
