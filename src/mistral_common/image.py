@@ -49,8 +49,12 @@ def download_image(url: str, timeout: TimeoutType | None) -> Image.Image:
             "to increase the timeout."
         ) from None
     except requests.exceptions.HTTPError as e:
-        status = f": HTTP {e.response.status_code}" if e.response is not None else ""
-        raise ImageDecodeException(f"Error downloading the image{status}.") from None
+        error_msg = (
+            f"Error downloading the image: HTTP {e.response.status_code}."
+            if e.response is not None
+            else "Error downloading the image."
+        )
+        raise ImageDecodeException(error_msg) from None
     except requests.exceptions.RequestException:
         raise ImageDecodeException("Error downloading the image.") from None
     except Exception as e:

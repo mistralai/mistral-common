@@ -17,7 +17,5 @@ def validate_json_schema_by_draft7(value: dict[str, Any]) -> None:
     """
     try:
         jsonschema.Draft7Validator.check_schema(value)
-    except jsonschema.exceptions.SchemaError as e:
-        if isinstance(e.validator, str):
-            raise ValueError(f"Schema is not a valid Draft 7 JSON Schema (failed `{e.validator}` check).") from None
+    except jsonschema.exceptions.SchemaError:
         raise ValueError("Schema is not a valid Draft 7 JSON Schema.") from None
