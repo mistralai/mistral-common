@@ -96,15 +96,15 @@ def mel_filter_bank(
         that can be used to project frequency bin energies onto Mel bins.
 
     Raises:
-        ValueError: If `num_frequency_bins` < 2, `min_frequency` > `max_frequency`,
+        ValueError: If `num_frequency_bins` < 2, `min_frequency` >= `max_frequency`,
             or at least one mel filter ends up all zero (`num_mel_bins` too
             high or `num_frequency_bins` too low).
     """
     if num_frequency_bins < 2:
         raise ValueError(f"Require num_frequency_bins: {num_frequency_bins} >= 2")
 
-    if min_frequency > max_frequency:
-        raise ValueError(f"Require min_frequency: {min_frequency} <= max_frequency: {max_frequency}")
+    if min_frequency >= max_frequency:
+        raise ValueError(f"Require min_frequency: {min_frequency} < max_frequency: {max_frequency}")
 
     # center points of the triangular mel filters
     mel_min = hertz_to_mel(min_frequency)

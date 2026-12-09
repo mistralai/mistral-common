@@ -8,7 +8,7 @@ from mistral_common.audio import hertz_to_mel, mel_filter_bank, mel_to_hertz
     ("num_frequency_bins", "num_mel_bins", "min_frequency", "max_frequency", "match"),
     [
         (1, 128, 0.0, 8_000.0, r"Require num_frequency_bins: 1 >= 2"),
-        (201, 128, 8_000.0, 0.0, r"Require min_frequency: 8000\.0 <= max_frequency: 0\.0"),
+        (201, 128, 8_000.0, 0.0, r"Require min_frequency: 8000\.0 < max_frequency: 0\.0"),
         # 1 + 64 // 2 frequency bins (64-sample window) are too few for 128 mel bins
         (33, 128, 0.0, 8_000.0, r"At least one mel filter has all zero values\..*\(128\).*\(33\)"),
     ],
@@ -19,6 +19,18 @@ def test_mel_filter_bank_rejects_invalid_arguments(
 ) -> None:
     with pytest.raises(ValueError, match=match):
         mel_filter_bank(num_frequency_bins, num_mel_bins, min_frequency, max_frequency, sampling_rate=16_000)
+
+
+@pytest.mark.parametrize("frequency", [0.0, 1_000.0, 8_000.0])
+def test_mel_filter_bank_rejects_zero_width_frequency_range(frequency: float) -> None:
+    with np.errstate(divide="raise", invalid="raise"), pytest.raises(ValueError, match=r"min_frequency.*max_frequency"):
+        mel_filter_bank(
+            num_frequency_bins=201,
+            num_mel_bins=20,
+            min_frequency=frequency,
+            max_frequency=frequency,
+            sampling_rate=16_000,
+        )
 
 
 @pytest.mark.parametrize(
