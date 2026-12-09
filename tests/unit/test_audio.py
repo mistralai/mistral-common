@@ -33,6 +33,19 @@ def test_mel_filter_bank_rejects_zero_width_frequency_range(frequency: float) ->
         )
 
 
+@pytest.mark.parametrize("min_frequency", [0.1, 1_000.0, 5_000.0, 8_000.0])
+def test_mel_filter_bank_rejects_collapsed_breakpoints(min_frequency: float) -> None:
+    max_frequency = float(np.nextafter(min_frequency, np.inf))
+    with np.errstate(divide="raise", invalid="raise"), pytest.raises(ValueError, match="distinct finite breakpoints"):
+        mel_filter_bank(
+            num_frequency_bins=201,
+            num_mel_bins=20,
+            min_frequency=min_frequency,
+            max_frequency=max_frequency,
+            sampling_rate=16_000,
+        )
+
+
 @pytest.mark.parametrize(
     ("freq", "expected_mel"),
     [
