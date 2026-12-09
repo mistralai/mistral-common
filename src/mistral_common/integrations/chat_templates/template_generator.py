@@ -713,30 +713,46 @@ def _generate_macros(config: TemplateConfig) -> str:
 
 
 def _emit_int_float_parsing(indent: str) -> list[str]:
-    r"""Generate the Jinja2 block for parsing `message['content']` as int or float.
+    r"""Generate the Jinja2 block for parsing v2/v3 tool `message['content']` JSON literals.
 
-    Attempts int parsing first, then float, falling back to the string
-    representation. Used in tool message handling to preserve numeric types
-    in JSON-serialized tool results.
+    Mirrors `InstructRequestNormalizer._normalize_json_content` for the JSON literals
+    that pure Jinja can represent safely across Jinja2, Transformers, and
+    minijinja: empty string (`""` -> `{}`), exact `true`/`false`/`null`,
+    canonical integers, and canonical finite floats. Non-finite float strings
+    (`nan`, `NaN`, `inf`, `-inf`), JSON objects/arrays, JSON-quoted strings,
+    and non-canonical numbers remain strings as a known limitation of
+    generated v2/v3 Jinja templates.
 
     Args:
         indent: Whitespace prefix for each emitted line.
 
     Returns:
-        Lines of Jinja2 template code for int/float content parsing.
+        Lines of Jinja2 template code for tool content literal parsing.
     """
     return [
-        f"{indent}{{# Try to parse 'content' as int or float if possible #}}",
+        f"{indent}{{#- Try to parse 'content' as a JSON literal (empty, bool, null, int, or finite float) #}}",
         f"{indent}{{%- set tool_content = message['content']|string %}}",
-        f"{indent}{{# Try to parse as int #}}",
-        f"{indent}{{%- set parsed_int = message['content']|int %}}",
-        f"{indent}{{% if parsed_int|string == message['content'] %}}",
-        f"{indent}    {{%- set tool_content = parsed_int %}}",
-        f"{indent}{{# If int fails, try to parse as float #}}",
-        f"{indent}{{%- else %}}",
-        f"{indent}    {{%- set parsed_float = message['content']|float %}}",
-        f"{indent}    {{%- if parsed_float|string == message['content'] %}}",
-        f"{indent}        {{%- set tool_content = parsed_float %}}",
+        f"{indent}{{%- if message['content'] is string %}}",
+        f"{indent}    {{%- if message['content'] == '' %}}",
+        f"{indent}        {{%- set tool_content = {{}} %}}",
+        f"{indent}    {{%- elif message['content'] == 'true' %}}",
+        f"{indent}        {{%- set tool_content = true %}}",
+        f"{indent}    {{%- elif message['content'] == 'false' %}}",
+        f"{indent}        {{%- set tool_content = false %}}",
+        f"{indent}    {{%- elif message['content'] == 'null' %}}",
+        f"{indent}        {{%- set tool_content = none %}}",
+        f"{indent}    {{%- else %}}",
+        f"{indent}        {{#- Try to parse as int #}}",
+        f"{indent}        {{%- set parsed_int = message['content']|int(0) %}}",
+        f"{indent}        {{%- if parsed_int|string == message['content'] %}}",
+        f"{indent}            {{%- set tool_content = parsed_int %}}",
+        f"{indent}        {{#- If int fails, try to parse as finite float #}}",
+        f"{indent}        {{%- elif message['content'] not in ['nan', 'NaN', 'inf', '-inf'] %}}",
+        f"{indent}            {{%- set parsed_float = message['content']|float(0.0) %}}",
+        f"{indent}            {{%- if parsed_float|string == message['content'] %}}",
+        f"{indent}                {{%- set tool_content = parsed_float %}}",
+        f"{indent}            {{%- endif %}}",
+        f"{indent}        {{%- endif %}}",
         f"{indent}    {{%- endif %}}",
         f"{indent}{{%- endif %}}",
     ]

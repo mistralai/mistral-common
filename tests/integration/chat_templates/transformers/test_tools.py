@@ -21,6 +21,25 @@ from tests.utils.chat_templates.helpers import (
 )
 
 _TOOLS_CONFIGS = [c for c in ALL_TRANSFORMERS_CONFIGS if c.version >= TokenizerVersion.v2]
+_V2_V3_CONFIGS = [
+    c for c in ALL_TRANSFORMERS_CONFIGS if c.version in (TokenizerVersion.v2, TokenizerVersion.v3) and not c.image
+]
+_V2_V3_PARITY_TOOL_CONTENTS = [
+    "",
+    "true",
+    "false",
+    "null",
+    "0",
+    "4",
+    "-4",
+    "3.14",
+    "0.0",
+    "-0.0",
+    "nan",
+    "inf",
+    "-inf",
+    "hello",
+]
 
 
 class TestToolCallValidation:
@@ -139,3 +158,39 @@ class TestToolDefinitionParity:
         rendered = encode_transformers_from_openai(chat_template, copy.deepcopy(OPENAI_REQUEST_NON_CANONICAL_TOOLS))
 
         assert rendered == encode_mistral_common(mistral_tokenizer, request, config.spm)
+
+
+class TestV2V3ToolResultParity:
+    @pytest.mark.parametrize("config", _V2_V3_CONFIGS, ids=[format_config_id(c) for c in _V2_V3_CONFIGS])
+    def test_v2_v3_tool_result_literals_render_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:
+        if config.spm:
+            tokenizer_path = build_spm_path(config=config, output_dir=tmp_path)
+        else:
+            tokenizer_path = build_tekken_json(config=config, output_dir=tmp_path)
+        mistral_tokenizer = MistralTokenizer.from_file(str(tokenizer_path), mode=ValidationMode.test)
+        chat_template = build_chat_template(config=build_template_config(config))
+
+        for content in _V2_V3_PARITY_TOOL_CONTENTS:
+            openai_conv = {
+                "messages": [
+                    {"role": "user", "content": "Check status"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "abc123def",
+                                "type": "function",
+                                "function": {"name": "check", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "abc123def", "name": "check", "content": content},
+                ],
+                "tools": [{"type": "function", "function": {"name": "check", "parameters": {"type": "object"}}}],
+            }
+            request = ChatCompletionRequest.from_openai(**copy.deepcopy(openai_conv))
+            rendered = encode_transformers_from_openai(chat_template, copy.deepcopy(openai_conv))
+            assert rendered == encode_mistral_common(mistral_tokenizer, request, config.spm), (
+                f"Mismatch for {format_config_id(config)} with tool content={content!r}"
+            )
