@@ -27,11 +27,11 @@ _JSON_OBJECT_OR_ARRAY_SCHEMA: dict[str, Any] = {"anyOf": [{"type": "object"}, {"
 
 _TRUNCATE_FOR_CONTEXT_LENGTH_KEY = "truncate_for_context_length"
 _TRUNCATE_FOR_CONTEXT_LENGTH_DEPRECATION = (
-    "`ChatCompletionRequest.truncate_for_context_length` is deprecated and will be removed in 1.15.0. "
+    "`ChatCompletionRequest.truncate_for_context_length` is deprecated and will be removed in 2.0.0. "
     "Truncate the conversation before encoding instead."
 )
 _TRUNCATE_AT_MAX_TOKENS_DEPRECATION = (
-    "`InstructRequest.truncate_at_max_tokens` is deprecated and will be removed in 1.15.0. "
+    "`InstructRequest.truncate_at_max_tokens` is deprecated and will be removed in 2.0.0. "
     "Truncate the conversation before encoding instead."
 )
 
@@ -219,7 +219,7 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             none (no tools), any/required (deprecated, use required). Default: auto.
         parallel_tool_calls: Whether the model may call multiple tools in one
             response. Defaults to `True`.
-        truncate_for_context_length: Deprecated and will be removed in 1.15.0: truncate the
+        truncate_for_context_length: Deprecated and will be removed in 2.0.0: truncate the
             conversation before encoding instead. Setting it, to any value, emits a
             `DeprecationWarning`. If `True`, automatically truncate messages to fit within
             the model's context length. Default: `False`.
@@ -482,7 +482,7 @@ class InstructRequest(MistralBase, Generic[ChatMessageType, ToolType]):
         system_prompt: System prompt string, or `None` if no system prompt.
         available_tools: List of tools available to the assistant. If `None`, no tools
             are available. Tools are separate from messages here.
-        truncate_at_max_tokens: Deprecated and will be removed in 1.15.0: truncate the
+        truncate_at_max_tokens: Deprecated and will be removed in 2.0.0: truncate the
             conversation before encoding instead. Setting it, to any value, emits a
             `DeprecationWarning`. Maximum token count for truncation. If `None`, no
             truncation is performed. If set, messages will be truncated from the

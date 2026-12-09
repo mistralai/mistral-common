@@ -285,7 +285,7 @@ class AudioURLType(StrEnum):
         base64: A base64-encoded audio string. May be prefixed with
             `data:audio/<format>;base64,`.
         file: A local file path without a scheme (e.g., /path/to/file). Deprecated and will be
-            removed in 1.15.0: use a file URI instead.
+            removed in 2.0.0: use a file URI instead.
         file_uri: A file URI (e.g., `file:///path/to/file`).
     """
 
@@ -297,7 +297,7 @@ class AudioURLType(StrEnum):
 
 _BARE_AUDIO_PATH_DEPRECATION = (
     "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
-    "and will be removed in 1.15.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
+    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
 )
 
 
@@ -335,7 +335,7 @@ class AudioURLChunk(BaseContentChunk):
         Note:
             URLs should be either:
             - a valid URL (http:// or https://)
-            - a valid file path (e.g. /path/to/file); deprecated and will be removed in 1.15.0, use a file URI
+            - a valid file path (e.g. /path/to/file); deprecated and will be removed in 2.0.0, use a file URI
             - a valid file URI (e.g. file:///path/to/file)
             - a base64 encoded audio. It is assumed to be base64 encoded if it is not a valid URL or file path.
 
