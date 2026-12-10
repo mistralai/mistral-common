@@ -167,6 +167,7 @@ async def generate(
 
     The request is validated and tokenized locally, then forwarded to the
     engine, and the returned tokens are detokenized into an assistant message.
+    If an API key is set, it is sent to the engine as a bearer token.
 
     Args:
         request: The chat completion request, in Mistral or OpenAI format.
@@ -208,6 +209,7 @@ async def generate(
                     "return_tokens": True,
                     **request_json,
                 },
+                headers={"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else None,
                 timeout=settings.timeout,
             )
         else:
