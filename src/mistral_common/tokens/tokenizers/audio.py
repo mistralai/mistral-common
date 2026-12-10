@@ -116,9 +116,11 @@ class Audio:
         Raises:
             AudioDecodeException: If the download or decoding fails, or the
                 audio is multi-channel and `strict` is `True`.
+            ImportError: If `soundfile` is not installed.
             ValueError: If `timeout`, or the environment variable it falls back
                 to, is not a positive finite number.
         """
+        assert_soundfile_installed()
         timeout = resolve_download_timeout(timeout)
         try:
             response = _requests_lib.get(url, timeout=timeout)
