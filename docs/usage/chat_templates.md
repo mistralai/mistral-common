@@ -54,6 +54,20 @@ Jinja engines that do not know the `generation` tag fail to parse the template: 
 chat_template = convert_tokenizer_to_chat_template(tokenizer_file=tokenizer_file, use_generation_blocks=False)
 ```
 
+## Known limitations
+
+### Tool result JSON parsing in v2 and v3 templates
+
+In `v2` and `v3` tokenizers, `mistral-common` parses tool message `content` as JSON (mapping an empty string to `{}`) before embedding it in `[TOOL_RESULTS]` JSON. Because Jinja templates have no built-in `fromjson` filter, generated `v2` and `v3` templates only parse scalar JSON literals that can be represented safely across Jinja runtimes: empty strings (`""` as `{}`), `true`, `false`, `null`, canonical integers, and canonical finite floats.
+
+The following tool result values stay quoted as strings in generated `v2` and `v3` templates instead of matching `mistral-common`'s JSON parsing:
+
+- JSON objects and arrays (for example, `'{"ok": true}'` or `"[1, 2]"`)
+- JSON-quoted strings (for example, `'"hello"'`)
+- Non-canonical numbers (for example, `"1e3"`, `"1.50"`, `" 4 "`, `"-0"`, `"NaN"`, `"Infinity"`, `"-Infinity"`)
+
+For exact prompt parity when `v2` or `v3` tool results contain structured JSON, use [MistralTokenizer.encode_chat_completion][mistral_common.tokens.tokenizers.mistral.MistralTokenizer.encode_chat_completion] directly (for example, `--tokenizer-mode mistral` in vLLM). Tokenizer versions `v7` and later embed tool results as raw text without JSON parsing and are not affected.
+
 ## Without a tokenizer file
 
 [generate_chat_template][mistral_common.integrations.chat_templates.chat_templates.generate_chat_template] builds a template from the tokenizer version and features instead. Every argument except `use_generation_blocks` is required:

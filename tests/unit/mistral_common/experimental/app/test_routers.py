@@ -514,6 +514,36 @@ def test_generate_forwards_seed(
 
 
 @pytest.mark.parametrize(
+    ("api_key", "expected_headers"),
+    [
+        pytest.param("my-key", {"Authorization": "Bearer my-key"}, id="api-key-set"),
+        pytest.param("", None, id="api-key-empty"),
+        pytest.param(None, None, id="api-key-unset"),
+    ],
+)
+def test_generate_sends_api_key_as_bearer_token(
+    mistral_tokenizer_v13: MistralTokenizer,
+    monkeypatch: pytest.MonkeyPatch,
+    api_key: str | None,
+    expected_headers: dict[str, str] | None,
+) -> None:
+    if api_key is None:
+        monkeypatch.delenv("API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("API_KEY", api_key)
+    client = TestClient(create_app(tokenizer=mistral_tokenizer_v13))
+
+    output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(content="Hello"), is_before_last_user_message=False
+    )
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": output_tokens})
+        response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "Hi"}]})
+    assert response.status_code == 200
+    assert mock_generate.call_args.kwargs.get("headers") == expected_headers
+
+
+@pytest.mark.parametrize(
     "engine_json",
     [
         pytest.param(None, id="non-json-body"),

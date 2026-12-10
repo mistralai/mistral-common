@@ -1295,7 +1295,7 @@ class TestV15Normalization:
         chat_completion_request = ChatCompletionRequest(
             messages=[UserMessage(content="B")], reasoning_effort=ReasoningEffort.none
         )
-        with pytest.raises(InvalidRequestException, match=r"reasoning_effort should be one of \['high'\], got none\."):
+        with pytest.raises(InvalidRequestException, match=r"reasoning_effort should be one of \['high'\]\."):
             normalizer.from_chat_completion_request(chat_completion_request)
 
     def test_preserves_assistant_prefix_without_continuation_state(

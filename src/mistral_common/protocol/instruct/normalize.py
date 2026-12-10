@@ -243,7 +243,7 @@ class InstructRequestNormalizer(
         """
         assert message.role in (Roles.system, Roles.tool), message.role
         aggregated = self._aggregate_content_chunks([message])
-        assert isinstance(aggregated, str), aggregated
+        assert isinstance(aggregated, str), f"Expected aggregated content to be str, got {type(aggregated).__name__}."
         return aggregated
 
     def _aggregate_system_prompts(self, messages: list[UATS]) -> str | None:
@@ -301,7 +301,7 @@ class InstructRequestNormalizer(
             assert isinstance(message, self._assistant_message_class), "Expected assistant message"
 
             if not self._allow_tool_call_and_content and (message.tool_calls and message.content):
-                raise ValueError(f"Tool calls and content cannot be used together in the same message. {message}")
+                raise ValueError("Tool calls and content cannot be used together in the same message.")
 
             if message.tool_calls:
                 for tool_call in message.tool_calls:

@@ -138,7 +138,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
             case ToolChoiceEnum.any | ToolChoiceEnum.required:
                 raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
             case NamedToolChoice():
-                raise InvalidRequestException(f"No tools provided for tool choice `{choice.function.name}`")
+                raise InvalidRequestException("No tools provided for named tool choice.")
             case _ as unreachable:
                 assert_never(unreachable)
         force_tool_names = False
@@ -148,7 +148,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
                 name = choice.function.name
                 available = [tool.function.name for tool in tools]
                 if name not in available:
-                    raise InvalidRequestException(f"Tool choice `{name}` not found in available tools: {available}.")
+                    raise InvalidRequestException("Specified named tool choice was not found in the provided tools.")
                 tools = [tool for tool in tools if tool.function.name == name]
                 mode = _GrammarMode.required
                 force_tool_names = True

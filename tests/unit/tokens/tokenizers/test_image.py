@@ -83,7 +83,7 @@ def test_image_from_chunk_file_uri_with_localhost(tmp_path: Path) -> None:
 
 
 def test_image_from_chunk_file_uri_with_remote_host_is_unsupported() -> None:
-    with pytest.raises(ValueError, match="Unsupported file URI host 'remote-host'"):
+    with pytest.raises(ValueError, match=r"Unsupported file URI host: only local files are supported\."):
         image_from_chunk(chunk=ImageURLChunk(image_url="file://remote-host/image.png"))
 
 

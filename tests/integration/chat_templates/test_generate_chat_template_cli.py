@@ -1,14 +1,14 @@
-r"""Subprocess workflow tests for `scripts/generate_chat_template.py`.
+r"""CLI workflow tests for `scripts/generate_chat_template.py`.
 
-Each case invokes the real script as a process and observes the exit status,
-stdout/stderr, and the output file. Successes must save the expected content
-and print the save path; failures must exit nonzero with the intended
-diagnostic and leave no output file.
+Tests invoke `main(argv)` in-process with captured stdout/stderr to verify
+template generation, exit status, and CLI error diagnostics.
 """
 
-import subprocess
+import importlib.util
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -18,16 +18,42 @@ from tests.utils.chat_templates.helpers import TestConfig, build_tekken_json
 SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "generate_chat_template.py"
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    r"""Run the generator script as a subprocess and capture its result."""
-    return subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), *args],
-        capture_output=True,
-        text=True,
-    )
+@dataclass(frozen=True)
+class CliResult:
+    returncode: int
+    stdout: str
+    stderr: str
 
 
-def assert_cli_success(result: subprocess.CompletedProcess[str], output_path: Path) -> str:
+def _load_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name="generate_chat_template", location=SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec=spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_CLI_MODULE = _load_script()
+
+
+def run_cli(capsys: pytest.CaptureFixture[str], *args: str) -> CliResult:
+    r"""Run the generator script's `main(argv)` in-process and capture its result."""
+    returncode = 0
+    try:
+        _CLI_MODULE.main(list(args))
+    except SystemExit as exc:
+        if exc.code is None:
+            returncode = 0
+        elif isinstance(exc.code, int):
+            returncode = exc.code
+        else:
+            sys.stderr.write(f"{exc.code}\n")
+            returncode = 1
+    captured = capsys.readouterr()
+    return CliResult(returncode=returncode, stdout=captured.out, stderr=captured.err)
+
+
+def assert_cli_success(result: CliResult, output_path: Path) -> str:
     r"""Assert a successful run: zero exit, saved file, and the printed save path."""
     assert result.returncode == 0, result.stderr
     assert output_path.exists()
@@ -35,7 +61,7 @@ def assert_cli_success(result: subprocess.CompletedProcess[str], output_path: Pa
     return output_path.read_text(encoding="utf-8")
 
 
-def assert_cli_failure(result: subprocess.CompletedProcess[str], output_path: Path, diagnostic: str) -> None:
+def assert_cli_failure(result: CliResult, output_path: Path, diagnostic: str) -> None:
     r"""Assert a failed run: nonzero exit, the intended diagnostic, and no output file."""
     assert result.returncode != 0
     assert diagnostic in result.stderr
@@ -69,10 +95,11 @@ def tekken_v15_json_schema_path(tmp_path_factory: pytest.TempPathFactory) -> Pat
     return build_tekken_json(config=config, output_dir=build_dir)
 
 
-def test_cli_generates_template(tmp_path: Path) -> None:
+def test_cli_generates_template(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI generates a template file with expected content."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--reasoning_effort_values",
@@ -87,9 +114,10 @@ def test_cli_generates_template(tmp_path: Path) -> None:
     assert "[MODEL_SETTINGS]" in content
 
 
-def test_cli_model_settings_fields_json_schema(tmp_path: Path) -> None:
+def test_cli_model_settings_fields_json_schema(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--model_settings_fields",
@@ -122,15 +150,18 @@ def test_cli_model_settings_fields_json_schema(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_cli_requires_reasoning_effort_arguments(tmp_path: Path, arguments: list[str], message: str) -> None:
+def test_cli_requires_reasoning_effort_arguments(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], arguments: list[str], message: str
+) -> None:
     output_path = tmp_path / "template.jinja"
-    result = run_cli(*arguments, "--saving_path", str(output_path))
+    result = run_cli(capsys, *arguments, "--saving_path", str(output_path))
     assert_cli_failure(result, output_path, message)
 
 
-def test_cli_model_settings_fields_default(tmp_path: Path) -> None:
+def test_cli_model_settings_fields_default(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--reasoning_effort_values",
@@ -145,9 +176,10 @@ def test_cli_model_settings_fields_default(tmp_path: Path) -> None:
     assert "response_format" not in content
 
 
-def test_cli_model_settings_fields_empty_value_rejected(tmp_path: Path) -> None:
+def test_cli_model_settings_fields_empty_value_rejected(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--model_settings_fields",
@@ -158,9 +190,10 @@ def test_cli_model_settings_fields_empty_value_rejected(tmp_path: Path) -> None:
     assert_cli_failure(result, output_path, "--model_settings_fields must list at least one field")
 
 
-def test_cli_model_settings_fields_invalid_choice(tmp_path: Path) -> None:
+def test_cli_model_settings_fields_invalid_choice(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--model_settings_fields",
@@ -171,9 +204,10 @@ def test_cli_model_settings_fields_invalid_choice(tmp_path: Path) -> None:
     assert_cli_failure(result, output_path, "Unknown model settings fields")
 
 
-def test_cli_model_settings_fields_below_v15(tmp_path: Path) -> None:
+def test_cli_model_settings_fields_below_v15(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v13",
         "--model_settings_fields",
@@ -188,9 +222,12 @@ def test_cli_model_settings_fields_below_v15(tmp_path: Path) -> None:
     )
 
 
-def test_cli_model_settings_fields_rejected_in_autodetect(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_cli_model_settings_fields_rejected_in_autodetect(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--model_settings_fields",
@@ -205,9 +242,10 @@ def test_cli_model_settings_fields_rejected_in_autodetect(tmp_path: Path, tekken
     )
 
 
-def test_cli_reasoning_effort_flags(tmp_path: Path) -> None:
+def test_cli_reasoning_effort_flags(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--reasoning_effort_values",
@@ -222,9 +260,12 @@ def test_cli_reasoning_effort_flags(tmp_path: Path) -> None:
     assert "reasoning_effort = 'max'" in content
 
 
-def test_cli_reasoning_effort_default_rejected_in_autodetect(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_cli_reasoning_effort_default_rejected_in_autodetect(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--reasoning_effort_default",
@@ -239,9 +280,12 @@ def test_cli_reasoning_effort_default_rejected_in_autodetect(tmp_path: Path, tek
     )
 
 
-def test_cli_reasoning_effort_values_rejected_in_autodetect(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_cli_reasoning_effort_values_rejected_in_autodetect(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--reasoning_effort_values",
@@ -256,9 +300,12 @@ def test_cli_reasoning_effort_values_rejected_in_autodetect(tmp_path: Path, tekk
     )
 
 
-def test_cli_autodetect_v15_json_schema_builder(tmp_path: Path, tekken_v15_json_schema_path: Path) -> None:
+def test_cli_autodetect_v15_json_schema_builder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_v15_json_schema_path: Path
+) -> None:
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_v15_json_schema_path),
         "--saving_path",
@@ -269,10 +316,11 @@ def test_cli_autodetect_v15_json_schema_builder(tmp_path: Path, tekken_v15_json_
     assert "[MODEL_SETTINGS]" in content
 
 
-def test_cli_with_image_flag(tmp_path: Path) -> None:
+def test_cli_with_image_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --image flag produces template with image support."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--image",
@@ -287,10 +335,11 @@ def test_cli_with_image_flag(tmp_path: Path) -> None:
     assert "image" in content.lower()
 
 
-def test_cli_with_thinking_flag(tmp_path: Path) -> None:
+def test_cli_with_thinking_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --thinking flag produces template with thinking support."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v15",
         "--thinking",
@@ -305,10 +354,11 @@ def test_cli_with_thinking_flag(tmp_path: Path) -> None:
     assert "[THINK]" in content
 
 
-def test_cli_with_default_system_prompt(tmp_path: Path) -> None:
+def test_cli_with_default_system_prompt(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --default_system_prompt embeds the prompt."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v7",
         "--default_system_prompt",
@@ -320,48 +370,48 @@ def test_cli_with_default_system_prompt(tmp_path: Path) -> None:
     assert "You are helpful." in content
 
 
-def test_cli_invalid_version(tmp_path: Path) -> None:
+def test_cli_invalid_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI rejects an unknown version with the enum diagnostic and writes no file."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v99", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v99", "--saving_path", str(output_path))
     assert_cli_failure(result, output_path, "'v99' is not a valid TokenizerVersion")
 
 
-def test_cli_invalid_config(tmp_path: Path) -> None:
+def test_cli_invalid_config(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI rejects image + audio with the mutual-exclusion diagnostic and writes no file."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v15", "--image", "--audio", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v15", "--image", "--audio", "--saving_path", str(output_path))
     assert_cli_failure(result, output_path, "Image and audio support are mutually exclusive")
 
 
-def test_cli_missing_version(tmp_path: Path) -> None:
+def test_cli_missing_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI requires --version in manual mode and emits the specific error message."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--saving_path", str(output_path))
+    result = run_cli(capsys, "--saving_path", str(output_path))
     assert_cli_failure(result, output_path, "--version is required when --tokenizer_file is not provided")
 
 
-def test_cli_with_audio_flag(tmp_path: Path) -> None:
+def test_cli_with_audio_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --audio flag produces template with audio support."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v7", "--audio", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v7", "--audio", "--saving_path", str(output_path))
     content = assert_cli_success(result, output_path)
     assert "[AUDIO]" in content
 
 
-def test_cli_with_plain_thinking_flag(tmp_path: Path) -> None:
+def test_cli_with_plain_thinking_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --plain_thinking flag produces template with plain text thinking."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v11", "--plain_thinking", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v11", "--plain_thinking", "--saving_path", str(output_path))
     content = assert_cli_success(result, output_path)
     assert "<think>" in content
     assert "[THINK]" not in content
 
 
-def test_cli_plain_thinking_invalid_version(tmp_path: Path) -> None:
+def test_cli_plain_thinking_invalid_version(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI rejects --plain_thinking with a non-v11 version and writes no file."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v15", "--plain_thinking", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v15", "--plain_thinking", "--saving_path", str(output_path))
     assert_cli_failure(
         result,
         output_path,
@@ -369,18 +419,18 @@ def test_cli_plain_thinking_invalid_version(tmp_path: Path) -> None:
     )
 
 
-def test_cli_spm_flag(tmp_path: Path) -> None:
+def test_cli_spm_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --spm flag produces SPM template."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v7", "--spm", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v7", "--spm", "--saving_path", str(output_path))
     content = assert_cli_success(result, output_path)
     assert "bos_token" in content
 
 
-def test_cli_spm_with_audio_invalid(tmp_path: Path) -> None:
+def test_cli_spm_with_audio_invalid(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --spm --audio together fails validation and writes no file."""
     output_path = tmp_path / "template.jinja"
-    result = run_cli("--version", "v7", "--spm", "--audio", "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v7", "--spm", "--audio", "--saving_path", str(output_path))
     assert_cli_failure(
         result,
         output_path,
@@ -388,10 +438,11 @@ def test_cli_spm_with_audio_invalid(tmp_path: Path) -> None:
     )
 
 
-def test_cli_no_special_token_variables_flag(tmp_path: Path) -> None:
+def test_cli_no_special_token_variables_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """CLI --no_special_token_variables embeds literal BOS/EOS values."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--version",
         "v7",
         "--no_special_token_variables",
@@ -406,20 +457,25 @@ def test_cli_no_special_token_variables_flag(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("no_generation_blocks", [False, True])
-def test_cli_no_generation_blocks_flag(tmp_path: Path, no_generation_blocks: bool) -> None:
+def test_cli_no_generation_blocks_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], no_generation_blocks: bool
+) -> None:
     """CLI keeps the generation blocks by default; --no_generation_blocks leaves them out."""
     output_path = tmp_path / "template.jinja"
     flags = ["--no_generation_blocks"] if no_generation_blocks else []
-    result = run_cli("--version", "v7", *flags, "--saving_path", str(output_path))
+    result = run_cli(capsys, "--version", "v7", *flags, "--saving_path", str(output_path))
     content = assert_cli_success(result, output_path)
     assert ("{%- generation -%}" in content) is not no_generation_blocks
     assert ("{%- endgeneration -%}" in content) is not no_generation_blocks
 
 
-def test_autodetect_no_generation_blocks_flag(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_autodetect_no_generation_blocks_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     """Auto-detect mode with --no_generation_blocks leaves out the generation blocks."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--no_generation_blocks",
@@ -431,10 +487,11 @@ def test_autodetect_no_generation_blocks_flag(tmp_path: Path, tekken_think_v13_p
     assert "generation" not in content
 
 
-def test_autodetect_happy_path(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_autodetect_happy_path(tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path) -> None:
     """Auto-detect mode with v13 think tokenizer generates template containing [THINK]."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--saving_path",
@@ -444,10 +501,13 @@ def test_autodetect_happy_path(tmp_path: Path, tekken_think_v13_path: Path) -> N
     assert "[THINK]" in content
 
 
-def test_autodetect_conflict_version(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_autodetect_conflict_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     """Auto-detect + --version exits non-zero with mutual-exclusion error."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--version",
@@ -462,10 +522,13 @@ def test_autodetect_conflict_version(tmp_path: Path, tekken_think_v13_path: Path
     )
 
 
-def test_autodetect_conflict_capability_flag(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_autodetect_conflict_capability_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     """Auto-detect + --image exits non-zero with mutual-exclusion error."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--image",
@@ -479,10 +542,13 @@ def test_autodetect_conflict_capability_flag(tmp_path: Path, tekken_think_v13_pa
     )
 
 
-def test_autodetect_with_system_prompt(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_autodetect_with_system_prompt(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     """Auto-detect mode with --default_system_prompt embeds the prompt."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--default_system_prompt",
@@ -494,10 +560,13 @@ def test_autodetect_with_system_prompt(tmp_path: Path, tekken_think_v13_path: Pa
     assert "You are helpful." in content
 
 
-def test_autodetect_no_special_token_variables(tmp_path: Path, tekken_think_v13_path: Path) -> None:
+def test_autodetect_no_special_token_variables(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
+) -> None:
     """Auto-detect + --no_special_token_variables embeds literal BOS/EOS values."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--no_special_token_variables",
@@ -509,10 +578,13 @@ def test_autodetect_no_special_token_variables(tmp_path: Path, tekken_think_v13_
     assert "bos_token" not in content
 
 
-def test_autodetect_with_plain_thinking_flag(tmp_path: Path, tekken_v11_path: Path) -> None:
+def test_autodetect_with_plain_thinking_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_v11_path: Path
+) -> None:
     """Auto-detect accepts --plain_thinking, which restates what the heuristic already detects."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_v11_path),
         "--plain_thinking",
@@ -524,10 +596,13 @@ def test_autodetect_with_plain_thinking_flag(tmp_path: Path, tekken_v11_path: Pa
     assert "[THINK]" not in content
 
 
-def test_autodetect_with_no_plain_thinking_flag(tmp_path: Path, tekken_v11_path: Path) -> None:
+def test_autodetect_with_no_plain_thinking_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_v11_path: Path
+) -> None:
     """Auto-detect + --no_plain_thinking forces plain thinking off, overriding the heuristic."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_v11_path),
         "--no_plain_thinking",
@@ -538,10 +613,13 @@ def test_autodetect_with_no_plain_thinking_flag(tmp_path: Path, tekken_v11_path:
     assert "<think>" not in content
 
 
-def test_plain_thinking_and_no_plain_thinking_conflict(tmp_path: Path, tekken_v11_path: Path) -> None:
+def test_plain_thinking_and_no_plain_thinking_conflict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_v11_path: Path
+) -> None:
     """--plain_thinking and --no_plain_thinking together exit non-zero with a mutual-exclusion error."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_v11_path),
         "--plain_thinking",
@@ -556,12 +634,12 @@ def test_plain_thinking_and_no_plain_thinking_conflict(tmp_path: Path, tekken_v1
     )
 
 
-def test_manual_mode_no_plain_thinking_is_a_no_op(tmp_path: Path) -> None:
+def test_manual_mode_no_plain_thinking_is_a_no_op(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """--no_plain_thinking is accepted but inert in manual mode, where plain thinking is off anyway."""
     with_flag = tmp_path / "with_flag.jinja"
     without_flag = tmp_path / "without_flag.jinja"
     for output_path, extra_args in ((with_flag, ["--no_plain_thinking"]), (without_flag, [])):
-        result = run_cli("--version", "v11", *extra_args, "--saving_path", str(output_path))
+        result = run_cli(capsys, "--version", "v11", *extra_args, "--saving_path", str(output_path))
         assert_cli_success(result, output_path)
 
     assert with_flag.read_text(encoding="utf-8") == without_flag.read_text(encoding="utf-8")
@@ -569,18 +647,21 @@ def test_manual_mode_no_plain_thinking_is_a_no_op(tmp_path: Path) -> None:
 
 
 def test_autodetect_plain_thinking_incompatible_tokenizer_errors_cleanly(
-    tmp_path: Path, tekken_think_v13_path: Path
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tekken_think_v13_path: Path
 ) -> None:
-    """Forcing --plain_thinking on a special-token thinking tokenizer reports a CLI error, not a traceback."""
+    """Forcing --plain_thinking on a special-token thinking tokenizer reports a CLI error."""
     output_path = tmp_path / "template.jinja"
     result = run_cli(
+        capsys,
         "--tokenizer_file",
         str(tekken_think_v13_path),
         "--plain_thinking",
         "--saving_path",
         str(output_path),
     )
-    assert result.returncode != 0
-    assert "Plain thinking support and thinking support are mutually exclusive" in result.stderr
+    assert_cli_failure(
+        result,
+        output_path,
+        "Plain thinking support and thinking support are mutually exclusive",
+    )
     assert "Traceback" not in result.stderr
-    assert not output_path.exists()

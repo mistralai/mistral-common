@@ -129,3 +129,68 @@ def test_generated_template_renders_under_minijinja(version: TokenizerVersion) -
             render_kwargs["reasoning_effort"] = "low"
         rendered = env.render_str(template, **render_kwargs)
         assert rendered.startswith("<s>")
+
+
+@pytest.mark.parametrize(
+    ("version", "spm"),
+    [
+        (TokenizerVersion.v2, False),
+        (TokenizerVersion.v2, True),
+        (TokenizerVersion.v3, False),
+        (TokenizerVersion.v3, True),
+    ],
+)
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("", '"content": {}'),
+        ("true", '"content": true'),
+        ("false", '"content": false'),
+        ("null", '"content": null'),
+        ("4", '"content": 4'),
+        ("3.14", '"content": 3.14'),
+        ("nan", '"content": "nan"'),
+        ("NaN", '"content": "NaN"'),
+        ("inf", '"content": "inf"'),
+        ("-inf", '"content": "-inf"'),
+        ("hello", '"content": "hello"'),
+        ('{"ok": true}', '"content": "{\\"ok\\": true}"'),
+        ("[1, 2]", '"content": "[1, 2]"'),
+    ],
+)
+def test_v2_v3_tool_result_parsing_under_minijinja(
+    version: TokenizerVersion,
+    spm: bool,
+    content: str,
+    expected: str,
+) -> None:
+    # minijinja with pycompat=False raises on `|int` / `|float` without explicit defaults
+    # when given non-numeric strings, and turns non-finite floats into JSON `null`.
+    env = _minijinja_env()
+    config = TemplateConfig(version=version, spm=spm)
+    template = _rewrite_generation_blocks(build_chat_template(config))
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "Check status"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "abc123def",
+                    "type": "function",
+                    "function": {"name": "check", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "abc123def", "name": "check", "content": content},
+        {"role": "assistant", "content": "Done"},
+    ]
+    rendered = env.render_str(
+        template,
+        messages=messages,
+        tools=[{"type": "function", "function": {"name": "check", "parameters": {"type": "object"}}}],
+        add_generation_prompt=False,
+        bos_token="<s>",
+        eos_token="</s>",
+    )
+    assert expected in rendered

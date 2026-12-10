@@ -4,7 +4,6 @@ import logging
 import math
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -117,20 +116,22 @@ class Audio:
         Raises:
             AudioDecodeException: If the download or decoding fails, or the
                 audio is multi-channel and `strict` is `True`.
+            ImportError: If `soundfile` is not installed.
             ValueError: If `timeout`, or the environment variable it falls back
                 to, is not a positive finite number.
         """
+        assert_soundfile_installed()
         timeout = resolve_download_timeout(timeout)
         try:
             response = _requests_lib.get(url, timeout=timeout)
             response.raise_for_status()
             return Audio.from_bytes(response.content, strict=strict)
-        except _requests_lib.RequestException as e:  # Something went wrong with the request.
-            raise AudioDecodeException(f"Could not download the audio from URL: {url}") from e
+        except _requests_lib.RequestException:  # Something went wrong with the request.
+            raise AudioDecodeException("Could not download the audio from the provided URL.") from None
         except AudioDecodeException:
             raise
-        except Exception as e:  # Something went wrong with the audio file.
-            raise AudioDecodeException(f"Could not decode the audio from URL: {url}.") from e
+        except Exception:  # Something went wrong with the audio file.
+            raise AudioDecodeException("Could not decode the audio from the provided URL.") from None
 
     @staticmethod
     def from_base64(audio_base64: str, strict: bool = True) -> "Audio":
@@ -182,20 +183,20 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            AudioDecodeException: If the file cannot be decoded as audio, or the
-                audio is multi-channel and `strict` is `True`.
-            FileNotFoundError: If the file does not exist.
+            AudioDecodeException: If the file does not exist, cannot be read,
+                cannot be decoded as audio, or the audio is multi-channel and
+                `strict` is `True`.
         """
         assert_soundfile_installed()
 
         if isinstance(file, str) and file.startswith("file://"):
             file = file[7:]
 
-        if not Path(file).exists():
-            raise FileNotFoundError(f"{file=} does not exist")
-
-        with open(file, "rb") as f:
-            audio_bytes = f.read()
+        try:
+            with open(file, "rb") as f:
+                audio_bytes = f.read()
+        except OSError:
+            raise AudioDecodeException("Audio file does not exist or could not be read.") from None
 
         return Audio.from_bytes(audio_bytes, strict=strict)
 
@@ -824,7 +825,7 @@ class AudioEncoder:
                 )
             if voice not in self.audio_config.voice_num_audio_tokens:
                 raise InvalidRequestException(
-                    f"Unknown voice {voice!r}, expected one of {list(self.audio_config.voice_num_audio_tokens)}."
+                    f"Unknown voice, expected one of {list(self.audio_config.voice_num_audio_tokens)}."
                 )
             num_audio_tokens = self.audio_config.voice_num_audio_tokens[voice]
         if self.special_ids.begin_audio is None:
