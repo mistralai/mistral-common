@@ -47,6 +47,18 @@ class AudioDecodeException(MistralCommonException):
         super().__init__(message)
 
 
+class HfHubException(MistralCommonException):
+    r"""Exception raised when a Hugging Face Hub request fails."""
+
+    def __init__(self, message: str) -> None:
+        r"""Initialize the `HfHubException` with a message.
+
+        Args:
+            message: A human-readable message describing the failure.
+        """
+        super().__init__(message)
+
+
 class TokenizerException(MistralCommonException):
     r"""Exception raised for errors in the tokenizer."""
 
