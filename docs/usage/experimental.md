@@ -58,6 +58,8 @@ mistral_common serve mistralai/Magistral-Small-2507 [validation_mode] \
 - `--engine-backend`: Engine backend to use (default: `llama_cpp`)
 - `--timeout`: Timeout for the engine in seconds, a positive finite number such as `30` or `1.5` (default: `60`)
 
+If the engine requires an API key, set the `API_KEY` environment variable; it is sent to the engine as an `Authorization: Bearer` header.
+
 ## Available Routes
 
 ### Documentation
