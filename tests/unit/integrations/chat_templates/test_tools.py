@@ -109,6 +109,113 @@ class TestToolRoleSupport:
         )
 
 
+_V2_V3_CONFIGS = [
+    (TokenizerVersion.v2, False),
+    (TokenizerVersion.v2, True),
+    (TokenizerVersion.v3, False),
+    (TokenizerVersion.v3, True),
+]
+
+_V2_V3_TOOL_RESULT_CASES = [
+    pytest.param("", '"content": {}', id="empty_string"),
+    pytest.param("true", '"content": true', id="json_true"),
+    pytest.param("false", '"content": false', id="json_false"),
+    pytest.param("null", '"content": null', id="json_null"),
+    pytest.param("0", '"content": 0', id="zero"),
+    pytest.param("4", '"content": 4', id="integer"),
+    pytest.param("-4", '"content": -4', id="negative_integer"),
+    pytest.param("3.14", '"content": 3.14', id="float"),
+    pytest.param("-3.14", '"content": -3.14', id="negative_float"),
+    pytest.param("0.0", '"content": 0.0', id="float_zero"),
+    pytest.param("-0.0", '"content": -0.0', id="negative_float_zero"),
+    pytest.param("nan", '"content": "nan"', id="nan_stays_string"),
+    pytest.param("NaN", '"content": "NaN"', id="NaN_stays_string"),
+    pytest.param("inf", '"content": "inf"', id="inf_stays_string"),
+    pytest.param("-inf", '"content": "-inf"', id="neg_inf_stays_string"),
+    pytest.param("True", '"content": "True"', id="python_True_stays_string"),
+    pytest.param("False", '"content": "False"', id="python_False_stays_string"),
+    pytest.param("None", '"content": "None"', id="python_None_stays_string"),
+    pytest.param("hello", '"content": "hello"', id="plain_string"),
+    # Known limitations of generated v2/v3 Jinja templates: objects, arrays,
+    # JSON-quoted strings, and non-canonical numbers remain quoted strings.
+    pytest.param('{"ok": true}', '"content": "{\\"ok\\": true}"', id="json_object_stays_string"),
+    pytest.param("[1, 2]", '"content": "[1, 2]"', id="json_array_stays_string"),
+    pytest.param('"hi"', '"content": "\\"hi\\""', id="json_quoted_string_stays_string"),
+    pytest.param("1e3", '"content": "1e3"', id="scientific_notation_stays_string"),
+    pytest.param("1.50", '"content": "1.50"', id="trailing_zero_float_stays_string"),
+    pytest.param(" 4 ", '"content": " 4 "', id="padded_int_stays_string"),
+    pytest.param("-0", '"content": "-0"', id="negative_zero_int_stays_string"),
+]
+
+
+class TestV2V3ToolResultLiteralParsing:
+    @pytest.mark.parametrize(("version", "spm"), _V2_V3_CONFIGS)
+    @pytest.mark.parametrize(("content", "expected"), _V2_V3_TOOL_RESULT_CASES)
+    def test_tool_result_literal_parsing(
+        self,
+        version: TokenizerVersion,
+        spm: bool,
+        content: str,
+        expected: str,
+    ) -> None:
+        template = build_test_template(TestConfig(version=version, spm=spm))
+        request = build_tool_call_request(
+            tool_name="check",
+            call_id="abc123def",
+            arguments="{}",
+            result_content=content,
+            result_name="check",
+            assistant_content="",
+            user_content="Check status",
+            terminal_content="Done",
+            tools=[build_function_tool(name="check", description=None, parameters={})],
+        )
+
+        output = render_template(template, **build_render_args(request))
+        assert expected in output
+
+    @pytest.mark.parametrize(("version", "spm"), _V2_V3_CONFIGS)
+    @pytest.mark.parametrize(
+        ("raw_content", "expected"),
+        [
+            pytest.param(None, '"content": "None"', id="none"),
+            pytest.param(True, '"content": "True"', id="bool_true"),
+            pytest.param(4, '"content": "4"', id="raw_int"),
+        ],
+    )
+    def test_non_string_tool_result_rendered_as_string(
+        self,
+        version: TokenizerVersion,
+        spm: bool,
+        raw_content: Any,
+        expected: str,
+    ) -> None:
+        template = build_test_template(TestConfig(version=version, spm=spm))
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Check status"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "abc123def",
+                        "type": "function",
+                        "function": {"name": "check", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "abc123def", "name": "check", "content": raw_content},
+            {"role": "assistant", "content": "Done"},
+        ]
+
+        output = render_template(
+            template,
+            messages,
+            tools=[{"type": "function", "function": {"name": "check", "parameters": {}}}],
+        )
+        assert expected in output
+
+
 class TestV2ToolResultParsing:
     @pytest.fixture()
     def v2_template(self) -> str:

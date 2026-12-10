@@ -268,17 +268,29 @@
             {%- endif %}
             {%- set ns.add_space=false %}
         {%- endif %}
-        {# Try to parse 'content' as int or float if possible #}
+        {#- Try to parse 'content' as a JSON literal (empty, bool, null, int, or finite float) #}
         {%- set tool_content = message['content']|string %}
-        {# Try to parse as int #}
-        {%- set parsed_int = message['content']|int %}
-        {% if parsed_int|string == message['content'] %}
-            {%- set tool_content = parsed_int %}
-        {# If int fails, try to parse as float #}
-        {%- else %}
-            {%- set parsed_float = message['content']|float %}
-            {%- if parsed_float|string == message['content'] %}
-                {%- set tool_content = parsed_float %}
+        {%- if message['content'] is string %}
+            {%- if message['content'] == '' %}
+                {%- set tool_content = {} %}
+            {%- elif message['content'] == 'true' %}
+                {%- set tool_content = true %}
+            {%- elif message['content'] == 'false' %}
+                {%- set tool_content = false %}
+            {%- elif message['content'] == 'null' %}
+                {%- set tool_content = none %}
+            {%- else %}
+                {#- Try to parse as int #}
+                {%- set parsed_int = message['content']|int(0) %}
+                {%- if parsed_int|string == message['content'] %}
+                    {%- set tool_content = parsed_int %}
+                {#- If int fails, try to parse as finite float #}
+                {%- elif message['content'] not in ['nan', 'NaN', 'inf', '-inf'] %}
+                    {%- set parsed_float = message['content']|float(0.0) %}
+                    {%- if parsed_float|string == message['content'] %}
+                        {%- set tool_content = parsed_float %}
+                    {%- endif %}
+                {%- endif %}
             {%- endif %}
         {%- endif %}
         
