@@ -250,7 +250,7 @@ def test_from_file(tmp_path: Path) -> None:
 
 
 def test_from_file_missing_path() -> None:
-    with pytest.raises(FileNotFoundError, match=r"file='invalid_file_path.wav' does not exist"):
+    with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
         Audio.from_file("invalid_file_path.wav")
 
 
@@ -288,7 +288,7 @@ def test_from_url_transport_failure() -> None:
         mock_get.side_effect = requests.RequestException("connection failed")
         with pytest.raises(
             AudioDecodeException,
-            match=r"^Could not download the audio from URL: https://example.com/invalid_audio.wav",
+            match=r"^Could not download the audio from the provided URL\.$",
         ):
             Audio.from_url("https://example.com/invalid_audio.wav", strict=True, timeout=None)
 
@@ -330,13 +330,13 @@ def test_from_url_passes_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(DOWNLOAD_TIMEOUT_ENV_KEY, "25")
     with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
         mock_get.side_effect = requests.RequestException("connection failed")
-        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from URL"):
+        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from the provided URL\.$"):
             Audio.from_url("https://example.com/a.wav", strict=True, timeout=None)
     assert mock_get.call_args.kwargs.get("timeout") == 25.0
 
     with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
         mock_get.side_effect = requests.RequestException("connection failed")
-        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from URL"):
+        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from the provided URL\.$"):
             Audio.from_url("https://example.com/a.wav", strict=True, timeout=3)
     assert mock_get.call_args.kwargs.get("timeout") == 3.0
 
@@ -477,7 +477,7 @@ def test_audio_encoder_chunk_dispatch_transport_failure() -> None:
         mock_get.side_effect = requests.RequestException("connection failed")
         with pytest.raises(
             AudioDecodeException,
-            match=r"^Could not download the audio from URL: https://example.com/invalid_audio.wav",
+            match=r"^Could not download the audio from the provided URL\.$",
         ):
             _audio_encoder()(AudioURLChunk(audio_url="https://example.com/invalid_audio.wav"))
 
@@ -488,7 +488,7 @@ def test_audio_encoder_chunk_dispatch_invalid_base64() -> None:
 
 
 def test_audio_encoder_chunk_dispatch_missing_file() -> None:
-    with pytest.raises(FileNotFoundError, match=r"file='invalid_file_path.wav' does not exist"):
+    with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
         _audio_encoder()(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
 
 

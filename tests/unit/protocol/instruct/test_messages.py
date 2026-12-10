@@ -319,7 +319,7 @@ def test_from_openai_imports_image_chunk_dump(image_prefix: str) -> None:
         pytest.param({"type": "image"}, r"image\n  Field required", id="missing-image"),
         pytest.param(
             {"type": "image", "image": "data:image/png;base64"},
-            r"Invalid base64 data URL data:image/png;base64",
+            r"Invalid base64 data URL: expected the form",
             id="malformed-data-url",
         ),
     ],

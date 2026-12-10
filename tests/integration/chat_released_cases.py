@@ -286,7 +286,7 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         recipe=_EFFORT_NONE,
         configuration=PINNED_V15_IMAGE_JSON_SCHEMA_TEST,
         expected_exception=InvalidRequestException,
-        message_pattern=r"reasoning_effort should be one of \['low', 'medium', 'high'\], got none\.",
+        message_pattern=r"reasoning_effort should be one of \['low', 'medium', 'high'\]\.",
     ),
     PublicChatErrorCase(
         case_id="chat-v7-released-finetuning-terminal-rejected",

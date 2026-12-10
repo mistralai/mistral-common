@@ -174,7 +174,7 @@ class EnumBuilder(FieldBuilder[E, E]):
         if len(self.values) == 0:
             raise InvalidRequestException(f"{field_name} not supported for this model.")
         if value not in self.values:
-            raise InvalidRequestException(f"{field_name} should be one of {self.values}, got {value}.")
+            raise InvalidRequestException(f"{field_name} should be one of {self.values}.")
 
 
 class ReasoningEffortEnumBuilder(EnumBuilder[ReasoningEffort]):
@@ -242,8 +242,8 @@ class JSONSchemaBuilder(FieldBuilder[ResponseFormat, JSONSchemaDict]):
             return
         try:
             validate_json_schema_by_draft7(value=value)
-        except ValueError as e:
-            raise InvalidRequestException(f"{field_name} is not a valid JSON schema: {e}") from e
+        except ValueError:
+            raise InvalidRequestException(f"{field_name} is not a valid JSON schema (must be Draft 7).") from None
 
 
 class ModelSettingsBuilder(MistralBase):
