@@ -195,7 +195,7 @@ def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
 
 _BARE_PATH_WARNING = (
     "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
-    "and will be removed in 1.15.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
+    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
 )
 
 
