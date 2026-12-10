@@ -15,7 +15,6 @@ from PIL import Image
 
 from mistral_common.exceptions import (
     InvalidAssistantMessageException,
-    InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
 )
@@ -535,23 +534,11 @@ def test_encode_chat_completion_rejected() -> None:
     encoder.encode_instruct.assert_not_called()
 
 
-def test_encode_chat_completion_serving_requires_model() -> None:
-    r"""Reject a serving request without a model name before normalization."""
-    _, normalizer, encoder = _build_mocks()
-    tokenizer: MistralTokenizer = MistralTokenizer(
-        instruct_tokenizer=encoder,
-        validator=MistralRequestValidatorV3(mode=ValidationMode.serving),
-        request_normalizer=normalizer,
-    )
-    with pytest.raises(expected_exception=InvalidRequestException, match="Model name parameter is required"):
-        tokenizer.encode_chat_completion(request=ChatCompletionRequest(messages=[UserMessage(content="a")]))
-    normalizer.from_chat_completion_request.assert_not_called()
-    encoder.encode_instruct.assert_not_called()
-
-
-def test_encode_chat_completion_test_mode_allows_missing_model() -> None:
-    r"""Allow a request without a model name in test mode."""
+@pytest.mark.parametrize("mode", list(ValidationMode))
+def test_encode_chat_completion_allows_missing_model(mode: ValidationMode) -> None:
+    r"""Allow a request without a model name in every validation mode."""
     validator, normalizer, encoder = _build_mocks()
+    validator.mode = mode
     tokenizer: MistralTokenizer = MistralTokenizer(
         instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
     )

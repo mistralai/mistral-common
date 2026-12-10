@@ -82,8 +82,8 @@ class ValidationMode(StrEnum):
     r"""Validation mode controlling which validation rules are applied.
 
     Attributes:
-        serving: Strict validation for production serving. Requires model to be
-            specified and enforces all constraints.
+        serving: Strict validation for production serving. Enforces all
+            production constraints.
         finetuning: Validation for finetuning scenarios. May allow some fields
             that are not allowed in serving mode.
         test: Lenient validation for testing. Skips some production constraints.

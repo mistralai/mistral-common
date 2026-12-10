@@ -2,10 +2,7 @@ from pathlib import Path
 from typing import Generic
 
 from mistral_common.deprecation import warn_once
-from mistral_common.exceptions import (
-    InvalidRequestException,
-    TokenizerException,
-)
+from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.messages import (
     UATS,
@@ -417,9 +414,6 @@ class MistralTokenizer(
             raise TokenizerException(
                 "encoding a chat completion request with truncation, but no max model len was provided",
             )
-
-        if self.mode == ValidationMode.serving and request.model is None:
-            raise InvalidRequestException("Model name parameter is required for serving mode")
 
         normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
         instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)

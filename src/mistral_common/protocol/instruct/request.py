@@ -210,8 +210,8 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
     for a single chat completion including messages, tools, and model settings.
 
     Attributes:
-        model: Name of the model to use. Required in serving mode; optional in
-            other modes. If `None`, the default model will be used.
+        model: Optional name of the model to use. If `None`, the default model
+            will be used.
         messages: List of chat messages (user, assistant, system, tool). Must not be empty.
         response_format: Format of the response (text or JSON). Defaults to text.
         tools: List of available tools for the model to use. If `None`, no tools are available.
