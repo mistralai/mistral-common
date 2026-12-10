@@ -156,7 +156,9 @@ mistral-common/
 
 ### Test organization
 
-- New unit tests belong under `tests/unit/` and mirror the source package structure.
+- Unit tests under `tests/unit/` MUST strictly mirror the `src/mistral_common/` module structure 1:1 (for example, `src/mistral_common/protocol/instruct/validator.py` -> `tests/unit/protocol/instruct/test_validator.py`, and `src/mistral_common/deprecation.py` -> `tests/unit/test_deprecation.py`).
+- Do NOT create ad-hoc feature- or topic-specific test files (e.g., `test_<feature>.py`) for code that lives in an existing source module. Add tests to the existing mirrored test file instead.
+- If a test file grows too large, convert it into a test package at that same mirrored path (for example, `src/mistral_common/tokens/tokenizers/instruct.py` -> `tests/unit/tokens/tokenizers/instruct/`) rather than creating ad-hoc sibling test files.
 - Tests for scripts in `scripts/` live under `tests/scripts/`.
 - New integration tests belong under `tests/integration/` and exercise public workflows.
 - Existing tests elsewhere are legacy during the ongoing migration and are removed as their replacements land.
