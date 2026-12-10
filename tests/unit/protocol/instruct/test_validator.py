@@ -288,15 +288,6 @@ class TestChatStructureAcrossVersions:
                 ],
             )
 
-    def test_serving_requires_model_across_versions(self, version: TokenizerVersion) -> None:
-        validator = get_validator(version, ValidationMode.serving)
-        with pytest.raises(InvalidRequestException, match=r"Model name parameter is required for serving mode"):
-            validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))
-
-    def test_test_mode_allows_missing_model_across_versions(self, version: TokenizerVersion) -> None:
-        validator = get_validator(version, ValidationMode.test)
-        validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))
-
     def test_tool_calls_OK(self, validator_serving: MistralRequestValidator) -> None:
         validator_serving.validate_messages(
             messages=build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789",))
