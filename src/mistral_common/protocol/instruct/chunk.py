@@ -341,6 +341,9 @@ class AudioURLChunk(BaseContentChunk):
 
         Returns:
             The detected AudioURLType for this chunk's URL.
+
+        Raises:
+            InvalidRequestException: If the URL uses an unsupported scheme.
         """
         url_scheme = urlparse(self.url).scheme
         if url_scheme in {"http", "https"}:
@@ -365,6 +368,10 @@ class AudioURLChunk(BaseContentChunk):
                 stacklevel=3,
             )
             return AudioURLType.file
+
+        # Reject explicit unsupported URL schemes (single-letter schemes exclude Windows drive paths like C:\...).
+        if url_scheme and len(url_scheme) > 1:
+            raise InvalidRequestException("Unsupported audio URL scheme: expected http, https, file, or data.")
 
         return AudioURLType.base64
 

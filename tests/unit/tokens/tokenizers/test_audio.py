@@ -66,6 +66,20 @@ def test_encode_audio_pads_to_whole_chunks(num_samples: int, expected_samples: i
     assert tokens == [_BEGIN_AUDIO] + [_AUDIO] * expected_audio_tokens
 
 
+def test_from_url_checks_soundfile_before_downloading(monkeypatch: pytest.MonkeyPatch) -> None:
+    def soundfile_missing() -> None:
+        raise ImportError("soundfile is not installed")
+
+    def download(*args: object, **kwargs: object) -> None:
+        pytest.fail("Audio.from_url downloaded the audio before checking for soundfile")
+
+    monkeypatch.setattr("mistral_common.tokens.tokenizers.audio.assert_soundfile_installed", soundfile_missing)
+    monkeypatch.setattr("mistral_common.tokens.tokenizers.audio._requests_lib.get", download)
+
+    with pytest.raises(ImportError, match="soundfile is not installed"):
+        Audio.from_url("https://example.com/audio.wav", strict=True, timeout=None)
+
+
 @pytest.mark.parametrize(
     ("num_samples", "expected_samples", "expected_audio_tokens"),
     [
