@@ -82,8 +82,8 @@ class ValidationMode(StrEnum):
     r"""Validation mode controlling which validation rules are applied.
 
     Attributes:
-        serving: Strict validation for production serving. Requires model to be
-            specified and enforces all constraints.
+        serving: Strict validation for production serving. Enforces all
+            production constraints.
         finetuning: Validation for finetuning scenarios. May allow some fields
             that are not allowed in serving mode.
         test: Lenient validation for testing. Skips some production constraints.
@@ -171,7 +171,6 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         r"""Validate a complete ChatCompletionRequest.
 
         Performs full validation including:
-        - Model field (required in serving mode)
         - Message list structure and content
         - Tool definitions and tool calls
         - Model settings
@@ -184,8 +183,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             the request in-place for some normalizations.
 
         Raises:
-            InvalidRequestException: If request fails validation (missing model in
-                serving mode, invalid messages, invalid tools, etc.).
+            InvalidRequestException: If request fails validation (invalid
+                messages, invalid tools, unsupported model settings, etc.).
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
@@ -193,11 +192,6 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             >>> request = ChatCompletionRequest(messages=[UserMessage(content="Hello")])
             >>> validated_request = validator.validate_request(request)
         """
-
-        if self._mode == ValidationMode.serving:
-            if request.model is None:
-                raise InvalidRequestException("Model name parameter is required for serving mode")
-
         # Validate the messages
         self.validate_messages(request.messages)
 
