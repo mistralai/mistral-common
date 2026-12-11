@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from mistral_common import imports
 from mistral_common.exceptions import AudioDecodeException
@@ -182,3 +183,48 @@ def test_speech_request_openai_round_trip(
     assert SpeechRequest.from_openai(exported) == SpeechRequest(
         input="Round trip test", ref_audio=canonical_audio, voice=voice, model="tts-1", random_seed=seed
     )
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_speech_request_preserves_pcm24_mono_wav(representation: str) -> None:
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    source = io.BytesIO()
+    sf.write(file=source, data=signal, samplerate=16_000, format="WAV", subtype="PCM_24")
+    source_bytes = source.getvalue()
+    source_b64 = base64.b64encode(source_bytes).decode("ascii")
+
+    request = SpeechRequest(input="Hello world", ref_audio=source_b64 if representation == "base64" else source_bytes)
+    exported = request.to_openai()
+    with sf.SoundFile(exported["ref_audio"]) as exported_file:
+        assert exported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(exported_file.read(dtype="float32"), signal)
+
+    imported = SpeechRequest.from_openai(openai_request={"input": "Hello world", "ref_audio": io.BytesIO(source_bytes)})
+    assert isinstance(imported.ref_audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(imported.ref_audio))) as imported_file:
+        assert imported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(imported_file.read(dtype="float32"), signal)
+
+
+def test_speech_request_from_openai_pcm24_stereo_strict_and_downmix() -> None:
+    mono_expected = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    stereo = np.stack([mono_expected, mono_expected], axis=1)
+    source = io.BytesIO()
+    sf.write(file=source, data=stereo, samplerate=16_000, format="WAV", subtype="PCM_24")
+    source_bytes = source.getvalue()
+
+    with pytest.raises(AudioDecodeException, match="expected mono"):
+        SpeechRequest.from_openai(
+            openai_request={"input": "Hello world", "ref_audio": io.BytesIO(source_bytes)},
+            strict=True,
+        )
+
+    imported = SpeechRequest.from_openai(
+        openai_request={"input": "Hello world", "ref_audio": io.BytesIO(source_bytes)},
+        strict=False,
+    )
+    assert isinstance(imported.ref_audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(imported.ref_audio))) as imported_file:
+        assert imported_file.channels == 1
+        assert imported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(imported_file.read(dtype="float32"), mono_expected)

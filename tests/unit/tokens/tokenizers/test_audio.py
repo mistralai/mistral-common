@@ -566,3 +566,30 @@ def test_from_base64_rejects_malformed_data_url() -> None:
     r"""Reject a malformed data URL before attempting to decode."""
     with pytest.raises(ValueError, match="Invalid base64 data URL"):
         Audio.from_base64("data:text/plain,hello")
+
+
+def test_audio_preserves_subtype_and_handles_cross_format_fallback() -> None:
+    import base64
+    import io
+
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    source = io.BytesIO()
+    sf.write(file=source, data=signal, samplerate=16_000, format="WAV", subtype="PCM_24")
+
+    audio = Audio.from_bytes(audio_bytes=source.getvalue(), strict=True)
+    assert audio.subtype == "PCM_24"
+
+    reencoded_wav = base64.b64decode(audio.to_base64(format="wav"))
+    with sf.SoundFile(io.BytesIO(reencoded_wav)) as wav_file:
+        assert wav_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(wav_file.read(dtype="float32"), signal)
+
+    # PCM_24 is incompatible with MP3, so cross-format export falls back to the format default.
+    reencoded_mp3 = base64.b64decode(audio.to_base64(format="mp3"))
+    with sf.SoundFile(io.BytesIO(reencoded_mp3)) as mp3_file:
+        assert mp3_file.format == "MP3"
+
+
+def test_audio_rejects_invalid_subtype_for_format() -> None:
+    with pytest.raises(AssertionError, match="is not valid for"):
+        Audio(audio_array=np.zeros(16, dtype=np.float32), sampling_rate=16_000, format="wav", subtype="NOT_A_SUBTYPE")
