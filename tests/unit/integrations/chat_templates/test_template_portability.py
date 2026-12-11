@@ -194,3 +194,59 @@ def test_v2_v3_tool_result_parsing_under_minijinja(
         eos_token="</s>",
     )
     assert expected in rendered
+
+
+@pytest.mark.parametrize("version", [v for v in TokenizerVersion if v >= TokenizerVersion.v11])
+def test_tool_results_sorted_under_minijinja(version: TokenizerVersion) -> None:
+    # Tool results are sorted by the order of their tool calls, and results with an unexpected,
+    # duplicate or missing ID raise, in non-Python Jinja runtimes too.
+    tool_calls = [
+        {"id": call_id, "type": "function", "function": {"name": "f", "arguments": "{}"}}
+        for call_id in ("123456789", "023456789")
+    ]
+    messages = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": None, "tool_calls": tool_calls},
+        {"role": "tool", "tool_call_id": "023456789", "content": "second"},
+        {"role": "tool", "tool_call_id": "123456789", "content": "first"},
+    ]
+    env = _minijinja_env()
+    for config in _configs_for_version(version):
+        template = _rewrite_generation_blocks(build_chat_template(config))
+        rendered = env.render_str(
+            template, messages=messages, bos_token="<s>", eos_token="</s>", add_generation_prompt=False
+        )
+        assert rendered.index("first") < rendered.index("second")
+        case_tool_calls = [
+            {"id": call_id, "type": "function", "function": {"name": "f", "arguments": "{}"}}
+            for call_id in ("abc123456", "ABC123456")
+        ]
+        case_messages = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": None, "tool_calls": case_tool_calls},
+            {"role": "tool", "tool_call_id": "ABC123456", "content": "second"},
+            {"role": "tool", "tool_call_id": "abc123456", "content": "first"},
+        ]
+        case_rendered = env.render_str(
+            template, messages=case_messages, bos_token="<s>", eos_token="</s>", add_generation_prompt=False
+        )
+        assert case_rendered.index("first") < case_rendered.index("second")
+        for result_id, error in (("923456789", "Unexpected"), ("023456789", "Duplicate")):
+            invalid_messages = [*messages[:3], {"role": "tool", "tool_call_id": result_id, "content": "first"}]
+            with pytest.raises(minijinja.TemplateError, match=f"{error} tool call id in tool results"):
+                env.render_str(
+                    template, messages=invalid_messages, bos_token="<s>", eos_token="</s>", add_generation_prompt=False
+                )
+        alias_messages = [*messages[:2], {"role": "tool", "tool_call_id": None, "call_id": "123456789", "content": "a"}]
+        rendered = env.render_str(
+            template, messages=alias_messages, bos_token="<s>", eos_token="</s>", add_generation_prompt=False
+        )
+        assert "a[/TOOL_RESULTS]" in rendered
+        with pytest.raises(minijinja.TemplateError, match="Tool message must have a call_id or tool_call_id"):
+            env.render_str(
+                template,
+                messages=[*messages[:2], {"role": "tool", "content": "a"}],
+                bos_token="<s>",
+                eos_token="</s>",
+                add_generation_prompt=False,
+            )

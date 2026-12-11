@@ -330,9 +330,9 @@ def _generate_system_prompt_handling(config: TemplateConfig) -> str:
     message is at position 0.
 
     An empty conversation, or a single message that is not a user or system message, is
-    rejected for every version, as the tokenizer does. The OpenAI `developer` role is read
-    as `system`, as `ChatCompletionRequest.from_openai` does; the aggregation maps it, so
-    the checks before it accept both roles.
+    rejected for every version. The OpenAI `developer` role is read as `system`, as
+    `ChatCompletionRequest.from_openai` does; the aggregation maps it, so the checks before
+    it accept both roles.
 
     Args:
         config: The template configuration.
@@ -342,12 +342,12 @@ def _generate_system_prompt_handling(config: TemplateConfig) -> str:
     """
     lines = [
         "",
-        "{#- Reject an empty conversation, as the tokenizer does. #}",
+        "{#- Reject an empty conversation. #}",
         "{%- if messages | length == 0 %}",
         "    {{- raise_exception('Conversation must have at least one message') }}",
         "{%- endif %}",
         "",
-        "{#- A single message must be a user or system message, as the tokenizer requires. #}",
+        "{#- A single message must be a user or system message. #}",
         "{%- if messages | length == 1 and messages[0]['role'] not in ['user', 'system', 'developer'] %}",
         "    {{- raise_exception('Conversation must start with a user message or system message') }}",
         "{%- endif %}",
@@ -397,7 +397,7 @@ def _generate_system_prompt_handling_pre_v7(config: TemplateConfig) -> list[str]
         "                {%- endif %}",
         "                {%- set ns_sys.text_parts = ns_sys.text_parts + ([block['text']] if block['text'] else []) %}",  # noqa: E501
         "            {%- endfor %}",
-        "            {#- Like the tokenizer: join the non-empty text chunks. #}",
+        "            {#- Join the non-empty text chunks. #}",
         "            {%- set ns_sys.system_parts = ns_sys.system_parts + [ns_sys.text_parts | join('\\n\\n')] %}",
         "        {%- endif %}",
         "    {%- endif %}",
@@ -487,7 +487,7 @@ def _generate_available_tools_definition(config: TemplateConfig) -> str:
     if config.version >= TokenizerVersion.v2:
         lines.append("{%- if tools is defined and tools is not none and tools|length > 0 %}")
         lines.append("    {%- set has_tools = true %}")
-        # Render tools like the tokenizer: drop `strict` and unknown keys, default a null or missing
+        # Render tools: drop `strict` and unknown keys, default a null or missing
         # `description`/`parameters`, and use the `Tool` field order.
         lines.extend(
             [
@@ -567,7 +567,7 @@ def _generate_available_tools_definition(config: TemplateConfig) -> str:
 
     if config.model_settings_fields:
         lines.append("{%- set model_settings_parts = [] %}")
-        # Sorted like the tokenizer, which orders top-level setting names alphabetically.
+        # Top-level setting names are sorted alphabetically.
         for field in sorted(config.model_settings_fields):
             lines.extend(_MODEL_SETTINGS_FRAGMENTS[field])
         lines.extend(
@@ -758,7 +758,7 @@ def _emit_int_float_parsing(indent: str) -> list[str]:
     ]
 
 
-def _emit_call_id_resolution(indent: str) -> list[str]:
+def _emit_call_id_resolution(indent: str, message_var: str = "message") -> list[str]:
     r"""Generate the Jinja2 block for extracting `tool_id` from a tool message.
 
     Checks `message['call_id']` first, then `message['tool_call_id']`,
@@ -767,15 +767,17 @@ def _emit_call_id_resolution(indent: str) -> list[str]:
 
     Args:
         indent: Whitespace prefix for each emitted line.
+        message_var: Name of the template variable holding the tool message.
 
     Returns:
         Lines of Jinja2 template code for call ID resolution.
     """
+    m = message_var
     return [
-        f"{indent}{{%- if message['call_id'] is not undefined and message['call_id']|length == 9 %}}",
-        f"{indent}    {{%- set tool_id = message['call_id'] %}}",
-        f"{indent}{{%- elif message['tool_call_id'] is not undefined and message['tool_call_id']|length == 9  %}}",
-        f"{indent}    {{%- set tool_id = message['tool_call_id'] %}}",
+        f"{indent}{{%- if {m}['call_id'] is not undefined and {m}['call_id']|length == 9 %}}",
+        f"{indent}    {{%- set tool_id = {m}['call_id'] %}}",
+        f"{indent}{{%- elif {m}['tool_call_id'] is not undefined and {m}['tool_call_id']|length == 9  %}}",
+        f"{indent}    {{%- set tool_id = {m}['tool_call_id'] %}}",
         f"{indent}{{%- else %}}",
         f"{indent}    {{{{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}}}",  # noqa: E501
         f"{indent}{{%- endif %}}",
@@ -873,8 +875,9 @@ def _generate_reasoning_to_thinking_inline() -> list[str]:
 def _generate_message_aggregation(config: TemplateConfig) -> str:
     r"""Generate message aggregation pre-processing block.
 
-    Aggregates consecutive messages with the same role before the alternation
-    check to match the behavior of the mistral-common normalizer:
+    Aggregates consecutive user and assistant messages to match the behavior of
+    the mistral-common normalizer, and for v7+ validates message role ordering
+    inline in the same pass:
 
     - **User messages**: consecutive messages merged into one, text content joined
       with `"\\n\\n"`, non-text chunks (image, audio) preserved in order.
@@ -884,15 +887,23 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
       joined with `"\\n\\n"`), but NOT merged across consecutive messages. Before v7
       they are dropped after the aggregation, since the system prompt holds their content,
       and an empty user message is added before a system-only or assistant-first conversation.
-    - **Tool messages**: passed through as-is.
+    - **Tool messages**: passed through as-is. From v11, each run of tool messages is sorted
+      by the order of the preceding assistant message's tool calls, and a result with an
+      unexpected or duplicate ID raises an exception.
     - **Developer messages**: read as system messages with the same content, as
       `ChatCompletionRequest.from_openai` does.
 
     Non-text chunk type validation is deferred to the message rendering loop.
 
-    The grouping logic ensures system and tool messages always form single-message
-    groups (they break any ongoing group), so the flush logic is role-agnostic:
-    it always coalesces the group into one output message.
+    The grouping logic ensures system messages always form single-message groups
+    (they break any ongoing group), so the flush logic coalesces every non-tool group
+    into one output message. Tool messages form single-message groups before v11, and
+    runs of consecutive tool messages from v11 so that the flush logic can sort them.
+
+    For v7+, role-order validation runs inline whenever a new group starts,
+    avoiding a second pass over `loop_messages` and rejecting misplaced tool
+    messages before they enter a tool group. For v7–v11, `max_idx_user` is also
+    tracked on `ns_agg` as user groups are flushed.
 
     Args:
         config: The template configuration.
@@ -900,22 +911,63 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
     Returns:
         The message aggregation section of the chat template.
     """
+    inline_order_validation = config.version >= TokenizerVersion.v7
+    track_max_idx_user = TokenizerVersion.v7 <= config.version < TokenizerVersion.v13
+
+    # From v11, tool messages are grouped into runs that the flush logic sorts.
+    tool_breaks_group = "" if config.version >= TokenizerVersion.v11 else " or message['role'] == 'tool'"
+    agg_comment = (
+        "{#- Aggregate consecutive user and assistant messages and validate message ordering. #}"
+        if inline_order_validation
+        else "{#- Aggregate consecutive user and assistant messages. #}"
+    )
+    ns_agg_fields = ["messages=[]", "current_group=[]", "current_role=none"]
+    if track_max_idx_user:
+        ns_agg_fields.append("max_idx_user=-1")
+    if config.version >= TokenizerVersion.v11:
+        ns_agg_fields.append("pending_calls=[]")
+
     lines = [
         "",
-        "{#- Aggregate consecutive messages with the same role except system and tool. #}",
+        agg_comment,
         "{#- A sentinel message is appended so the last group gets flushed inside the loop. #}",
-        "{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none) %}",
-        "{%- for message in loop_messages + [{'role': '__sentinel__'}] %}",
-        "    {#- Read the developer role as system, as the tokenizer does. #}",
-        "    {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}",  # noqa: E501
-        "    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}",  # noqa: E501
     ]
+    if inline_order_validation:
+        lines.append(
+            "{%- set allowed_next = {'system': ['user', 'assistant', 'system'], "
+            "'user': ['assistant', 'system', 'user'], "
+            "'assistant': ['assistant', 'user', 'tool'], "
+            "'tool': ['assistant', 'tool', 'user']} %}"
+        )
+    lines.extend(
+        [
+            "{%- set ns_agg = namespace(" + ", ".join(ns_agg_fields) + ") %}",
+            "{%- for message in loop_messages + [{'role': '__sentinel__'}] %}",
+            "    {#- Read the developer role as system. #}",
+            "    {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}",  # noqa: E501
+            "    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system'"
+            + tool_breaks_group
+            + " %}",  # noqa: E501
+        ]
+    )
 
     lines.extend(_generate_flush_logic(config))
 
+    lines.append("        {%- if message['role'] != '__sentinel__' %}")
+    if inline_order_validation:
+        lines.extend(
+            [
+                "            {%- if ns_agg.current_role is none %}",
+                "                {%- if message['role'] not in ['user', 'system', 'assistant'] %}",
+                "                    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ message['role'] ~ '.') }}",  # noqa: E501
+                "                {%- endif %}",
+                "            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}",
+                "                {{- raise_exception('Unexpected role \\'' ~ message['role'] ~ '\\' after role \\'' ~ ns_agg.current_role ~ '\\'') }}",  # noqa: E501
+                "            {%- endif %}",
+            ]
+        )
     lines.extend(
         [
-            "        {%- if message['role'] != '__sentinel__' %}",
             "            {%- set ns_agg.current_group = [message] %}",
             "            {%- set ns_agg.current_role = message['role'] %}",
             "        {%- endif %}",
@@ -962,7 +1014,10 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     The logic is role-agnostic for user, assistant, and system: system messages
     always form single-message groups (enforced by the grouping logic), so they
     are effectively coalesced individually. Tool messages pass through as-is to
-    preserve extra fields like `tool_call_id` and `name`.
+    preserve extra fields like `tool_call_id` and `name`. From v11, a run of tool
+    messages that follows an assistant message is first sorted by the order of its tool
+    calls, and a result whose ID matches none of these calls, or repeats the ID of another
+    result, raises an exception.
 
     Args:
         config: The template configuration.
@@ -970,9 +1025,69 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     Returns:
         Lines of Jinja2 template code for flushing the current aggregation group.
     """
+    if config.version >= TokenizerVersion.v11:
+        if config.version >= TokenizerVersion.v13:
+            # Tool results render no ID from v13. Read `tool_call_id`, the request model's field, then the
+            # `call_id` alias; a null or empty field counts as absent.
+            tool_id_lines = [
+                "                {%- if msg['tool_call_id'] is defined and msg['tool_call_id'] %}",
+                "                    {%- set tool_id = msg['tool_call_id'] %}",
+                "                {%- elif msg['call_id'] is defined and msg['call_id'] %}",
+                "                    {%- set tool_id = msg['call_id'] %}",
+                "                {%- else %}",
+                "                    {{- raise_exception('Tool message must have a call_id or tool_call_id.') }}",
+                "                {%- endif %}",
+            ]
+        else:
+            # Check and sort the v11 results by the ID that the template renders.
+            tool_id_lines = _emit_call_id_resolution("                ", message_var="msg")
+        tool_flush_lines = [
+            "            {#- Check the tool results against the preceding assistant's tool calls and sort them by the call order. #}",  # noqa: E501
+            "            {%- set ns_t = namespace(results_tagged=[], matched=[], cur_id=none, cur_call_idx=none, cur_seen=false) %}",  # noqa: E501
+            "            {%- for msg in ns_agg.current_group %}",
+            *tool_id_lines,
+            "                {%- set ns_t.results_tagged = ns_t.results_tagged + [{'id': tool_id, 'kind': 1, 'msg': msg}] %}",  # noqa: E501
+            "            {%- endfor %}",
+            "            {%- for item in (ns_agg.pending_calls + ns_t.results_tagged) | sort(attribute='id', case_sensitive=true) %}",  # noqa: E501
+            "                {%- if item['id'] != ns_t.cur_id %}",
+            "                    {%- set ns_t.cur_id = item['id'] %}",
+            "                    {%- set ns_t.cur_call_idx = none %}",
+            "                    {%- set ns_t.cur_seen = false %}",
+            "                {%- endif %}",
+            "                {%- if item['kind'] == 0 %}",
+            "                    {%- if ns_t.cur_call_idx is none %}",
+            "                        {%- set ns_t.cur_call_idx = item['idx'] %}",
+            "                    {%- endif %}",
+            "                {%- else %}",
+            "                    {%- if ns_t.cur_seen %}",
+            "                        {{- raise_exception('Duplicate tool call id in tool results') }}",
+            "                    {%- elif ns_t.cur_call_idx is none %}",
+            "                        {{- raise_exception('Unexpected tool call id in tool results') }}",
+            "                    {%- endif %}",
+            "                    {%- set ns_t.cur_seen = true %}",
+            "                    {%- set ns_t.matched = ns_t.matched + [{'idx': ns_t.cur_call_idx, 'msg': item['msg']}] %}",  # noqa: E501
+            "                {%- endif %}",
+            "            {%- endfor %}",
+            "            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}",  # noqa: E501
+            "            {%- set ns_agg.pending_calls = [] %}",
+        ]
+        pending_calls_lines = [
+            "            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}",
+            "                {%- set ns_agg.pending_calls = [] %}",
+            "                {%- for tool_call in ns_c.tool_calls %}",
+            "                    {%- if tool_call['id'] is defined and tool_call['id'] %}",
+            "                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}",  # noqa: E501
+            "                    {%- endif %}",
+            "                {%- endfor %}",
+            "            {%- endif %}",
+        ]
+    else:
+        tool_flush_lines = ["            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}"]
+        pending_calls_lines = []
+
     lines = [
         "        {%- if ns_agg.current_role == 'tool' %}",
-        "            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}",
+        *tool_flush_lines,
         "        {%- elif ns_agg.current_role is not none %}",
         "            {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}",
         "            {%- for msg in ns_agg.current_group %}",
@@ -1050,9 +1165,18 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "            {%- else %}",
             "                {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}",  # noqa: E501
             "            {%- endif %}",
-            "        {%- endif %}",
+            *pending_calls_lines,
         ]
     )
+    if TokenizerVersion.v7 <= config.version < TokenizerVersion.v13:
+        lines.extend(
+            [
+                "            {%- if ns_agg.current_role == 'user' %}",
+                "                {%- set ns_agg.max_idx_user = ns_agg.max_idx_user + 1 %}",
+                "            {%- endif %}",
+            ]
+        )
+    lines.append("        {%- endif %}")
     return lines
 
 
@@ -1110,23 +1234,24 @@ def _generate_system_message_handling(config: TemplateConfig) -> str:
 
 
 def _generate_alternation_check(config: TemplateConfig) -> str:
-    r"""Generate message ordering validation using a role transition table.
+    r"""Generate post-aggregation message ordering validation for pre-v7 templates.
 
     Validates that message roles follow a valid ordering, matching the rules
     from `mistral_common.protocol.instruct.validator._validate_message_order`.
 
-    The transition table defines which roles can follow each previous role:
+    Pre-v7 templates drop system messages and may prepend an empty user message
+    after aggregation, so ordering validation runs after that step (only `user`,
+    `assistant`, and `tool` roles remain in `loop_messages`):
 
-    - After `system`: `user`, `assistant`, `system`
-    - After `user`: `assistant`, `system`, `user`
+    - After `user`: `assistant`, `user`
     - After `assistant`: `assistant`, `user`, `tool`
     - After `tool`: `assistant`, `tool`, `user`
 
-    For pre-v7 templates, system messages are extracted (and their position
-    checked) before this check, so only `user`, `assistant`, and `tool` roles are seen.
+    For v7+, message ordering is validated inline inside
+    `_generate_message_aggregation`.
 
     Args:
-        config: The template configuration.
+        config: The template configuration (must be pre-v7).
 
     Returns:
         The message ordering validation section of the chat template.
@@ -1137,37 +1262,22 @@ def _generate_alternation_check(config: TemplateConfig) -> str:
     ]
 
     ns_vars: list[str] = []
-    if config.version >= TokenizerVersion.v2 and config.version < TokenizerVersion.v13:
+    if config.version >= TokenizerVersion.v2:
         ns_vars.append("max_idx_user=-1")
     if config.spm and config.version >= TokenizerVersion.v2:
         # SentencePiece prefixes assistant content with a space, also when the conversation starts with it.
         ns_vars.append("add_space=true")
     if config.version == TokenizerVersion.v2 and config.spm:
         ns_vars.append("prev_tool=false")
-    if config.version >= TokenizerVersion.v13:
-        emitted_var = (
-            "available_tools_and_settings_emitted"
-            if config.version.supports_model_settings
-            else "available_tools_emitted"
-        )
-        ns_vars.append(f"{emitted_var}=false")
 
     lines.append("{%- set ns = namespace(" + ", ".join(ns_vars) + ") %}")
 
-    # First-message constraint
-    if config.version >= TokenizerVersion.v7:
-        # v7+: system messages remain in loop_messages, and the tokenizer renders a leading assistant message as is
-        first_msg_cond = (
-            "{%- if loop_messages | length > 0 and loop_messages[0]['role'] not in ['user', 'system', 'assistant'] %}"  # noqa: E501
-        )
-        first_msg_err = "    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ loop_messages[0]['role'] ~ '.') }}"  # noqa: E501
-    else:
-        # pre-v7: system messages are extracted and a leading assistant message gets an empty user message first,
-        # so first message must be user
-        first_msg_cond = "{%- if loop_messages | length > 0 and loop_messages[0]['role'] != 'user' %}"
-        first_msg_err = "    {{- raise_exception('Conversation must start with a user message, got ' ~ loop_messages[0]['role'] ~ '.') }}"  # noqa: E501
-    lines.append(first_msg_cond)
-    lines.append(first_msg_err)
+    # First-message constraint: system messages are extracted and a leading assistant message
+    # gets an empty user message first, so first message must be user.
+    lines.append("{%- if loop_messages | length > 0 and loop_messages[0]['role'] != 'user' %}")
+    lines.append(
+        "    {{- raise_exception('Conversation must start with a user message, got ' ~ loop_messages[0]['role'] ~ '.') }}"  # noqa: E501
+    )
     lines.append("{%- endif %}")
 
     # Transition table validation
@@ -1178,19 +1288,8 @@ def _generate_alternation_check(config: TemplateConfig) -> str:
 
     transition_error = "                {{- raise_exception('Unexpected role \\'' ~ current_role ~ '\\' after role \\'' ~ ns_order.previous_role ~ '\\'') }}"  # noqa: E501
 
-    if config.version >= TokenizerVersion.v7:
-        # v7+: full transition table including system
-        lines.append("        {%- if ns_order.previous_role == 'system' %}")
-        lines.append("            {%- if current_role not in ['user', 'assistant', 'system'] %}")
-        lines.append(transition_error)
-        lines.append("            {%- endif %}")
-        lines.append("        {%- elif ns_order.previous_role == 'user' %}")
-        lines.append("            {%- if current_role not in ['assistant', 'system', 'user'] %}")
-    else:
-        # pre-v7: no system in loop_messages
-        lines.append("        {%- if ns_order.previous_role == 'user' %}")
-        lines.append("            {%- if current_role not in ['assistant', 'user'] %}")
-
+    lines.append("        {%- if ns_order.previous_role == 'user' %}")
+    lines.append("            {%- if current_role not in ['assistant', 'user'] %}")
     lines.append(transition_error)
     lines.append("            {%- endif %}")
     lines.append("        {%- elif ns_order.previous_role == 'assistant' %}")
@@ -1205,7 +1304,7 @@ def _generate_alternation_check(config: TemplateConfig) -> str:
     lines.append("    {%- endif %}")
 
     # Track max_idx_user in the same loop
-    if config.version >= TokenizerVersion.v2 and config.version < TokenizerVersion.v13:
+    if config.version >= TokenizerVersion.v2:
         lines.append("    {%- if message.role == 'user' %}")
         lines.append("        {%- set ns.max_idx_user = ns.max_idx_user + 1 %}")
         lines.append("    {%- endif %}")
@@ -1851,11 +1950,29 @@ def _generate_message_loop(config: TemplateConfig) -> str:
     """
     lines = []
 
-    if config.version >= TokenizerVersion.v2 and config.version < TokenizerVersion.v13:
-        lines.append("")
-        lines.append("{%- set ns.index = 0 %}")
+    if config.version >= TokenizerVersion.v7:
+        ns_vars: list[str] = []
+        if config.version < TokenizerVersion.v13:
+            ns_vars.append("max_idx_user=ns_agg.max_idx_user")
+            ns_vars.append("index=0")
+        if config.spm:
+            # SentencePiece prefixes assistant content with a space, also when the conversation starts with it.
+            ns_vars.append("add_space=true")
+        if config.version >= TokenizerVersion.v13:
+            emitted_var = (
+                "available_tools_and_settings_emitted"
+                if config.version.supports_model_settings
+                else "available_tools_emitted"
+            )
+            ns_vars.append(f"{emitted_var}=false")
+        lines.append("{#- Handle conversation messages. #}")
+        lines.append("{%- set ns = namespace(" + ", ".join(ns_vars) + ") %}")
+    else:
+        if config.version >= TokenizerVersion.v2:
+            lines.append("")
+            lines.append("{%- set ns.index = 0 %}")
+        lines.append("{#- Handle conversation messages. #}")
 
-    lines.append("{#- Handle conversation messages. #}")
     lines.append("{%- for message in loop_messages %}")
 
     lines.append(_generate_user_message_handling(config))
@@ -2013,7 +2130,8 @@ def build_chat_template(config: TemplateConfig) -> str:
         parts.append(macros)
 
     parts.append(_generate_message_aggregation(config))
-    parts.append(_generate_alternation_check(config))
+    if config.version < TokenizerVersion.v7:
+        parts.append(_generate_alternation_check(config))
     parts.append("")
     parts.append(_generate_message_loop(config))
     parts.append("")

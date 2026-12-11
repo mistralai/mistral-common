@@ -5,12 +5,12 @@
 {{- bos_token }}
 
 
-{#- Reject an empty conversation, as the tokenizer does. #}
+{#- Reject an empty conversation. #}
 {%- if messages | length == 0 %}
     {{- raise_exception('Conversation must have at least one message') }}
 {%- endif %}
 
-{#- A single message must be a user or system message, as the tokenizer requires. #}
+{#- A single message must be a user or system message. #}
 {%- if messages | length == 1 and messages[0]['role'] not in ['user', 'system', 'developer'] %}
     {{- raise_exception('Conversation must start with a user message or system message') }}
 {%- endif %}
@@ -59,15 +59,49 @@
     {%- endif -%}
 {%- endmacro -%}
 
-{#- Aggregate consecutive messages with the same role except system and tool. #}
+{#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none) %}
+{%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1, pending_calls=[]) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
-    {#- Read the developer role as system, as the tokenizer does. #}
+    {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
-    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
+    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' %}
         {%- if ns_agg.current_role == 'tool' %}
-            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}
+            {#- Check the tool results against the preceding assistant's tool calls and sort them by the call order. #}
+            {%- set ns_t = namespace(results_tagged=[], matched=[], cur_id=none, cur_call_idx=none, cur_seen=false) %}
+            {%- for msg in ns_agg.current_group %}
+                {%- if msg['call_id'] is not undefined and msg['call_id']|length == 9 %}
+                    {%- set tool_id = msg['call_id'] %}
+                {%- elif msg['tool_call_id'] is not undefined and msg['tool_call_id']|length == 9  %}
+                    {%- set tool_id = msg['tool_call_id'] %}
+                {%- else %}
+                    {{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}
+                {%- endif %}
+                {%- set ns_t.results_tagged = ns_t.results_tagged + [{'id': tool_id, 'kind': 1, 'msg': msg}] %}
+            {%- endfor %}
+            {%- for item in (ns_agg.pending_calls + ns_t.results_tagged) | sort(attribute='id', case_sensitive=true) %}
+                {%- if item['id'] != ns_t.cur_id %}
+                    {%- set ns_t.cur_id = item['id'] %}
+                    {%- set ns_t.cur_call_idx = none %}
+                    {%- set ns_t.cur_seen = false %}
+                {%- endif %}
+                {%- if item['kind'] == 0 %}
+                    {%- if ns_t.cur_call_idx is none %}
+                        {%- set ns_t.cur_call_idx = item['idx'] %}
+                    {%- endif %}
+                {%- else %}
+                    {%- if ns_t.cur_seen %}
+                        {{- raise_exception('Duplicate tool call id in tool results') }}
+                    {%- elif ns_t.cur_call_idx is none %}
+                        {{- raise_exception('Unexpected tool call id in tool results') }}
+                    {%- endif %}
+                    {%- set ns_t.cur_seen = true %}
+                    {%- set ns_t.matched = ns_t.matched + [{'idx': ns_t.cur_call_idx, 'msg': item['msg']}] %}
+                {%- endif %}
+            {%- endfor %}
+            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}
+            {%- set ns_agg.pending_calls = [] %}
         {%- elif ns_agg.current_role is not none %}
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
             {%- for msg in ns_agg.current_group %}
@@ -128,8 +162,26 @@
             {%- else %}
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}
             {%- endif %}
+            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}
+                {%- set ns_agg.pending_calls = [] %}
+                {%- for tool_call in ns_c.tool_calls %}
+                    {%- if tool_call['id'] is defined and tool_call['id'] %}
+                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}
+                    {%- endif %}
+                {%- endfor %}
+            {%- endif %}
+            {%- if ns_agg.current_role == 'user' %}
+                {%- set ns_agg.max_idx_user = ns_agg.max_idx_user + 1 %}
+            {%- endif %}
         {%- endif %}
         {%- if message['role'] != '__sentinel__' %}
+            {%- if ns_agg.current_role is none %}
+                {%- if message['role'] not in ['user', 'system', 'assistant'] %}
+                    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ message['role'] ~ '.') }}
+                {%- endif %}
+            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}
+                {{- raise_exception('Unexpected role \'' ~ message['role'] ~ '\' after role \'' ~ ns_agg.current_role ~ '\'') }}
+            {%- endif %}
             {%- set ns_agg.current_group = [message] %}
             {%- set ns_agg.current_role = message['role'] %}
         {%- endif %}
@@ -139,42 +191,8 @@
 {%- endfor %}
 {%- set loop_messages = ns_agg.messages %}
 
-{#- Validates message ordering. #}
-{%- set ns = namespace(max_idx_user=-1) %}
-{%- if loop_messages | length > 0 and loop_messages[0]['role'] not in ['user', 'system', 'assistant'] %}
-    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ loop_messages[0]['role'] ~ '.') }}
-{%- endif %}
-{%- set ns_order = namespace(previous_role=none) %}
-{%- for message in loop_messages %}
-    {%- set current_role = message['role'] %}
-    {%- if ns_order.previous_role is not none %}
-        {%- if ns_order.previous_role == 'system' %}
-            {%- if current_role not in ['user', 'assistant', 'system'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- elif ns_order.previous_role == 'user' %}
-            {%- if current_role not in ['assistant', 'system', 'user'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- elif ns_order.previous_role == 'assistant' %}
-            {%- if current_role not in ['assistant', 'user', 'tool'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- elif ns_order.previous_role == 'tool' %}
-            {%- if current_role not in ['assistant', 'tool', 'user'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- endif %}
-    {%- endif %}
-    {%- if message.role == 'user' %}
-        {%- set ns.max_idx_user = ns.max_idx_user + 1 %}
-    {%- endif %}
-    {%- set ns_order.previous_role = current_role %}
-{%- endfor %}
-
-
-{%- set ns.index = 0 %}
 {#- Handle conversation messages. #}
+{%- set ns = namespace(max_idx_user=ns_agg.max_idx_user, index=0) %}
 {%- for message in loop_messages %}
     {#- User messages supports text, image and image_url content. #}
     {%- if message['role'] == 'user' %}
