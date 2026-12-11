@@ -43,7 +43,7 @@ from mistral_common.protocol.instruct.tool_calls import (
     Tool,
     ToolCall,
 )
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import InstructRequestType, TokenizerVersion
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 _NULL_TOOL_CALL_ID = "null"
@@ -102,16 +102,17 @@ class ValidationMode(StrEnum):
 
 
 class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, ToolMessageType, SystemMessageType]):
-    r"""Validates Mistral chat completion requests and messages.
+    r"""Validates normalized Mistral instruct requests and messages.
 
     Performs comprehensive validation of request structure, message content,
     tool definitions, and model settings according to the specified validation mode.
 
     Examples:
-        >>> from mistral_common.protocol.instruct.messages import UserMessage, AssistantMessage
+        >>> from mistral_common.protocol.instruct.messages import UserMessage
+        >>> from mistral_common.protocol.instruct.request import InstructRequest
         >>> validator = MistralRequestValidator()
-        >>> messages = [UserMessage(content="Hello how are you ?")]
-        >>> validator.validate_messages(messages)
+        >>> request = InstructRequest(messages=[UserMessage(content="Hello how are you ?")])
+        >>> _ = validator.validate_request(request)
     """
 
     _allow_tool_call_and_content: bool = False
@@ -167,42 +168,44 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         self._validate_message_list_structure(messages)
         self._validate_message_list_content(messages)
 
-    def validate_request(self, request: ChatCompletionRequest) -> ChatCompletionRequest[UATS]:
-        r"""Validate a complete ChatCompletionRequest.
+    def validate_request(self, request: InstructRequestType) -> InstructRequestType:
+        r"""Validate a normalized InstructRequest.
 
         Performs full validation including:
-        - Model field (required in serving mode)
         - Message list structure and content
         - Tool definitions and tool calls
         - Model settings
 
         Args:
-            request: The ChatCompletionRequest to validate.
+            request: The normalized InstructRequest to validate.
 
         Returns:
-            The same request object after validation. Note: validation may mutate
-            the request in-place for some normalizations.
+            The same request object after validation.
 
         Raises:
-            InvalidRequestException: If request fails validation (missing model in
-                serving mode, invalid messages, invalid tools, etc.).
+            InvalidRequestException: If `request` is a `ChatCompletionRequest`
+                instead of a normalized `InstructRequest`, or if request fails
+                validation (invalid messages, invalid tools, unsupported model
+                settings, etc.).
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
+            >>> from mistral_common.protocol.instruct.request import InstructRequest
             >>> validator = MistralRequestValidator()
-            >>> request = ChatCompletionRequest(messages=[UserMessage(content="Hello")])
+            >>> request = InstructRequest(messages=[UserMessage(content="Hello")])
             >>> validated_request = validator.validate_request(request)
         """
-
-        if self._mode == ValidationMode.serving:
-            if request.model is None:
-                raise InvalidRequestException("Model name parameter is required for serving mode")
+        if isinstance(request, ChatCompletionRequest):
+            raise InvalidRequestException(
+                "validate_request expects a normalized InstructRequest, not a ChatCompletionRequest. "
+                "Normalize the request first with InstructRequestNormalizer.from_chat_completion_request."
+            )
 
         # Validate the messages
         self.validate_messages(request.messages)
 
         # Validate the tools
-        self._validate_tools(request.tools or [])
+        self._validate_tools(request.available_tools or [])
 
         self._validate_model_settings(request)
 
@@ -516,8 +519,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             else:
                 raise InvalidRequestException(f"Unsupported message type {type(message)}")
 
-    def _validate_model_settings(self, request: ChatCompletionRequest) -> None:
-        if (reasoning_effort := request.reasoning_effort) is not None:
+    def _validate_model_settings(self, request: InstructRequestType) -> None:
+        if (reasoning_effort := request.settings.reasoning_effort) is not None:
             raise InvalidRequestException(f"{reasoning_effort=} is not supported for this model")
 
 
@@ -750,7 +753,7 @@ class MistralRequestValidatorV15(MistralRequestValidatorV13):
         r"""v15 tool messages accept all content chunk types except thinking (rejected at ToolMessage model level)."""
         return
 
-    def _validate_model_settings(self, request: ChatCompletionRequest) -> None:
+    def _validate_model_settings(self, request: InstructRequestType) -> None:
         pass
 
 

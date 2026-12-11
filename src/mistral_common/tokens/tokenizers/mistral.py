@@ -3,6 +3,7 @@ from typing import Generic
 
 from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import (
+    InvalidRequestException,
     TokenizerException,
 )
 from mistral_common.protocol.fim.request import FIMRequest
@@ -143,10 +144,10 @@ class MistralTokenizer(
 
         Args:
             instruct_tokenizer: Versioned tokenizer that performs the actual tokenization.
-            validator: Validator applied to requests before normalization. Its mode
+            validator: Validator applied to normalized InstructRequests. Its mode
                 (serving/finetuning/test) controls which constraints are enforced.
-            request_normalizer: Normalizer converting validated ChatCompletionRequests
-                into InstructRequests ready for tokenization.
+            request_normalizer: Normalizer converting ChatCompletionRequests
+                into InstructRequests before validation and tokenization.
         """
         self._chat_completion_request_validator = validator
         self._instruct_request_normalizer = request_normalizer
@@ -377,8 +378,8 @@ class MistralTokenizer(
     ) -> TokenizedType:
         r"""Encode a chat completion request into tokens.
 
-        Validates the request, normalizes it into an InstructRequest, and tokenizes
-        it. This is the main entry point for chat tokenization.
+        Normalizes the chat request into an InstructRequest, validates it, and
+        tokenizes it. This is the main entry point for chat tokenization.
 
         Args:
             request: The chat completion request to encode.
@@ -409,8 +410,6 @@ class MistralTokenizer(
                 stacklevel=3,
             )
 
-        validated_request = self._chat_completion_request_validator.validate_request(request)
-
         if max_model_input_len is None and request.truncate_for_context_length:
             # the max_model_input_len arg should not be optional ;
             # but this function is used in many small scripts that have no use
@@ -419,7 +418,11 @@ class MistralTokenizer(
                 "encoding a chat completion request with truncation, but no max model len was provided",
             )
 
-        instruct_request = self._instruct_request_normalizer.from_chat_completion_request(validated_request)
+        if self.mode == ValidationMode.serving and request.model is None:
+            raise InvalidRequestException("Model name parameter is required for serving mode")
+
+        normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
+        instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)
 
         if request.truncate_for_context_length:
             instruct_request.truncate_at_max_tokens = max_model_input_len
