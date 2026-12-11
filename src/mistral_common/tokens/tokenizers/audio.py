@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from typing import TYPE_CHECKING
+from urllib.request import url2pathname
 
 import numpy as np
 import requests as _requests_lib
@@ -174,8 +175,7 @@ class Audio:
         r"""Create an Audio instance from an audio file.
 
         Args:
-            file: Path to the audio file. A file:// URI prefix is accepted
-                and stripped.
+            file: Local path or file:// URI to the audio file.
             strict: If `True`, strictly enforce mono audio; multi-channel audio
                 raises an error. If `False`, extra channels are dropped.
 
@@ -190,7 +190,7 @@ class Audio:
         assert_soundfile_installed()
 
         if isinstance(file, str) and file.startswith("file://"):
-            file = file[7:]
+            file = url2pathname(file.removeprefix("file://"))
 
         try:
             with open(file, "rb") as f:
