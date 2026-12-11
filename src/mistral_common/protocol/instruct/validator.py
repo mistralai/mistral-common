@@ -660,9 +660,25 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
     r"""Validator for v11 Mistral requests.
 
     This validator extends v5 functionality by:
-    - Adding stricter tool call/result pairing validation.
     - Allowing thinking chunks in assistant messages.
-    - Allowing system prompts with audio chunks
+    - Allowing system prompts with audio chunks.
+    """
+
+    def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
+        r"""v11+ assistant messages accept text and thinking chunks."""
+        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
+
+    def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
+        r"""Allow system prompts and audio chunks to coexist."""
+        return
+
+
+class MistralRequestValidatorV13(MistralRequestValidatorV11):
+    r"""Validator for v13 Mistral requests.
+
+    This validator extends v11 functionality by:
+    - Adding ID-based tool call/result pairing validation.
+    - Requiring non-empty tool call IDs other than `'null'`.
     """
 
     def _validate_tool_calls_followed_by_tool_messages(self, messages: list[UATS]) -> None:
@@ -717,18 +733,6 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
             ValidationMode.agnostic,
         }:
             raise InvalidMessageStructureException("More tool responses than tool calls")
-
-    def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""v11+ assistant messages accept text and thinking chunks."""
-        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
-
-    def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
-        r"""Allow system prompts and audio chunks to coexist."""
-        return
-
-
-class MistralRequestValidatorV13(MistralRequestValidatorV11):
-    r"""Validator for v13 Mistral requests."""
 
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
         if not message.tool_call_id or message.tool_call_id == _NULL_TOOL_CALL_ID:

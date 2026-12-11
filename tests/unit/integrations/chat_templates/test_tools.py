@@ -111,6 +111,30 @@ class TestToolRoleSupport:
             f"Dynamic output: {dynamic_output}"
         )
 
+    @pytest.mark.parametrize("version", [TokenizerVersion.v3, TokenizerVersion.v7, TokenizerVersion.v11])
+    def test_pre_v13_preserves_tool_result_order(self, version: TokenizerVersion) -> None:
+        # v3/v7/v11 render tool call IDs on each tool result and do not reorder tool results
+        # (v1 rejects tool messages; v2 rejects multiple tool results per assistant turn).
+        request = build_conversation_request(
+            messages=[
+                UserMessage(content="Add 2+2 and 3+3"),
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                        for call_id in ("abc123def", "bcd234efg")
+                    ],
+                ),
+                ToolMessage(content="result_second", tool_call_id="bcd234efg"),
+                ToolMessage(content="result_first", tool_call_id="abc123def"),
+            ],
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+        assert output.index("result_second") < output.index("result_first")
+
 
 _V2_V3_CONFIGS = [
     (TokenizerVersion.v2, False),
@@ -524,7 +548,42 @@ class TestV11ToolCalls:
         assert "abc123def" in output
         assert "[TOOL_RESULTS]" in output
 
-    @pytest.mark.parametrize("version", [TokenizerVersion.v11, TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_v11_tool_result_without_id_raises(self) -> None:
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Add 2+2"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": "abc123def", "type": "function", "function": {"name": "add", "arguments": "{}"}}],
+            },
+            {"role": "tool", "content": "4"},
+        ]
+        tools = [{"type": "function", "function": {"name": "add", "parameters": _ADD_PARAMETERS}}]
+        with pytest.raises(
+            ValueError, match=re.escape("Tool message must have a call_id or tool_call_id of 9 characters or numbers.")
+        ):
+            render_template(build_test_template(TestConfig(version=TokenizerVersion.v11)), messages, tools=tools)
+
+
+class TestV13PlusToolCalls:
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_v13_v15_accept_short_tool_call_id(self, version: TokenizerVersion) -> None:
+        template = build_test_template(TestConfig(version=version))
+        request = build_tool_call_request(
+            tool_name="greet",
+            call_id="x",
+            arguments="{}",
+            result_content="hi",
+            result_name="greet",
+            terminal_content="Done",
+            tools=[build_function_tool(name="greet", description=None, parameters={})],
+        )
+
+        output = render_template(template, **build_render_args(request))
+        assert "greet" in output
+        assert "Done" in output
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
     @pytest.mark.parametrize(
         ("result_ids", "error"),
         [
@@ -572,7 +631,7 @@ class TestV11ToolCalls:
         tools = [{"type": "function", "function": {"name": "add", "parameters": _ADD_PARAMETERS}}]
         return render_template(build_test_template(TestConfig(version=version)), messages, tools=tools)
 
-    @pytest.mark.parametrize("version", [TokenizerVersion.v11, TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
     def test_null_tool_call_id_uses_call_id_alias(self, version: TokenizerVersion) -> None:
         output = self._render_raw_tool_results(
             version,
@@ -582,19 +641,6 @@ class TestV11ToolCalls:
             ],
         )
         assert output.index("4[/TOOL_RESULTS]") < output.index("6[/TOOL_RESULTS]")
-
-    def test_v11_tool_results_sorted_by_rendered_id(self) -> None:
-        # v11 renders `call_id` before `tool_call_id`, so results are checked and sorted by that ID too.
-        output = self._render_raw_tool_results(
-            TokenizerVersion.v11,
-            [
-                {"content": "6", "call_id": "bcd234efg", "tool_call_id": "abc123def"},
-                {"content": "4", "call_id": "abc123def", "tool_call_id": "bcd234efg"},
-            ],
-        )
-        assert output.index("[TOOL_RESULTS]abc123def[TOOL_CONTENT]4") < output.index(
-            "[TOOL_RESULTS]bcd234efg[TOOL_CONTENT]6"
-        )
 
     @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
     def test_v13_plus_tool_results_sorted_by_tool_call_id(self, version: TokenizerVersion) -> None:
@@ -608,7 +654,7 @@ class TestV11ToolCalls:
         )
         assert output.index("4[/TOOL_RESULTS]") < output.index("6[/TOOL_RESULTS]")
 
-    @pytest.mark.parametrize("version", [TokenizerVersion.v11, TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
     def test_tool_results_sorted_case_sensitively(self, version: TokenizerVersion) -> None:
         # Tool call IDs differing only in case must remain distinct when sorting (Jinja's default sort is
         # case-insensitive, which would interleave them).
@@ -632,7 +678,6 @@ class TestV11ToolCalls:
     @pytest.mark.parametrize(
         ("version", "result", "error"),
         [
-            (TokenizerVersion.v11, {}, "Tool message must have a call_id or tool_call_id of 9 characters or numbers."),
             (TokenizerVersion.v13, {}, "Tool message must have a call_id or tool_call_id."),
             (TokenizerVersion.v13, {"tool_call_id": None}, "Tool message must have a call_id or tool_call_id."),
             (TokenizerVersion.v13, {"tool_call_id": ""}, "Tool message must have a call_id or tool_call_id."),
@@ -642,22 +687,3 @@ class TestV11ToolCalls:
     def test_tool_result_without_id_raises(self, version: TokenizerVersion, result: dict[str, Any], error: str) -> None:
         with pytest.raises(ValueError, match=re.escape(error)):
             self._render_raw_tool_results(version, [{"content": "4", **result}])
-
-
-class TestV13PlusToolCalls:
-    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
-    def test_v13_v15_accept_short_tool_call_id(self, version: TokenizerVersion) -> None:
-        template = build_test_template(TestConfig(version=version))
-        request = build_tool_call_request(
-            tool_name="greet",
-            call_id="x",
-            arguments="{}",
-            result_content="hi",
-            result_name="greet",
-            terminal_content="Done",
-            tools=[build_function_tool(name="greet", description=None, parameters={})],
-        )
-
-        output = render_template(template, **build_render_args(request))
-        assert "greet" in output
-        assert "Done" in output
