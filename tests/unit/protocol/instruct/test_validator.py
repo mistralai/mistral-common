@@ -69,7 +69,6 @@ _V3_UP_TO_V11_VERSIONS = [
 ]
 _PRE_V7_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v7]
 _V7_AND_LATER_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v7]
-_PRE_V11_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v11]
 _POST_V11_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v11]
 _PRE_V13_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v13]
 _POST_V13_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v13]
@@ -361,8 +360,8 @@ class TestChatStructureAcrossVersions:
             )
 
     def test_allow_tool_results_wrong_order(self, validator_serving: MistralRequestValidator) -> None:
-        # v11+ pairing compares the sets of expected and observed ids, and the count-based
-        # base validator is order-agnostic too, so reversed results are accepted on every
+        # v13+ pairing compares the sets of expected and observed ids, and the count-based
+        # pre-v13 validator is order-agnostic too, so reversed results are accepted on every
         # version; normalizer reordering is owned by the normalization tests.
         validator_serving.validate_messages(
             messages=[
@@ -371,8 +370,8 @@ class TestChatStructureAcrossVersions:
             ],
         )
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_tool_call_duplicate_ids_same_assistant_messages_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_tool_call_duplicate_ids_same_assistant_messages_pre_v13(
         self, version: TokenizerVersion, validator_serving: MistralRequestValidator
     ) -> None:
         # The count-based validator rejects at the final message: 2 calls, 1 result.
@@ -382,8 +381,8 @@ class TestChatStructureAcrossVersions:
         ):
             validator_serving.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_tool_call_duplicate_ids_same_assistant_messages_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_tool_call_duplicate_ids_same_assistant_messages_post_v13(
         self, version: TokenizerVersion, validator_serving: MistralRequestValidator
     ) -> None:
         # The id-aware validator rejects the duplicate id inside the assistant message.
@@ -935,8 +934,8 @@ class TestFinetuningPolicyAcrossVersions:
             FinetuningAssistantMessage(content="foo"),
         ]
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_parallel_tool_extra_result_rejected_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_parallel_tool_extra_result_rejected_pre_v13(
         self, version: TokenizerVersion, validator_finetuning: MistralRequestValidator
     ) -> None:
         # The count-based validator rejects at the final assistant message.
@@ -945,8 +944,8 @@ class TestFinetuningPolicyAcrossVersions:
         ):
             validator_finetuning.validate_messages(messages=self._parallel_tool_extra_result_messages())
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_parallel_tool_extra_result_rejected_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_parallel_tool_extra_result_rejected_post_v13(
         self, version: TokenizerVersion, validator_finetuning: MistralRequestValidator
     ) -> None:
         # The id-aware validator rejects the unknown third result id when it is consumed.
@@ -1097,30 +1096,30 @@ class TestAgnosticPolicyAcrossVersions:
                 ],
             )
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_extra_tool_response_accepted_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_extra_tool_response_accepted_pre_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "999999999"))
         validator_agnostic.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_extra_tool_response_rejected_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_extra_tool_response_rejected_post_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "999999999"))
         with pytest.raises(InvalidMessageStructureException, match=r"Unexpected tool call id"):
             validator_agnostic.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_duplicate_tool_response_accepted_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_duplicate_tool_response_accepted_pre_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "123456789"))
         validator_agnostic.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_duplicate_tool_response_rejected_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_duplicate_tool_response_rejected_post_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "123456789"))
