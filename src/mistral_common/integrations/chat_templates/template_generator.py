@@ -927,6 +927,9 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
         ]
     )
 
+    if config.version >= TokenizerVersion.v13:
+        lines.extend(_generate_tool_result_reordering())
+
     if config.version < TokenizerVersion.v7:
         # Like the mistral-common normalizer, render an empty user message before system-only or
         # assistant-first conversations.
@@ -1054,6 +1057,64 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
         ]
     )
     return lines
+
+
+def _generate_tool_result_reordering() -> list[str]:
+    r"""Generate the tool-result reordering pass for v13+ templates.
+
+    From v13 a rendered tool result no longer carries its call id, so the model
+    pairs the n-th `[TOOL_RESULTS]` with the n-th `[TOOL_CALLS]` by position.
+    When results arrive out of order, each maximal run of tool messages is
+    reordered to match the preceding assistant's `tool_calls`, mirroring the
+    tokenizer normalizer's `_inplace_sort_tool_messages`. Results whose id
+    matches no pending call keep their original order and follow the matched
+    ones, so a run is never dropped.
+
+    Returns:
+        Lines of Jinja2 template code that rewrite `loop_messages` in place.
+    """
+    return [
+        "{#- v13+ renders tool results without their call id, so pair them with the #}",
+        "{#- preceding assistant's tool_calls by order, like the normalizer does. #}",
+        "{%- set ns_tr = namespace(messages=[], run=[], call_ids=[]) %}",
+        "{%- for message in loop_messages + [{'role': '__sentinel__'}] %}",
+        "    {%- if message['role'] == 'tool' %}",
+        "        {%- set ns_tr.run = ns_tr.run + [message] %}",
+        "    {%- else %}",
+        "        {%- if ns_tr.run | length > 0 %}",
+        "            {%- for call_id in ns_tr.call_ids %}",
+        "                {%- for tool_msg in ns_tr.run %}",
+        "                    {%- set tool_id = tool_msg['tool_call_id'] if tool_msg['tool_call_id'] is defined else tool_msg['call_id'] %}",  # noqa: E501
+        "                    {%- if tool_id is defined and tool_id == call_id %}",
+        "                        {%- set ns_tr.messages = ns_tr.messages + [tool_msg] %}",
+        "                    {%- endif %}",
+        "                {%- endfor %}",
+        "            {%- endfor %}",
+        "            {%- for tool_msg in ns_tr.run %}",
+        "                {%- set tool_id = tool_msg['tool_call_id'] if tool_msg['tool_call_id'] is defined else tool_msg['call_id'] %}",  # noqa: E501
+        "                {%- if tool_id is undefined or tool_id not in ns_tr.call_ids %}",
+        "                    {%- set ns_tr.messages = ns_tr.messages + [tool_msg] %}",
+        "                {%- endif %}",
+        "            {%- endfor %}",
+        "            {%- set ns_tr.run = [] %}",
+        "        {%- endif %}",
+        "        {%- if message['role'] != '__sentinel__' %}",
+        "            {%- set ns_tr.messages = ns_tr.messages + [message] %}",
+        "        {%- endif %}",
+        "        {%- if message['role'] == 'assistant' %}",
+        "            {%- set ns_tr.call_ids = [] %}",
+        "            {%- if message['tool_calls'] is defined and message['tool_calls'] is not none %}",
+        "                {%- for tool_call in message['tool_calls'] %}",
+        "                    {%- if tool_call['id'] is defined and tool_call['id'] is not none %}",
+        "                        {%- set ns_tr.call_ids = ns_tr.call_ids + [tool_call['id']] %}",
+        "                    {%- endif %}",
+        "                {%- endfor %}",
+        "            {%- endif %}",
+        "        {%- endif %}",
+        "    {%- endif %}",
+        "{%- endfor %}",
+        "{%- set loop_messages = ns_tr.messages %}",
+    ]
 
 
 def _generate_system_message_handling(config: TemplateConfig) -> str:

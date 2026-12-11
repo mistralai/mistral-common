@@ -138,6 +138,46 @@
     {%- endif %}
 {%- endfor %}
 {%- set loop_messages = ns_agg.messages %}
+{#- v13+ renders tool results without their call id, so pair them with the #}
+{#- preceding assistant's tool_calls by order, like the normalizer does. #}
+{%- set ns_tr = namespace(messages=[], run=[], call_ids=[]) %}
+{%- for message in loop_messages + [{'role': '__sentinel__'}] %}
+    {%- if message['role'] == 'tool' %}
+        {%- set ns_tr.run = ns_tr.run + [message] %}
+    {%- else %}
+        {%- if ns_tr.run | length > 0 %}
+            {%- for call_id in ns_tr.call_ids %}
+                {%- for tool_msg in ns_tr.run %}
+                    {%- set tool_id = tool_msg['tool_call_id'] if tool_msg['tool_call_id'] is defined else tool_msg['call_id'] %}
+                    {%- if tool_id is defined and tool_id == call_id %}
+                        {%- set ns_tr.messages = ns_tr.messages + [tool_msg] %}
+                    {%- endif %}
+                {%- endfor %}
+            {%- endfor %}
+            {%- for tool_msg in ns_tr.run %}
+                {%- set tool_id = tool_msg['tool_call_id'] if tool_msg['tool_call_id'] is defined else tool_msg['call_id'] %}
+                {%- if tool_id is undefined or tool_id not in ns_tr.call_ids %}
+                    {%- set ns_tr.messages = ns_tr.messages + [tool_msg] %}
+                {%- endif %}
+            {%- endfor %}
+            {%- set ns_tr.run = [] %}
+        {%- endif %}
+        {%- if message['role'] != '__sentinel__' %}
+            {%- set ns_tr.messages = ns_tr.messages + [message] %}
+        {%- endif %}
+        {%- if message['role'] == 'assistant' %}
+            {%- set ns_tr.call_ids = [] %}
+            {%- if message['tool_calls'] is defined and message['tool_calls'] is not none %}
+                {%- for tool_call in message['tool_calls'] %}
+                    {%- if tool_call['id'] is defined and tool_call['id'] is not none %}
+                        {%- set ns_tr.call_ids = ns_tr.call_ids + [tool_call['id']] %}
+                    {%- endif %}
+                {%- endfor %}
+            {%- endif %}
+        {%- endif %}
+    {%- endif %}
+{%- endfor %}
+{%- set loop_messages = ns_tr.messages %}
 
 {#- Validates message ordering. #}
 {%- set ns = namespace(available_tools_emitted=false) %}

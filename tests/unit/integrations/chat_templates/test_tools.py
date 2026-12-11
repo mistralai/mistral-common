@@ -539,3 +539,73 @@ class TestV13PlusToolCalls:
         output = render_template(template, **build_render_args(request))
         assert "greet" in output
         assert "Done" in output
+
+    @staticmethod
+    def _tool_message(content: str, call_id: str) -> dict[str, Any]:
+        return {"role": "tool", "content": content, "tool_call_id": call_id, "name": "get_weather"}
+
+    @staticmethod
+    def _assistant_weather_calls(cities: dict[str, str]) -> dict[str, Any]:
+        return {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": '{"city": "' + city + '"}'},
+                }
+                for call_id, city in cities.items()
+            ],
+        }
+
+    _WEATHER_TOOLS = [{"type": "function", "function": {"name": "get_weather", "parameters": _WEATHER_PARAMETERS}}]
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_out_of_order_tool_results_sorted_by_call_order(self, version: TokenizerVersion) -> None:
+        # Regression test for #508: from v13 a rendered tool result drops its
+        # call id, so the model pairs results with calls positionally. Results
+        # must therefore follow the assistant's tool_calls order even when they
+        # arrive out of order, matching the tokenizer normalizer.
+        template = build_test_template(TestConfig(version=version))
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Temperature in Paris, Lyon and Marseille?"},
+            self._assistant_weather_calls({"callparis": "Paris", "calllyon0": "Lyon", "callmarse": "Marseille"}),
+            self._tool_message("RESULT_MARSEILLE", "callmarse"),
+            self._tool_message("RESULT_PARIS", "callparis"),
+            self._tool_message("RESULT_LYON", "calllyon0"),
+        ]
+
+        output = render_template(template, messages, tools=self._WEATHER_TOOLS)
+
+        assert output.index("RESULT_PARIS") < output.index("RESULT_LYON") < output.index("RESULT_MARSEILLE")
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_in_order_tool_results_preserved(self, version: TokenizerVersion) -> None:
+        template = build_test_template(TestConfig(version=version))
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Temperature in Paris and Lyon?"},
+            self._assistant_weather_calls({"callparis": "Paris", "calllyon0": "Lyon"}),
+            self._tool_message("RESULT_PARIS", "callparis"),
+            self._tool_message("RESULT_LYON", "calllyon0"),
+        ]
+
+        output = render_template(template, messages, tools=self._WEATHER_TOOLS)
+
+        assert output.index("RESULT_PARIS") < output.index("RESULT_LYON")
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_tool_result_without_matching_call_rendered_last(self, version: TokenizerVersion) -> None:
+        # A result whose id matches no pending call keeps its order and follows
+        # the matched ones, so no result is dropped (normalizer parity).
+        template = build_test_template(TestConfig(version=version))
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Temperature in Paris?"},
+            self._assistant_weather_calls({"callparis": "Paris"}),
+            self._tool_message("RESULT_ORPHAN", "callghost"),
+            self._tool_message("RESULT_PARIS", "callparis"),
+        ]
+
+        output = render_template(template, messages, tools=self._WEATHER_TOOLS)
+
+        assert output.index("RESULT_PARIS") < output.index("RESULT_ORPHAN")
