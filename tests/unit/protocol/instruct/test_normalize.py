@@ -1522,7 +1522,7 @@ class TestGetNormalizer:
             pytest.param(TokenizerVersion.v2, InstructRequestNormalizer, None, id="v2"),
             pytest.param(TokenizerVersion.v3, InstructRequestNormalizer, None, id="v3"),
             pytest.param(TokenizerVersion.v7, InstructRequestNormalizerV7, None, id="v7"),
-            pytest.param(TokenizerVersion.v11, InstructRequestNormalizerV13, None, id="v11-selects-v13"),
+            pytest.param(TokenizerVersion.v11, InstructRequestNormalizerV7, None, id="v11-selects-v7"),
             pytest.param(TokenizerVersion.v13, InstructRequestNormalizerV13, None, id="v13"),
             pytest.param(TokenizerVersion.v15, InstructRequestNormalizerV15, _V15_BUILDER, id="v15"),
         ],
@@ -1747,7 +1747,7 @@ class TestCrossVersionNormalization:
 
     Expected outputs differ only where the version family changes behavior:
     base (v1-v3) folds system prompts and rejects content+tool calls, v7+
-    retains system messages and allows them, v11+ sorts tool results by call
+    retains system messages and allows them, v13+ sorts tool results by call
     order, and v15 joins intra-message text without a separator.
     """
 
@@ -1816,7 +1816,7 @@ class TestCrossVersionNormalization:
         assert _normalizer_for(version).from_chat_completion_request(request) == expected
 
     @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
-    def test_tool_results_sorted_only_from_v11(self, version: TokenizerVersion) -> None:
+    def test_tool_results_sorted_only_from_v13(self, version: TokenizerVersion) -> None:
         messages: list[ChatMessage] = [
             SystemMessage(content="S"),
             UserMessage(content="U1"),
@@ -1834,7 +1834,7 @@ class TestCrossVersionNormalization:
         request = ChatCompletionRequest(messages=messages)
         tool_results = (
             [ToolMessage(content="C", tool_call_id="123456789"), ToolMessage(content="D", tool_call_id="999999999")]
-            if version >= TokenizerVersion.v11
+            if version >= TokenizerVersion.v13
             else [
                 ToolMessage(content="D", tool_call_id="999999999"),
                 ToolMessage(content="C", tool_call_id="123456789"),

@@ -433,7 +433,7 @@ class InstructRequestNormalizerV7(
         UserMessageType, AssistantMessageType, ToolMessageType, SystemMessageType, InstructRequestType
     ]
 ):
-    r"""Normalizer for the v7 tokenizer.
+    r"""Normalizer for the v7 and v11 tokenizers.
 
     Examples:
         >>> normalizer = InstructRequestNormalizerV7.normalizer()
@@ -699,9 +699,9 @@ def get_normalizer(
     match version:
         case TokenizerVersion.v1 | TokenizerVersion.v2 | TokenizerVersion.v3:
             normalizer_cls = InstructRequestNormalizer
-        case TokenizerVersion.v7:
+        case TokenizerVersion.v7 | TokenizerVersion.v11:
             normalizer_cls = InstructRequestNormalizerV7
-        case TokenizerVersion.v11 | TokenizerVersion.v13:
+        case TokenizerVersion.v13:
             normalizer_cls = InstructRequestNormalizerV13
         case TokenizerVersion.v15:
             normalizer_cls = InstructRequestNormalizerV15
