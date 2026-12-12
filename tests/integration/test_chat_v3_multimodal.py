@@ -21,6 +21,7 @@ from tests.integration.chat_v3_cases import (
     MULTI_IMAGE_ORDER_CASES,
     SWAP_PAIRS,
     TRAILING_IMAGE_CASE,
+    V3_REVERSED_RESULTS_CASE,
     PairedChatCase,
     TokenRelation,
 )
@@ -105,3 +106,9 @@ def test_public_chat_single_image_precedes_text(
     ]
     x_token = tokenizer.instruct_tokenizer.tokenizer.encode(s="x", bos=False, eos=False)[0]
     assert tokenized.tokens.index(special_ids.img) < tokenized.tokens.index(x_token)
+
+
+def test_public_chat_v3_reversed_results(
+    public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+) -> None:
+    encode_and_verify(case=V3_REVERSED_RESULTS_CASE, public_tokenizer=public_tokenizer)

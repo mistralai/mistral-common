@@ -59,46 +59,13 @@
 {#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1, pending_calls=[]) %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
     {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
-    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' %}
+    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
         {%- if ns_agg.current_role == 'tool' %}
-            {#- Check the tool results against the preceding assistant's tool calls and sort them by the call order. #}
-            {%- set ns_t = namespace(results_tagged=[], matched=[], cur_id=none, cur_call_idx=none, cur_seen=false) %}
-            {%- for msg in ns_agg.current_group %}
-                {%- if msg['call_id'] is not undefined and msg['call_id']|length == 9 %}
-                    {%- set tool_id = msg['call_id'] %}
-                {%- elif msg['tool_call_id'] is not undefined and msg['tool_call_id']|length == 9  %}
-                    {%- set tool_id = msg['tool_call_id'] %}
-                {%- else %}
-                    {{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}
-                {%- endif %}
-                {%- set ns_t.results_tagged = ns_t.results_tagged + [{'id': tool_id, 'kind': 1, 'msg': msg}] %}
-            {%- endfor %}
-            {%- for item in (ns_agg.pending_calls + ns_t.results_tagged) | sort(attribute='id', case_sensitive=true) %}
-                {%- if item['id'] != ns_t.cur_id %}
-                    {%- set ns_t.cur_id = item['id'] %}
-                    {%- set ns_t.cur_call_idx = none %}
-                    {%- set ns_t.cur_seen = false %}
-                {%- endif %}
-                {%- if item['kind'] == 0 %}
-                    {%- if ns_t.cur_call_idx is none %}
-                        {%- set ns_t.cur_call_idx = item['idx'] %}
-                    {%- endif %}
-                {%- else %}
-                    {%- if ns_t.cur_seen %}
-                        {{- raise_exception('Duplicate tool call id in tool results') }}
-                    {%- elif ns_t.cur_call_idx is none %}
-                        {{- raise_exception('Unexpected tool call id in tool results') }}
-                    {%- endif %}
-                    {%- set ns_t.cur_seen = true %}
-                    {%- set ns_t.matched = ns_t.matched + [{'idx': ns_t.cur_call_idx, 'msg': item['msg']}] %}
-                {%- endif %}
-            {%- endfor %}
-            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}
-            {%- set ns_agg.pending_calls = [] %}
+            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}
         {%- elif ns_agg.current_role is not none %}
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
             {%- for msg in ns_agg.current_group %}
@@ -134,14 +101,6 @@
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content, 'tool_calls': ns_c.tool_calls}] %}
             {%- else %}
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}
-            {%- endif %}
-            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}
-                {%- set ns_agg.pending_calls = [] %}
-                {%- for tool_call in ns_c.tool_calls %}
-                    {%- if tool_call['id'] is defined and tool_call['id'] %}
-                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}
-                    {%- endif %}
-                {%- endfor %}
             {%- endif %}
             {%- if ns_agg.current_role == 'user' %}
                 {%- set ns_agg.max_idx_user = ns_agg.max_idx_user + 1 %}

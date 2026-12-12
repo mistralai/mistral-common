@@ -196,7 +196,7 @@ def test_v2_v3_tool_result_parsing_under_minijinja(
     assert expected in rendered
 
 
-@pytest.mark.parametrize("version", [v for v in TokenizerVersion if v >= TokenizerVersion.v11])
+@pytest.mark.parametrize("version", [v for v in TokenizerVersion if v >= TokenizerVersion.v13])
 def test_tool_results_sorted_under_minijinja(version: TokenizerVersion) -> None:
     # Tool results are sorted by the order of their tool calls, and results with an unexpected,
     # duplicate or missing ID raise, in non-Python Jinja runtimes too.
