@@ -439,11 +439,15 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         """
 
     @abstractmethod
-    def encode_instruct(self, request: InstructRequestType) -> TokenizedType:
+    def encode_instruct(self, request: InstructRequestType, *, process_images: bool = True) -> TokenizedType:
         r"""Encode an instruct request into a Tokenized object.
 
         Args:
             request: The instruct request to encode.
+            process_images: Whether to decode and preprocess image pixels into
+                `Tokenized.images`. When `False`, image marker tokens are still
+                computed from image dimensions without resizing or normalizing
+                pixels, and `Tokenized.images` is left empty.
 
         Returns:
             The tokenized instruct request.
@@ -516,6 +520,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -531,6 +537,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
             force_img_first: If `True`, image tokens are placed before text
                 tokens within the message.
             settings: The model settings to encode into the token stream.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the
@@ -558,6 +567,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode user content.
 
@@ -569,6 +580,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
                 on the tokenizer version.
             force_img_first: If `True`, image tokens are placed before text
                 tokens.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the

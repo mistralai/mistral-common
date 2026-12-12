@@ -2,18 +2,22 @@ r"""Direct formatting tests for the v13 instruct tokenizer."""
 
 from collections.abc import Callable
 from functools import partial
+from unittest.mock import patch
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from mistral_common.exceptions import TokenizerException
-from mistral_common.protocol.instruct.chunk import TextChunk, ThinkChunk
+from mistral_common.protocol.instruct.chunk import ImageChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
+    ToolMessage,
+    UserMessage,
 )
 from mistral_common.protocol.instruct.request import InstructRequest
-from mistral_common.protocol.instruct.tool_calls import Tool
+from mistral_common.protocol.instruct.tool_calls import FunctionCall, Tool, ToolCall
 from mistral_common.tokens.tokenizers.audio import (
     Audio,
     AudioConfig,
@@ -1215,3 +1219,29 @@ def test_encode_assistant_list_content_keeps_trailing_spaces(
 
     expected_text = "[THINK]T1[/THINK]A1  " + ("" if prefix else "</s>")
     assert decode_keep(tokenizer=with_think_tokenizer, tokenized=Tokenized(tokens=tokens)) == expected_text
+
+
+def test_encode_instruct_without_image_processing_in_user_and_tool_messages(
+    image_tokenizer: InstructTokenizerV13,
+) -> None:
+    r"""Skip pixel transformation for both user and tool-result images when `process_images=False`."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[
+            UserMessage(
+                content=[TextChunk(text="a"), ImageChunk(image=Image.new(mode="RGB", size=(4, 4), color="red"))]
+            ),
+            AssistantMessage(tool_calls=[ToolCall(id="call_1", function=FunctionCall(name="fn", arguments="{}"))]),
+            ToolMessage(
+                tool_call_id="call_1",
+                content=[TextChunk(text="b"), ImageChunk(image=Image.new(mode="RGB", size=(6, 4), color="blue"))],
+            ),
+        ]
+    )
+    full = image_tokenizer.encode_instruct(request=instruct_request)
+
+    with patch("mistral_common.tokens.tokenizers.image.transform_image", side_effect=AssertionError("unexpected")):
+        tokens_only = image_tokenizer.encode_instruct(request=instruct_request, process_images=False)
+
+    assert len(full.images) == 2
+    assert tokens_only.tokens == full.tokens
+    assert tokens_only.images == []

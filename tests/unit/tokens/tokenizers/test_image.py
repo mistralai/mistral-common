@@ -318,3 +318,57 @@ def test_transform_image_returns_float32() -> None:
     pil_img = _create_test_image((128, 128))
     transformed = transform_image(pil_img, (64, 64))
     assert transformed.dtype == np.float32, f"Expected float32 but got {transformed.dtype}"
+
+
+@pytest.mark.parametrize("spatial_merge_size", [1, 2])
+def test_image_encoder_encode_tokens_skips_pixel_processing(spatial_merge_size: int, tmp_path: Path) -> None:
+    image_encoder = _encoder(spatial_merge_size, max_image_size=1024)
+
+    pil = _create_test_image((200, 300))
+    img_data = _png_bytes(pil)
+    data_url = f"data:image/png;base64,{base64.b64encode(img_data).decode('utf-8')}"
+    file_path = tmp_path / "photo.jpg"
+    pil.save(file_path, format="JPEG")
+
+    chunks: list[ImageChunk | ImageURLChunk] = [
+        ImageChunk(image=pil),
+        ImageURLChunk(image_url=data_url),
+        ImageURLChunk(image_url=file_path.as_uri()),
+        ImageURLChunk(image_url="https://url.com"),
+    ]
+
+    def mock_get(url: str, headers: Any = None, timeout: Any = None) -> Any:
+        mock_response = Mock()
+        mock_response.content = img_data
+        mock_response.raise_for_status = Mock()
+        return mock_response
+
+    with patch("mistral_common.image.requests.get", side_effect=mock_get):
+        expected_tokens = [image_encoder(chunk).tokens for chunk in chunks]
+        with (
+            patch("mistral_common.tokens.tokenizers.image.transform_image", side_effect=AssertionError("unexpected")),
+            patch("PIL.Image.Image.load", side_effect=AssertionError("unexpected pixel decode")),
+        ):
+            actual_tokens = [image_encoder.encode_tokens(content=chunk) for chunk in chunks]
+
+    assert actual_tokens == expected_tokens
+
+
+@pytest.mark.parametrize(
+    ("image_url", "expected_message"),
+    [
+        pytest.param("ftp://example.com/image.png", r"Unsupported image URL scheme", id="unsupported-scheme"),
+        pytest.param("file://remote-host/image.png", r"Unsupported file URI host", id="remote-file-host"),
+        pytest.param("data:image/png;base64,a", r"payload is not valid base64", id="invalid-base64"),
+        pytest.param(
+            f"data:image/png;base64,{base64.b64encode(b'not-an-image').decode('ascii')}",
+            r"payload is not a decodable image",
+            id="non-image-data-url",
+        ),
+    ],
+)
+def test_image_encoder_encode_tokens_invalid_url_raises(image_url: str, expected_message: str) -> None:
+    image_encoder = _encoder(spatial_merge_size=1)
+
+    with pytest.raises(ValueError, match=expected_message):
+        image_encoder.encode_tokens(content=ImageURLChunk(image_url=image_url))

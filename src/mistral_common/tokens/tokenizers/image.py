@@ -62,6 +62,64 @@ class SpecialImageIDs:
     img_end: int
 
 
+def _open_data_url_image(url: str) -> Image.Image:
+    data = maybe_strip_base64_data_url_prefix(url)
+    try:
+        image_data = base64.b64decode(data)
+    except ValueError as e:
+        raise ValueError("Invalid image data URL: payload is not valid base64.") from e
+    try:
+        return Image.open(BytesIO(image_data))
+    except Exception as e:
+        raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
+
+
+def _open_file_uri_image(url: str, *, load_pixels: bool) -> Image.Image:
+    parsed = urlparse(url)
+    if parsed.netloc not in ("", "localhost"):
+        raise ValueError("Unsupported file URI host: only local files are supported.")
+    try:
+        with open(url2pathname(parsed.path), "rb") as file:
+            image = Image.open(file)
+            if load_pixels:
+                image.load()
+            else:
+                # Read dimensions from header before closing the file handle.
+                _ = image.size
+    except UnidentifiedImageError:
+        raise ValueError("Invalid image file URI: file is not a decodable image.") from None
+    except OSError as e:
+        if isinstance(e.errno, int) and e.errno in errno.errorcode:
+            raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
+        raise ValueError("Invalid image file URI: cannot load file.") from None
+    return image
+
+
+def _resolve_image_from_chunk(chunk: ImageURLChunk | ImageChunk, *, load_file_pixels: bool) -> SerializableImage:
+    if isinstance(chunk, ImageChunk):
+        return chunk.image
+    url = chunk.get_url()
+    if url.startswith("data:"):
+        return _open_data_url_image(url=url)
+    if url.startswith("file://"):
+        return _open_file_uri_image(url=url, load_pixels=load_file_pixels)
+    if url.startswith("http"):
+        return download_image(url=url, timeout=None)
+
+    raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
+
+
+def _image_size_from_chunk(chunk: ImageURLChunk | ImageChunk) -> tuple[int, int]:
+    r"""Read (width, height) dimensions of an image chunk without decoding pixels."""
+    if isinstance(chunk, ImageChunk):
+        return chunk.image.size
+    image = _resolve_image_from_chunk(chunk=chunk, load_file_pixels=False)
+    try:
+        return image.size
+    finally:
+        image.close()
+
+
 def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
     r"""Load a serializable image from a chunk.
 
@@ -80,38 +138,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
             valid base64, or its payload is not a decodable image.
         ImageDecodeException: If downloading or decoding the image from an HTTP(S) URL fails.
     """
-    if isinstance(chunk, ImageChunk):
-        return chunk.image
-    url = chunk.get_url()
-    if url.startswith("data:"):
-        data = maybe_strip_base64_data_url_prefix(url)
-        try:
-            image_data = base64.b64decode(data)
-        except ValueError as e:
-            raise ValueError("Invalid image data URL: payload is not valid base64.") from e
-        try:
-            return Image.open(BytesIO(image_data))
-        except Exception as e:
-            raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
-    if url.startswith("file://"):
-        parsed = urlparse(url)
-        if parsed.netloc not in ("", "localhost"):
-            raise ValueError("Unsupported file URI host: only local files are supported.")
-        try:
-            with open(url2pathname(parsed.path), "rb") as file:
-                image = Image.open(file)
-                image.load()
-        except UnidentifiedImageError:
-            raise ValueError("Invalid image file URI: file is not a decodable image.") from None
-        except OSError as e:
-            if isinstance(e.errno, int) and e.errno in errno.errorcode:
-                raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
-            raise ValueError("Invalid image file URI: cannot load file.") from None
-        return image
-    if url.startswith("http"):
-        return download_image(url=url, timeout=None)
-
-    raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
+    return _resolve_image_from_chunk(chunk=chunk, load_file_pixels=True)
 
 
 DATASET_MEAN = (0.48145466, 0.4578275, 0.40821073)  # RGB
@@ -275,11 +302,11 @@ class ImageEncoder:
         # changes implemented into vLLM and transformers
         return self.image_config
 
-    def _image_to_num_tokens(self, img: Image.Image) -> tuple[int, int]:
+    def _size_to_num_tokens(self, size: tuple[int, int]) -> tuple[int, int]:
         w: int | float
         h: int | float
 
-        w, h = img.size
+        w, h = size
         ratio = max(h / self.image_config.max_image_size, w / self.image_config.max_image_size)
         if ratio > 1:
             # an extreme aspect ratio would otherwise round the shorter side to 0 pixels
@@ -290,6 +317,33 @@ class ImageEncoder:
         height_tokens = (h - 1) // (self.image_config.image_patch_size * self.image_config.spatial_merge_size) + 1
 
         return width_tokens, height_tokens
+
+    def _image_to_num_tokens(self, img: Image.Image) -> tuple[int, int]:
+        return self._size_to_num_tokens(size=img.size)
+
+    def _num_tokens_to_marker_tokens(self, width_tokens: int, height_tokens: int) -> list[int]:
+        assert width_tokens > 0
+        assert height_tokens > 0
+        image_tokens = ([self.special_ids.img] * width_tokens + [self.special_ids.img_break]) * height_tokens
+        image_tokens[-1] = self.special_ids.img_end
+        return image_tokens
+
+    def encode_tokens(self, content: ImageChunk | ImageURLChunk) -> list[int]:
+        r"""Encode an image chunk into marker tokens without preprocessing pixels.
+
+        Reads only the image dimensions from the chunk (avoiding pixel decoding,
+        resizing, and normalization) and builds the corresponding
+        img/`img_break`/`img_end` token sequence.
+
+        Args:
+            content: Image chunk to be converted.
+
+        Returns:
+            The marker token IDs representing the image.
+        """
+        size = _image_size_from_chunk(chunk=content)
+        w, h = self._size_to_num_tokens(size=size)
+        return self._num_tokens_to_marker_tokens(width_tokens=w, height_tokens=h)
 
     def __call__(self, content: ImageChunk | ImageURLChunk) -> ImageEncoding:
         r"""Convert an image chunk into an image encoding.
@@ -305,12 +359,9 @@ class ImageEncoder:
             An ImageEncoding with the marker tokens and the processed image
             of shape (C, H, W).
         """
-        image = image_from_chunk(content)
-        w, h = self._image_to_num_tokens(image)
-        assert w > 0
-        assert h > 0
-        image_tokens = ([self.special_ids.img] * w + [self.special_ids.img_break]) * h
-        image_tokens[-1] = self.special_ids.img_end
+        image = image_from_chunk(chunk=content)
+        w, h = self._image_to_num_tokens(img=image)
+        image_tokens = self._num_tokens_to_marker_tokens(width_tokens=w, height_tokens=h)
         new_image_size = (
             w * self.image_config.image_patch_size * self.image_config.spatial_merge_size,
             h * self.image_config.image_patch_size * self.image_config.spatial_merge_size,

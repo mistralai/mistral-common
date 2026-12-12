@@ -1,6 +1,8 @@
 r"""Tests for the `MistralTokenizer` façade: round trips, loading, decode, chat forwarding and FIM."""
 
+import base64
 import copy
+import io
 import json
 import multiprocessing
 import pickle
@@ -15,7 +17,7 @@ from PIL import Image
 
 from mistral_common.exceptions import TokenizerException, UnsupportedTokenizerFeatureException
 from mistral_common.protocol.fim.request import FIMRequest
-from mistral_common.protocol.instruct.chunk import ImageChunk, TextChunk
+from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
 from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
@@ -507,6 +509,57 @@ def test_encode_chat_completion(
         expected_truncate_at_max_tokens
     )
     assert result is encoder.encode_instruct.return_value
+
+
+def test_encode_chat_completion_forwards_process_images_false() -> None:
+    r"""Forward `process_images=False` to the underlying instruct tokenizer."""
+    validator, normalizer, encoder = _build_mocks()
+    tokenizer: MistralTokenizer = MistralTokenizer(
+        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
+    )
+    request = _build_chat_request(truncate_for_context_length=False)
+
+    result = tokenizer.encode_chat_completion(request=request, process_images=False)
+
+    validator.validate_request.assert_called_once_with(request)
+    normalizer.from_chat_completion_request.assert_called_once_with(validator.validate_request.return_value)
+    encoder.encode_instruct.assert_called_once_with(
+        normalizer.from_chat_completion_request.return_value, process_images=False
+    )
+    assert result is encoder.encode_instruct.return_value
+
+
+@pytest.mark.parametrize("tokenizer_file", ["mistral_instruct_tokenizer_241114.model.v7m1", "tekken_240911.json"])
+def test_encode_chat_completion_without_image_processing(tokenizer_file: str, tmp_path: Path) -> None:
+    r"""Produce identical tokens with `process_images=False` while leaving `images` empty."""
+    tokenizer = MistralTokenizer.from_file(MistralTokenizer._data_path() / tokenizer_file)
+    pil_image = Image.new("RGB", (64, 48), "red")
+    jpeg_buffer = io.BytesIO()
+    pil_image.save(jpeg_buffer, format="JPEG")
+    data_url = f"data:image/jpeg;base64,{base64.b64encode(jpeg_buffer.getvalue()).decode('ascii')}"
+    file_path = tmp_path / "img.png"
+    Image.new("RGB", (40, 24), "blue").save(file_path, format="PNG")
+
+    request: ChatCompletionRequest = ChatCompletionRequest(
+        messages=[
+            UserMessage(
+                content=[
+                    TextChunk(text="Compare these:"),
+                    ImageChunk(image=pil_image),
+                    ImageURLChunk(image_url=data_url),
+                    ImageURLChunk(image_url=file_path.as_uri()),
+                ]
+            )
+        ]
+    )
+
+    full = tokenizer.encode_chat_completion(request=request)
+    with patch("mistral_common.tokens.tokenizers.image.transform_image", side_effect=AssertionError("unexpected")):
+        tokens_only = tokenizer.encode_chat_completion(request=request, process_images=False)
+
+    assert len(full.images) == 3
+    assert tokens_only.tokens == full.tokens
+    assert tokens_only.images == []
 
 
 def test_encode_chat_completion_rejected() -> None:

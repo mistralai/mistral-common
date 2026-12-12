@@ -1,3 +1,5 @@
+import base64
+from io import BytesIO
 from typing import cast
 from unittest.mock import patch
 
@@ -6,10 +8,11 @@ import requests
 from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from mistral_common.experimental.app.main import create_app
 from mistral_common.experimental.app.models import OpenAIChatCompletionRequest, get_settings
-from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
+from mistral_common.protocol.instruct.chunk import ContentChunk, ImageURLChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
@@ -613,3 +616,30 @@ def test_generate_streaming_rejected_before_engine(app_kind: str, request: pytes
     assert response.status_code == 400
     assert response.json() == {"detail": "Streaming is not supported."}
     assert mock_generate.call_count == 0
+
+
+def test_tokenize_request_skips_image_pixel_processing(tekken_client: TestClient) -> None:
+    buf = BytesIO()
+    Image.new("RGB", (32, 32), "red").save(buf, format="PNG")
+    data_url = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
+    body = {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe"},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            }
+        ]
+    }
+    chat_request: ChatCompletionRequest = ChatCompletionRequest(
+        messages=[UserMessage(content=[TextChunk(text="Describe"), ImageURLChunk(image_url=data_url)])]
+    )
+    expected_tokens = _tokenizer_of(tekken_client).encode_chat_completion(request=chat_request).tokens
+
+    with patch("mistral_common.tokens.tokenizers.image.transform_image", side_effect=AssertionError("unexpected")):
+        response = tekken_client.post("/v1/tokenize", json=body)
+
+    assert response.status_code == 200
+    assert response.json() == expected_tokens
