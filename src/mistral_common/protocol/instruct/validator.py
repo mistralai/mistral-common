@@ -654,18 +654,10 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         self._validate_system_prompt_and_audio(messages)
 
 
-class MistralRequestValidatorV11(MistralRequestValidatorV5):
-    r"""Validator for v11 Mistral requests.
-
-    Retained for backwards compatibility; shares all validation rules with
-    `MistralRequestValidatorV5`.
-    """
-
-
-class MistralRequestValidatorV13(MistralRequestValidatorV11):
+class MistralRequestValidatorV13(MistralRequestValidatorV5):
     r"""Validator for v13 Mistral requests.
 
-    This validator extends v11 functionality by:
+    This validator extends v5 functionality by:
     - Allowing thinking chunks in assistant and system messages.
     - Allowing system prompts with audio chunks.
     - Adding ID-based tool call/result pairing validation.
@@ -784,10 +776,8 @@ def get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralReq
             validator = MistralRequestValidator(mode=mode)
         case TokenizerVersion.v3:
             validator = MistralRequestValidatorV3(mode=mode)
-        case TokenizerVersion.v7:
+        case TokenizerVersion.v7 | TokenizerVersion.v11:
             validator = MistralRequestValidatorV5(mode=mode)
-        case TokenizerVersion.v11:
-            validator = MistralRequestValidatorV11(mode=mode)
         case TokenizerVersion.v13:
             validator = MistralRequestValidatorV13(mode=mode)
         case TokenizerVersion.v15:
