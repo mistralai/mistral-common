@@ -6,7 +6,6 @@ from mistral_common.exceptions import (
     InvalidMessageStructureException,
     InvalidRequestException,
     InvalidSystemPromptException,
-    TokenizerException,
 )
 from mistral_common.protocol.instruct.chunk import ImageChunk, TextChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage, ChatMessage, UserMessage
@@ -264,15 +263,15 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         case_id="chat-v7-released-system-think-rejected",
         recipe=SYSTEM_THINK,
         configuration=PINNED_V7_IMAGE_TEST,
-        expected_exception=TokenizerException,
-        message_pattern=r"Think not implemented for tokenizer < V13\.",
+        expected_exception=InvalidSystemPromptException,
+        message_pattern=r"Unexpected content chunk types in system message: \['ThinkChunk'\]",
     ),
     PublicChatErrorCase(
         case_id="chat-v11-released-system-think-rejected",
         recipe=SYSTEM_THINK,
         configuration=PINNED_V11_IMAGE_TEST,
-        expected_exception=TokenizerException,
-        message_pattern=r"Think not implemented for tokenizer < V13\.",
+        expected_exception=InvalidSystemPromptException,
+        message_pattern=r"Unexpected content chunk types in system message: \['ThinkChunk'\]",
     ),
     PublicChatErrorCase(
         case_id="chat-v15-released-system-think-rejected",
@@ -328,7 +327,7 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         recipe=SYSTEM_THEN_AUDIO_USER,
         configuration=PINNED_V11_IMAGE_TEST,
         expected_exception=ValueError,
-        message_pattern=r"System messages are not yet allowed when audio is present",
+        message_pattern=r"Found system messages at indexes .* and audio chunks in messages at indexes",
     ),
     PublicChatErrorCase(
         case_id="chat-v15-released-invalid-json-schema-rejected-p15j",

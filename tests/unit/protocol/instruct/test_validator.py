@@ -68,8 +68,10 @@ _V3_UP_TO_V11_VERSIONS = [
     version for version in _ALL_VERSIONS if TokenizerVersion.v3 <= version <= TokenizerVersion.v11
 ]
 _PRE_V7_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v7]
+_V7_UP_TO_V11_VERSIONS = [
+    version for version in _ALL_VERSIONS if TokenizerVersion.v7 <= version <= TokenizerVersion.v11
+]
 _V7_AND_LATER_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v7]
-_POST_V11_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v11]
 _PRE_V13_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v13]
 _POST_V13_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v13]
 _PRE_V15_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v15]
@@ -96,9 +98,9 @@ def _tool_convo(content: "str | list[Any]") -> _Messages:
 
 
 # Per-version chunk allow-lists, mirroring the validator dispatch: base allows
-# text only; v3 adds image chunks to user messages; v7 (V5) adds audio to user
-# and audio+think to system; v11 adds think to assistant; v15 drops the tool
-# content check and removes think from system.
+# text only; v3 adds image chunks to user messages; v7 (V5) and v11 add audio
+# to user and system; v13 adds think to assistant and system; v15 drops the
+# tool content check and removes think from system.
 def _user_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
     if chunk_name == "text":
         return True
@@ -112,13 +114,13 @@ def _system_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
         return True
     if chunk_name == "audio":
         return version >= TokenizerVersion.v7
-    return TokenizerVersion.v7 <= version < TokenizerVersion.v15
+    return version == TokenizerVersion.v13
 
 
 def _assistant_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
     if chunk_name == "text":
         return True
-    return version >= TokenizerVersion.v11
+    return version >= TokenizerVersion.v13
 
 
 def _tool_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
@@ -577,9 +579,12 @@ class TestChunkPolicyAcrossVersions:
             with pytest.raises(InvalidUserMessageException, match=match):
                 validator.validate_messages(_user_convo(chunks))
 
-    def test_system_prompt_with_audio_raises_on_v7(self, audio_content_chunk: AudioChunk | AudioURLChunk) -> None:
-        # Only the V5 validator (selected by v7) forbids system+audio.
-        validator = get_validator(TokenizerVersion.v7, ValidationMode.serving)
+    @pytest.mark.parametrize("version", _V7_UP_TO_V11_VERSIONS, ids=lambda v: v.value)
+    def test_system_prompt_with_audio_raises_v7_to_v11(
+        self, version: TokenizerVersion, audio_content_chunk: AudioChunk | AudioURLChunk
+    ) -> None:
+        # V5 (selected by v7) and V11 (selected by v11) forbid system+audio.
+        validator = get_validator(version, ValidationMode.serving)
         messages = [
             SystemMessage(content="This is a system prompt"),
             UserMessage(content=[audio_content_chunk]),
@@ -593,8 +598,8 @@ class TestChunkPolicyAcrossVersions:
         ):
             validator.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_system_prompt_with_audio_allowed_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_system_prompt_with_audio_allowed_post_v13(
         self, version: TokenizerVersion, audio_content_chunk: AudioChunk | AudioURLChunk
     ) -> None:
         validator = get_validator(version, ValidationMode.serving)
