@@ -1,7 +1,7 @@
 import json
 import pickle
 from collections.abc import Callable
-from typing import assert_type
+from typing import Any, assert_type, cast
 
 import pytest
 from PIL import Image
@@ -25,6 +25,7 @@ from mistral_common.protocol.instruct.messages import (
     ChatMessage,
     FinetuningAssistantMessage,
     FinetuningMessage,
+    Roles,
     SystemMessage,
     ToolMessage,
     UserMessage,
@@ -1894,7 +1895,21 @@ class TestCrossVersionNormalization:
     def test_unsupported_message_role_raises(self, version: TokenizerVersion) -> None:
         bad_message = UserMessage.model_construct(role="unsupported", content="hi")
         request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(messages=[bad_message])
-        with pytest.raises(InvalidRequestException, match="Unsupported message type"):
+        with pytest.raises(InvalidRequestException, match="Unsupported message role: 'unsupported'"):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_aggregate_role_unsupported_with_empty_messages_raises(self, version: TokenizerVersion) -> None:
+        with pytest.raises(InvalidRequestException, match="Unsupported message role: 'unsupported'"):
+            _normalizer_for(version)._aggregate_role([], role=cast(Any, "unsupported"), latest_call_ids=[])
+
+    @pytest.mark.parametrize("version", _V7_PLUS_VERSIONS, ids=lambda v: v.name)
+    def test_non_system_message_with_system_role_raises_v7_plus(self, version: TokenizerVersion) -> None:
+        bad_message = UserMessage.model_construct(role=Roles.system, content="hi")
+        request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(
+            messages=[bad_message, UserMessage(content="hello")]
+        )
+        with pytest.raises(InvalidSystemPromptException, match="Expected SystemMessage, got UserMessage"):
             _normalizer_for(version).from_chat_completion_request(request)
 
     @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)

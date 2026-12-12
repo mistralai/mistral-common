@@ -370,7 +370,7 @@ class InstructRequestNormalizer(
         elif role is None and len(messages) == 0:
             return []
         else:
-            raise InvalidRequestException(f"Unsupported message type {type(messages[0])}")
+            raise InvalidRequestException(f"Unsupported message role: {role!r}")
 
     def _aggregate_messages(self, messages: list[UATS]) -> list[UATS]:
         aggregated_messages: list[UATS] = []
@@ -511,11 +511,14 @@ class InstructRequestNormalizerV7(
     def _aggregate_system_messages(self, messages: list[UATS]) -> list[SystemMessageType]:
         aggregated: list[SystemMessageType] = []
         for message in messages:
-            if isinstance(message, self._system_message_class):
-                if message.content is None:
-                    raise InvalidSystemPromptException("System prompt must have content")
-                content = self._aggregate_content_chunks([message])
-                aggregated.append(self._system_message_class(content=content))
+            if not isinstance(message, self._system_message_class):
+                raise InvalidSystemPromptException(
+                    f"Expected {self._system_message_class.__name__}, got {type(message).__name__}"
+                )
+            if message.content is None:
+                raise InvalidSystemPromptException("System prompt must have content")
+            content = self._aggregate_content_chunks([message])
+            aggregated.append(self._system_message_class(content=content))
         return aggregated
 
     def _aggregate_system_prompts(self, messages: list[UATS]) -> str | None:
