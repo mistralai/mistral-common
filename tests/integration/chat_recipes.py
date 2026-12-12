@@ -111,11 +111,17 @@ def build_user_content_request(*, content: list[ContentChunk]) -> ChatCompletion
     return ChatCompletionRequest[ChatMessage](messages=[UserMessage(content=content)])
 
 
-def build_two_tool_call_messages(*, tool_results: tuple[tuple[str, str], tuple[str, str]]) -> list[ChatMessage]:
+def build_two_tool_call_messages(
+    *,
+    tool_results: tuple[tuple[str, str], tuple[str, str]],
+    assistant_content: str | None = "A1",
+) -> list[ChatMessage]:
     r"""Build the shared two-call scaffold, preserving the supplied result order.
 
     Args:
         tool_results: Ordered pairs of result content and matching tool-call id.
+        assistant_content: Text content paired with the tool-call assistant turn,
+            or `None` for versions that disallow combining content with tool calls.
 
     Returns:
         Fresh system, user, tool-call, tool-result, assistant, and user messages.
@@ -124,7 +130,7 @@ def build_two_tool_call_messages(*, tool_results: tuple[tuple[str, str], tuple[s
         SystemMessage(content="S"),
         UserMessage(content="U1"),
         AssistantMessage(
-            content="A1",
+            content=assistant_content,
             tool_calls=[
                 ToolCall(id="123456789", function=FunctionCall(name="F1", arguments="{}")),
                 ToolCall(id="999999999", function=FunctionCall(name="F2", arguments="{}")),
