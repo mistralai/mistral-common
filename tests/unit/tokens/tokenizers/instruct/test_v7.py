@@ -25,6 +25,7 @@ from mistral_common.protocol.instruct.chunk import (
     TextChunk,
 )
 from mistral_common.protocol.instruct.messages import (
+    AssistantMessage,
     ChatMessage,
     SystemMessage,
     UserMessage,
@@ -1563,3 +1564,11 @@ def test_v7_system_message_audio_placeholder_skips_audio_encoder(
     assert decode_keep(tokenizer=with_audio_tokenizer, tokenized=tokenized) == (
         "<s>[SYSTEM_PROMPT]a[AUDIO][/SYSTEM_PROMPT][INST]b[/INST]"
     )
+
+
+def test_encode_assistant_message_rejects_unexpected_content_type(no_audio_tokenizer: InstructTokenizer) -> None:
+    r"""Reject v7+ assistant messages whose content is neither str nor list."""
+    assert isinstance(no_audio_tokenizer, InstructTokenizerV7)
+    message = AssistantMessage.model_construct(content=123, tool_calls=None, prefix=False)
+    with pytest.raises(expected_exception=TokenizerException, match=r"Unexpected assistant message content type: int"):
+        no_audio_tokenizer.encode_assistant_message(message=message, is_before_last_user_message=False)

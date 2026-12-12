@@ -63,12 +63,14 @@ def _aggregate_content_chunks_impl(
 
     for content in contents:
         needs_new_msg_sep = bool(cur_text_parts)
-        if not content:  # skip None or empty string
+        if content is None:
             continue
         elif isinstance(content, str):
+            if not content:
+                continue
             join = msg_join_str if needs_new_msg_sep else ""
             cur_text_parts.append(join + content)
-        else:  # list[ContentChunk]
+        elif isinstance(content, list):
             for chunk in content:
                 if isinstance(chunk, TextChunk):
                     if not chunk.text:  # skip empty text chunks
@@ -84,6 +86,8 @@ def _aggregate_content_chunks_impl(
                 else:
                     _flush_text()
                     all_content.append(chunk)
+        else:
+            raise InvalidRequestException(f"Unexpected message content type: {type(content).__name__}.")
 
     if not all_content:
         # Only text encountered: return as str

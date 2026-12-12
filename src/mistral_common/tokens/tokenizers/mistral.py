@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Generic
+from typing import Generic, assert_never
 
 from mistral_common.exceptions import (
     InvalidRequestException,
@@ -346,50 +346,51 @@ class MistralTokenizer(
             special_tokens=tokenizer.special_tokens,
         )
 
-        if tokenizer.version == TokenizerVersion.v1:
-            return MistralTokenizer(
-                InstructTokenizerV1(tokenizer),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v2:
-            return MistralTokenizer(
-                InstructTokenizerV2(tokenizer),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v3:
-            return MistralTokenizer(
-                InstructTokenizerV3(tokenizer, image_encoder=image_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v7:
-            return MistralTokenizer(
-                InstructTokenizerV7(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v11:
-            return MistralTokenizer(
-                InstructTokenizerV11(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v13:
-            return MistralTokenizer(
-                InstructTokenizerV13(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v15:
-            return MistralTokenizer(
-                InstructTokenizerV15(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-
-        raise TokenizerException(f"Unrecognized tokenizer filename: {tokenizer_filename}")
+        match tokenizer.version:
+            case TokenizerVersion.v1:
+                return MistralTokenizer(
+                    InstructTokenizerV1(tokenizer),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v2:
+                return MistralTokenizer(
+                    InstructTokenizerV2(tokenizer),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v3:
+                return MistralTokenizer(
+                    InstructTokenizerV3(tokenizer, image_encoder=image_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v7:
+                return MistralTokenizer(
+                    InstructTokenizerV7(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v11:
+                return MistralTokenizer(
+                    InstructTokenizerV11(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v13:
+                return MistralTokenizer(
+                    InstructTokenizerV13(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v15:
+                return MistralTokenizer(
+                    InstructTokenizerV15(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case _:
+                assert_never(tokenizer.version)
 
     def encode_chat_completion(
         self,

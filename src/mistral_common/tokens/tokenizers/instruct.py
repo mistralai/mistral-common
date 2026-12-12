@@ -1347,6 +1347,10 @@ class InstructTokenizerV7(InstructTokenizerV3):
                     f"and {len(audios)} audios."
                 )
                 curr_tokens += content_tokens
+            else:
+                raise TokenizerException(
+                    f"Unexpected assistant message content type: {type(message.content).__name__}."
+                )
         if message.tool_calls:
             curr_tokens += self._encode_tool_calls_in_assistant_message(message)
         if not message.prefix:
@@ -1522,12 +1526,14 @@ class InstructTokenizerV13(InstructTokenizerV11):
             content_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
             images: list[np.ndarray] = []
             audios: list[Audio] = []
-        else:
+        elif isinstance(message.content, list):
             content_tokens, images, audios = self._encode_content_chunks(
                 content=message.content,
                 force_img_first=True,
                 media_encoding_policy=media_encoding_policy,
             )
+        else:
+            raise TokenizerException(f"Unexpected tool message content type: {type(message.content).__name__}.")
 
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,
