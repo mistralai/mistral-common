@@ -14,6 +14,7 @@ from mistral_common.exceptions import (
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     ChunkTypes,
+    ContentChunk,
     ImageChunk,
     ImageURLChunk,
     TextChunk,
@@ -1902,6 +1903,29 @@ class TestCrossVersionNormalization:
             messages=[SystemMessage.model_construct(content=None), UserMessage(content="hi")]
         )
         with pytest.raises(InvalidSystemPromptException, match="System prompt must have content"):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v1, TokenizerVersion.v2, TokenizerVersion.v3], ids=lambda v: v.name
+    )
+    @pytest.mark.parametrize("empty_content", ["", []], ids=["empty_str", "empty_list"])
+    def test_empty_system_content_skipped_before_v7(
+        self, version: TokenizerVersion, empty_content: str | list[ContentChunk]
+    ) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[SystemMessage(content=empty_content), UserMessage(content="hi")]
+        )
+        normalized = _normalizer_for(version).from_chat_completion_request(request)
+        assert normalized.system_prompt is None
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v1, TokenizerVersion.v2, TokenizerVersion.v3], ids=lambda v: v.name
+    )
+    def test_invalid_falsy_system_content_type_raises_before_v7(self, version: TokenizerVersion) -> None:
+        request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(
+            messages=[SystemMessage.model_construct(content=0), UserMessage(content="hi")]
+        )
+        with pytest.raises(InvalidSystemPromptException, match="Unexpected content type in system message: int"):
             _normalizer_for(version).from_chat_completion_request(request)
 
     @pytest.mark.parametrize(

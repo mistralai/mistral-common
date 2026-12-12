@@ -248,6 +248,7 @@ class InstructRequestNormalizer(
         Raises:
             InvalidSystemPromptException: If a system message contains non-text chunks.
             InvalidToolMessageException: If a tool message contains non-text chunks.
+            InvalidRequestException: If a message with an unexpected role contains non-text chunks.
         """
         assert message.role in (Roles.system, Roles.tool), message.role
         aggregated = self._aggregate_content_chunks([message])
@@ -255,7 +256,12 @@ class InstructRequestNormalizer(
             invalid = sorted({type(chunk).__name__ for chunk in aggregated if not isinstance(chunk, TextChunk)})
             if message.role == Roles.system:
                 raise InvalidSystemPromptException(f"Unexpected content chunk types in system message: {invalid}")
-            raise InvalidToolMessageException(f"Unexpected content chunk types in tool message: {invalid}")
+            elif message.role == Roles.tool:
+                raise InvalidToolMessageException(f"Unexpected content chunk types in tool message: {invalid}")
+            else:
+                raise InvalidRequestException(
+                    f"Unexpected message role {message.role!r} with non-text content chunks: {invalid}"
+                )
         return aggregated
 
     def _aggregate_system_prompts(self, messages: list[UATS]) -> str | None:
@@ -265,8 +271,16 @@ class InstructRequestNormalizer(
             if message.role == Roles.system:
                 if message.content is None:
                     raise InvalidSystemPromptException("System prompt must have content")
-                if message.content:
+                elif message.content:
                     system_prompt.append(self._aggregate_content_chunks_to_str_same_message(message))
+                elif isinstance(message.content, (str, list)):
+                    # Empty content ("" or []) is intentionally skipped on v1-v3 to preserve
+                    # existing behavior and chat-template parity.
+                    continue
+                else:
+                    raise InvalidSystemPromptException(
+                        f"Unexpected content type in system message: {type(message.content).__name__}"
+                    )
 
         return self._msg_join_str.join(system_prompt) if len(system_prompt) else None
 
