@@ -1,6 +1,9 @@
+import asyncio
+import threading
 from typing import cast
 from unittest.mock import patch
 
+import httpx
 import pytest
 import requests
 from fastapi import FastAPI
@@ -613,3 +616,46 @@ def test_generate_streaming_rejected_before_engine(app_kind: str, request: pytes
     assert response.status_code == 400
     assert response.json() == {"detail": "Streaming is not supported."}
     assert mock_generate.call_count == 0
+
+
+def test_generate_does_not_block_event_loop(mistral_tokenizer_v13: MistralTokenizer, tekken_v13_app: FastAPI) -> None:
+    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(
+        request=ChatCompletionRequest(messages=[UserMessage(content="Hello, world!")])
+    ).tokens
+    output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(content="Hello, world!"), is_before_last_user_message=False
+    )
+    engine_started = threading.Event()
+    release_engine = threading.Event()
+    released_before_timeout = False
+
+    def blocking_post(*args: object, **kwargs: object) -> MockResponse:
+        nonlocal released_before_timeout
+        engine_started.set()
+        released_before_timeout = release_engine.wait(timeout=2.0)
+        return MockResponse(status_code=200, json_data={"tokens": output_tokens})
+
+    async def run_concurrent_requests() -> tuple[httpx.Response, httpx.Response]:
+        transport = httpx.ASGITransport(app=tekken_v13_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            payload = {"messages": [{"role": "user", "content": "Hello, world!"}]}
+            generate_task = asyncio.create_task(client.post("/v1/chat/completions", json=payload))
+            try:
+                while not engine_started.is_set() and not generate_task.done():
+                    await asyncio.sleep(0.001)
+                assert engine_started.is_set()
+                # Must complete while the upstream engine call is still blocked.
+                tokenize_response = await client.post("/v1/tokenize/", json=payload)
+            finally:
+                release_engine.set()
+            generate_response = await generate_task
+            return generate_response, tokenize_response
+
+    with patch("mistral_common.experimental.app.routers.requests.post", side_effect=blocking_post):
+        generate_response, tokenize_response = asyncio.run(run_concurrent_requests())
+
+    assert released_before_timeout, "Concurrent request was blocked until the engine call timed out."
+    assert tokenize_response.status_code == 200
+    assert tokenize_response.json() == expected_prompt
+    assert generate_response.status_code == 200
+    assert AssistantMessage.model_validate(generate_response.json()) == AssistantMessage(content="Hello, world!")
