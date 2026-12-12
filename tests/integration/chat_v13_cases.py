@@ -18,9 +18,9 @@ from tests.integration.chat_recipes import (
     CALL_ID_SLASH,
     CALL_ID_X,
     PREFIXED_FINAL,
+    REVERSED_TOOL_RESULTS,
     ChatRecipe,
     build_math_interpreter_tool,
-    build_two_tool_call_messages,
 )
 from tests.integration.tokenizer_configurations import PINNED_V13_TEXT_TEST, SYNTHETIC_V13_AUDIO_TEST
 
@@ -46,13 +46,6 @@ def _build_think_order() -> ChatCompletionRequest[ChatMessage]:
     )
 
 
-def _build_reversed_results() -> ChatCompletionRequest[ChatMessage]:
-    return ChatCompletionRequest[ChatMessage](
-        tools=[build_math_interpreter_tool()],
-        messages=build_two_tool_call_messages(tool_results=(("R2", "999999999"), ("R1", "123456789"))),
-    )
-
-
 def _build_system_audio_request(
     *, audio_chunk_factory: Callable[[], AudioChunk | AudioURLChunk]
 ) -> ChatCompletionRequest[ChatMessage]:
@@ -70,7 +63,6 @@ def _build_system_audio_url() -> ChatCompletionRequest[ChatMessage]:
 
 
 _THINK_ORDER = ChatRecipe(recipe_id="v13-think-order", build=_build_think_order)
-_REVERSED_RESULTS = ChatRecipe(recipe_id="v13-reversed-results", build=_build_reversed_results)
 _SYSTEM_AUDIO_CHUNK = ChatRecipe(recipe_id="v13-system-audio-chunk", build=_build_system_audio_chunk)
 _SYSTEM_AUDIO_URL = ChatRecipe(recipe_id="v13-system-audio-url", build=_build_system_audio_url)
 
@@ -82,7 +74,7 @@ V13_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
     ),
     PublicChatSuccessCase(
         case_id="chat-v13-reversed-results",
-        recipe=_REVERSED_RESULTS,
+        recipe=REVERSED_TOOL_RESULTS,
         configuration=PINNED_V13_TEXT_TEST,
     ),
     PublicChatSuccessCase(

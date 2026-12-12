@@ -230,6 +230,33 @@ def _build_system_think() -> ChatCompletionRequest[ChatMessage]:
     )
 
 
+def _build_assistant_think() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a conversation with a thinking chunk in an assistant turn."""
+    return ChatCompletionRequest[ChatMessage](
+        messages=[
+            UserMessage(content="Hello"),
+            AssistantMessage(content=[ThinkChunk(thinking="Hi"), TextChunk(text="Answer")]),
+            UserMessage(content="Thanks"),
+        ]
+    )
+
+
+def _build_reversed_tool_results() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a two-call conversation whose tool results arrive in reverse call order."""
+    return ChatCompletionRequest[ChatMessage](
+        tools=[build_math_interpreter_tool()],
+        messages=build_two_tool_call_messages(tool_results=(("R2", "999999999"), ("R1", "123456789"))),
+    )
+
+
+def _build_mismatched_tool_call_ids() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a two-call conversation whose tool results match in count but carry unrelated call ids."""
+    return ChatCompletionRequest[ChatMessage](
+        tools=[build_math_interpreter_tool()],
+        messages=build_two_tool_call_messages(tool_results=(("R1", "aaaaaaaaa"), ("R2", "bbbbbbbbb"))),
+    )
+
+
 def build_user_media_request(
     *, prompt: str, content_chunk: AudioChunk | AudioURLChunk | ImageURLChunk
 ) -> ChatCompletionRequest[ChatMessage]:
@@ -688,6 +715,9 @@ MISMATCHED_TOOL_RESULTS_FINETUNING = ChatRecipe(
 )
 PREFIXED_FINAL = ChatRecipe(recipe_id="prefixed-final", build=_build_prefixed_final_request)
 SYSTEM_THINK = ChatRecipe(recipe_id="released-system-think", build=_build_system_think)
+ASSISTANT_THINK = ChatRecipe(recipe_id="assistant-think", build=_build_assistant_think)
+REVERSED_TOOL_RESULTS = ChatRecipe(recipe_id="reversed-tool-results", build=_build_reversed_tool_results)
+MISMATCHED_TOOL_CALL_IDS = ChatRecipe(recipe_id="mismatched-tool-call-ids", build=_build_mismatched_tool_call_ids)
 
 
 def _build_system_then_audio_user() -> ChatCompletionRequest[ChatMessage]:

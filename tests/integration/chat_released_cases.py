@@ -3,6 +3,7 @@ r"""Public chat cases that close behavior cells on the seven pinned profiles."""
 from PIL import Image
 
 from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
     InvalidMessageStructureException,
     InvalidRequestException,
     InvalidSystemPromptException,
@@ -19,10 +20,13 @@ from mistral_common.protocol.instruct.request import (
 from tests.fixtures.audio import get_dummy_audio_chunk, get_dummy_audio_url_chunk
 from tests.integration.chat_cases import PublicChatErrorCase, PublicChatSuccessCase
 from tests.integration.chat_recipes import (
+    ASSISTANT_THINK,
     EMPTY_SYSTEM,
     MID_CONVERSATION_SYSTEM,
+    MISMATCHED_TOOL_CALL_IDS,
     PREFIXED_FINAL,
     REASONING_EFFORT_UNSUPPORTED,
+    REVERSED_TOOL_RESULTS,
     SYSTEM_THEN_AUDIO_USER,
     SYSTEM_THINK,
     WEATHER_FULL,
@@ -218,6 +222,16 @@ RELEASED_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
         case_id="chat-v11-released-prefixed-final", recipe=PREFIXED_FINAL, configuration=PINNED_V11_IMAGE_TEST
     ),
     PublicChatSuccessCase(
+        case_id="chat-v11-released-reversed-results",
+        recipe=REVERSED_TOOL_RESULTS,
+        configuration=PINNED_V11_IMAGE_TEST,
+    ),
+    PublicChatSuccessCase(
+        case_id="chat-v11-released-mismatched-tool-call-ids",
+        recipe=MISMATCHED_TOOL_CALL_IDS,
+        configuration=PINNED_V11_IMAGE_TEST,
+    ),
+    PublicChatSuccessCase(
         case_id="chat-v13-released-user-image", recipe=_USER_IMAGE, configuration=PINNED_V13_IMAGE_TEST
     ),
     PublicChatSuccessCase(
@@ -344,9 +358,37 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         message_pattern=r"System prompt must have content",
     ),
     PublicChatErrorCase(
+        case_id="chat-v7-released-assistant-think-rejected",
+        recipe=ASSISTANT_THINK,
+        configuration=PINNED_V7_IMAGE_TEST,
+        expected_exception=InvalidAssistantMessageException,
+        message_pattern=r"Unexpected content chunk types in assistant message: \['ThinkChunk'\]",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v11-released-assistant-think-rejected",
+        recipe=ASSISTANT_THINK,
+        configuration=PINNED_V11_IMAGE_TEST,
+        expected_exception=InvalidAssistantMessageException,
+        message_pattern=r"Unexpected content chunk types in assistant message: \['ThinkChunk'\]",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v13-released-mismatched-tool-call-ids-rejected",
+        recipe=MISMATCHED_TOOL_CALL_IDS,
+        configuration=PINNED_V13_TEXT_TEST,
+        expected_exception=InvalidMessageStructureException,
+        message_pattern=r"Unexpected tool call id in tool results",
+    ),
+    PublicChatErrorCase(
         case_id="chat-v13-released-reasoning-effort-unsupported",
         recipe=REASONING_EFFORT_UNSUPPORTED,
         configuration=PINNED_V13_TEXT_TEST,
+        expected_exception=InvalidRequestException,
+        message_pattern=r"reasoning_effort='high' is not supported for this model",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v11-released-reasoning-effort-unsupported",
+        recipe=REASONING_EFFORT_UNSUPPORTED,
+        configuration=PINNED_V11_IMAGE_TEST,
         expected_exception=InvalidRequestException,
         message_pattern=r"reasoning_effort='high' is not supported for this model",
     ),
