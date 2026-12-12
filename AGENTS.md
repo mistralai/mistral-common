@@ -142,6 +142,9 @@ mistral-common/
 - Inherit Pydantic models from `MistralBase` (which sets `hide_input_in_errors=True`)
 - Use `raise ... from None` when wrapping exceptions whose messages may contain sensitive user data (such as `requests`, `OSError`, or `jsonschema.exceptions.SchemaError`), and do not attach `request`/`response` objects to re-raised HTTP exceptions
 
+### FastAPI / Async
+- Do NOT declare FastAPI route handlers as `async def` when they perform synchronous blocking I/O (e.g. `requests`) or CPU-bound work (e.g. tokenization/decoding); use plain `def` so FastAPI dispatches them to its worker threadpool instead of blocking the asyncio event loop.
+
 ### Docstrings (Required)
 - Use Google-style docstrings
 - One-liner for simple functions
