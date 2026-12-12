@@ -290,10 +290,24 @@ class TestChatStructureAcrossVersions:
                 ],
             )
 
-    def test_rejects_chat_completion_request(self, version: TokenizerVersion) -> None:
+    @pytest.mark.parametrize(
+        ("invalid_request", "expected_type"),
+        [
+            (ChatCompletionRequest(messages=[UserMessage(content="foo")]), "ChatCompletionRequest"),
+            ({"messages": []}, "dict"),
+            (object(), "object"),
+        ],
+        ids=["chat_completion_request", "dict", "object"],
+    )
+    def test_rejects_non_instruct_request(
+        self, version: TokenizerVersion, invalid_request: Any, expected_type: str
+    ) -> None:
         validator = get_validator(version, ValidationMode.serving)
-        with pytest.raises(InvalidRequestException, match=r"expects a normalized InstructRequest"):
-            validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))  # type: ignore[type-var]
+        with pytest.raises(
+            InvalidRequestException,
+            match=rf"expects a normalized InstructRequest, got {expected_type}\.",
+        ):
+            validator.validate_request(invalid_request)
 
     def test_tool_calls_OK(self, validator_serving: MistralRequestValidator) -> None:
         validator_serving.validate_messages(

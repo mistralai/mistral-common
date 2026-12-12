@@ -36,7 +36,7 @@ from mistral_common.protocol.instruct.messages import (
     UserMessage,
     UserMessageType,
 )
-from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import (
     Function,
     FunctionCall,
@@ -183,10 +183,9 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             The same request object after validation.
 
         Raises:
-            InvalidRequestException: If `request` is a `ChatCompletionRequest`
-                instead of a normalized `InstructRequest`, or if request fails
-                validation (invalid messages, invalid tools, unsupported model
-                settings, etc.).
+            InvalidRequestException: If `request` is not a normalized
+                `InstructRequest`, or if request fails validation (invalid
+                messages, invalid tools, unsupported model settings, etc.).
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
@@ -195,9 +194,9 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             >>> request = InstructRequest(messages=[UserMessage(content="Hello")])
             >>> validated_request = validator.validate_request(request)
         """
-        if isinstance(request, ChatCompletionRequest):
+        if not isinstance(request, InstructRequest):
             raise InvalidRequestException(
-                "validate_request expects a normalized InstructRequest, not a ChatCompletionRequest. "
+                f"validate_request expects a normalized InstructRequest, got {type(request).__name__}. "
                 "Normalize the request first with InstructRequestNormalizer.from_chat_completion_request."
             )
 
