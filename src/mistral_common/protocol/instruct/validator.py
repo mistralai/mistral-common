@@ -82,14 +82,42 @@ class ValidationMode(StrEnum):
     r"""Validation mode controlling which validation rules are applied.
 
     Attributes:
-        serving: Strict validation for production serving. Requires model to be
-            specified and enforces all constraints.
-        finetuning: Validation for finetuning scenarios. May allow some fields
-            that are not allowed in serving mode.
-        test: Lenient validation for testing. Skips some production constraints.
-        agnostic: Pipeline-agnostic validation. Applies all content checks
-            without assuming a downstream pipeline, so no terminal-role rule is
-            enforced.
+        serving: Strict validation for production serving. Requires
+            [`ChatCompletionRequest.model`][mistral_common.protocol.instruct.request.ChatCompletionRequest]
+            to be set (not `None`) when encoding via
+            [`MistralTokenizer.encode_chat_completion`][mistral_common.tokens.tokenizers.mistral.MistralTokenizer.encode_chat_completion],
+            requires every tool call to be matched by a tool result (including
+            at the end of the conversation), rejects `"null"` tool call IDs in
+            v3+ (v1–v2 do not validate tool call IDs), and for multi-message
+            conversations rejects a trailing `AssistantMessage` unless
+            `prefix=True`.
+        finetuning: Validation for fine-tuning datasets. Requires the
+            conversation to end with an `AssistantMessage` with `prefix=False`,
+            rejects extra trailing tool results while allowing unanswered
+            trailing tool calls, allows `"null"` tool call IDs on the final
+            assistant message in v3–v11 (v1–v2 do not validate tool call IDs;
+            v13+ rejects empty/`"null"` IDs in all modes), and validates that
+            `FinetuningAssistantMessage.weight` is `0` or `1`.
+            `ChatCompletionRequest.model` is optional.
+        test: Default mode for local development and testing. Applies
+            message-order, content, and multi-message terminal-role checks
+            (rejecting a trailing non-prefix `AssistantMessage`) and rejects
+            `"null"` tool call IDs in v3+ (v1–v2 do not validate tool call
+            IDs), while keeping `ChatCompletionRequest.model` optional. At the
+            end of the conversation, trailing tool-call/result balance is not
+            checked in v1–v11; in v13+, extra trailing tool results are
+            rejected by ID matching while unanswered trailing tool calls are
+            allowed.
+        agnostic: Pipeline-agnostic validation. Applies content and
+            message-order checks, validates `FinetuningAssistantMessage.weight`
+            is `0` or `1`, and allows `"null"` tool call IDs on the final
+            assistant message in v3–v11 (v1–v2 do not validate tool call IDs;
+            v13+ rejects empty/`"null"` IDs in all modes). At the end of the
+            conversation, trailing tool-call/result balance is not checked in
+            v1–v11; in v13+, extra trailing tool results are rejected by ID
+            matching while unanswered trailing tool calls are allowed. Skips
+            terminal-role rules and keeps `ChatCompletionRequest.model`
+            optional.
 
     Examples:
         >>> mode = ValidationMode.serving
@@ -121,12 +149,10 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         r"""Initialize the MistralRequestValidator.
 
         Args:
-            mode: The validation mode to use. Options:
-                - `ValidationMode.serving`: Strict production validation
-                - `ValidationMode.finetuning`: Finetuning-specific validation
-                - `ValidationMode.test`: Lenient testing validation (default)
-                - `ValidationMode.agnostic`: Pipeline-agnostic validation that
-                    applies all content checks without terminal-role rules
+            mode: Validation mode controlling which rules are enforced.
+                Defaults to `ValidationMode.test`. See
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                for the rules applied in each mode.
         """
         self._mode = mode
 
@@ -554,7 +580,7 @@ class MistralRequestValidatorV3(MistralRequestValidator):
         r"""Check that a tool call ID is valid for the mode.
 
         The "null" ID is only allowed for the last assistant message in
-        finetuning mode. All other IDs must match `^[a-zA-Z0-9]{9}$`.
+        finetuning or agnostic mode. All other IDs must match `^[a-zA-Z0-9]{9}$`.
 
         Args:
             tool_call: The tool call whose ID is validated.
