@@ -13,12 +13,24 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mistral_common.exceptions import TokenizerException, UnsupportedTokenizerFeatureException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidRequestException,
+    TokenizerException,
+    UnsupportedTokenizerFeatureException,
+)
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import ImageChunk, TextChunk
-from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
+from mistral_common.protocol.instruct.messages import (
+    AssistantMessage,
+    ChatMessage,
+    SystemMessage,
+    ToolMessage,
+    UserMessage,
+)
 from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from mistral_common.protocol.instruct.validator import MistralRequestValidatorV3, ValidationMode
 from mistral_common.tokens.tokenizers.base import InstructRequest, SpecialTokenPolicy, Tokenized, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import (
@@ -246,6 +258,8 @@ def _worker_decode_function(
 def _build_mocks() -> tuple[MagicMock, MagicMock, MagicMock]:
     r"""Build the validator, normalizer and encoder mocks for a façade."""
     validator = MagicMock()
+    validator.mode = ValidationMode.test
+    validator.validate_request.side_effect = lambda request: request
     normalizer = MagicMock()
     normalizer.from_chat_completion_request.return_value = InstructRequest(messages=[UserMessage(content="a")])
     encoder = MagicMock()
@@ -262,21 +276,19 @@ def _build_chat_request(truncate_for_context_length: bool) -> ChatCompletionRequ
 def _write_tekken_file(directory: Path, file_name: str, version: TokenizerVersion) -> Path:
     r"""Write a Tekken file. Synthetic formatting-only tokenizer; its IDs are not released-vocabulary evidence."""
     path = directory / file_name
-    path.write_text(
-        json.dumps(
-            obj={
-                "config": {
-                    "pattern": r".+",
-                    "default_vocab_size": 256 + 100,
-                    "default_num_special_tokens": 100,
-                    "version": version.value,
-                },
-                "vocab": quick_vocab(),
-                "special_tokens": get_special_tokens(tokenizer_version=version),
-            }
-        ),
-        encoding="utf-8",
-    )
+    payload: dict[str, object] = {
+        "config": {
+            "pattern": r".+",
+            "default_vocab_size": 256 + 100,
+            "default_num_special_tokens": 100,
+            "version": version.value,
+        },
+        "vocab": quick_vocab(),
+        "special_tokens": get_special_tokens(tokenizer_version=version),
+    }
+    if version.supports_model_settings:
+        payload["model_settings_builder"] = {}
+    path.write_text(json.dumps(obj=payload), encoding="utf-8")
     return path
 
 
@@ -493,15 +505,15 @@ def test_encode_chat_completion(
     truncate_for_context_length: bool,
     expected_truncate_at_max_tokens: int | None,
 ) -> None:
-    r"""Forward validation, normalization and encoding, setting the truncation limit."""
+    r"""Forward normalization, instruct validation, and encoding, setting the truncation limit."""
     validator, normalizer, encoder = _build_mocks()
     tokenizer: MistralTokenizer = MistralTokenizer(
         instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
     )
     request = _build_chat_request(truncate_for_context_length=truncate_for_context_length)
     result = tokenizer.encode_chat_completion(request=request, max_model_input_len=128)
-    validator.validate_request.assert_called_once_with(request)
-    normalizer.from_chat_completion_request.assert_called_once_with(validator.validate_request.return_value)
+    normalizer.from_chat_completion_request.assert_called_once_with(request)
+    validator.validate_request.assert_called_once_with(normalizer.from_chat_completion_request.return_value)
     encoder.encode_instruct.assert_called_once_with(normalizer.from_chat_completion_request.return_value)
     assert normalizer.from_chat_completion_request.return_value.truncate_at_max_tokens == (
         expected_truncate_at_max_tokens
@@ -510,7 +522,7 @@ def test_encode_chat_completion(
 
 
 def test_encode_chat_completion_rejected() -> None:
-    r"""Reject truncation without a limit after validation, before normalization."""
+    r"""Reject truncation without a limit before normalization or validation."""
     validator, normalizer, encoder = _build_mocks()
     tokenizer: MistralTokenizer = MistralTokenizer(
         instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
@@ -518,9 +530,156 @@ def test_encode_chat_completion_rejected() -> None:
     request = _build_chat_request(truncate_for_context_length=True)
     with pytest.raises(expected_exception=TokenizerException, match=_NO_MAX_MODEL_LEN_MESSAGE):
         tokenizer.encode_chat_completion(request=request)
-    validator.validate_request.assert_called_once_with(request)
+    normalizer.from_chat_completion_request.assert_not_called()
+    validator.validate_request.assert_not_called()
+    encoder.encode_instruct.assert_not_called()
+
+
+def test_encode_chat_completion_serving_requires_model() -> None:
+    r"""Reject a serving request without a model name before normalization."""
+    _, normalizer, encoder = _build_mocks()
+    tokenizer: MistralTokenizer = MistralTokenizer(
+        instruct_tokenizer=encoder,
+        validator=MistralRequestValidatorV3(mode=ValidationMode.serving),
+        request_normalizer=normalizer,
+    )
+    with pytest.raises(expected_exception=InvalidRequestException, match="Model name parameter is required"):
+        tokenizer.encode_chat_completion(request=ChatCompletionRequest(messages=[UserMessage(content="a")]))
     normalizer.from_chat_completion_request.assert_not_called()
     encoder.encode_instruct.assert_not_called()
+
+
+def test_encode_chat_completion_test_mode_allows_missing_model() -> None:
+    r"""Allow a request without a model name in test mode."""
+    validator, normalizer, encoder = _build_mocks()
+    tokenizer: MistralTokenizer = MistralTokenizer(
+        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
+    )
+    request = ChatCompletionRequest(messages=[UserMessage(content="a")])
+    tokenizer.encode_chat_completion(request=request)
+    normalizer.from_chat_completion_request.assert_called_once_with(request)
+    validator.validate_request.assert_called_once_with(normalizer.from_chat_completion_request.return_value)
+    encoder.encode_instruct.assert_called_once_with(normalizer.from_chat_completion_request.return_value)
+
+
+def _tool_call(call_id: str) -> ToolCall:
+    r"""Build a tool call with the given id."""
+    return ToolCall(id=call_id, function=FunctionCall(name="f", arguments="{}"))
+
+
+def _tokenizer_for_version(version: TokenizerVersion, mode: ValidationMode, tmp_path: Path) -> MistralTokenizer:
+    r"""Build a real MistralTokenizer for any tokenizer version v3+."""
+    if version == TokenizerVersion.v3:
+        return MistralTokenizer.from_file(
+            MistralTokenizer._data_path() / "mistral_instruct_tokenizer_240323.model.v3", mode
+        )
+    if version == TokenizerVersion.v7:
+        return MistralTokenizer.from_file(
+            MistralTokenizer._data_path() / "mistral_instruct_tokenizer_241114.model.v7", mode
+        )
+    path = _write_tekken_file(directory=tmp_path, file_name=f"tekken_{version.value}.json", version=version)
+    return MistralTokenizer.from_file(tokenizer_filename=path, mode=mode)
+
+
+@pytest.mark.parametrize(
+    argnames="split_messages, merged_messages",
+    argvalues=[
+        pytest.param(
+            [
+                UserMessage(content="Hello"),
+                AssistantMessage(content="Hi"),
+                AssistantMessage(content=""),
+                AssistantMessage(content="How can I help?"),
+                UserMessage(content="Thanks"),
+            ],
+            [
+                UserMessage(content="Hello"),
+                AssistantMessage(content="Hi\n\nHow can I help?"),
+                UserMessage(content="Thanks"),
+            ],
+            id="empty-assistant-between-assistants",
+        ),
+        pytest.param(
+            [
+                UserMessage(content="Hello"),
+                AssistantMessage(tool_calls=[_tool_call(call_id="aaaaaaaaa")]),
+                AssistantMessage(tool_calls=[_tool_call(call_id="bbbbbbbbb")]),
+                ToolMessage(content="1", tool_call_id="aaaaaaaaa"),
+                ToolMessage(content="2", tool_call_id="bbbbbbbbb"),
+            ],
+            [
+                UserMessage(content="Hello"),
+                AssistantMessage(tool_calls=[_tool_call(call_id="aaaaaaaaa"), _tool_call(call_id="bbbbbbbbb")]),
+                ToolMessage(content="1", tool_call_id="aaaaaaaaa"),
+                ToolMessage(content="2", tool_call_id="bbbbbbbbb"),
+            ],
+            id="tool-calls-split-over-assistants",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    argnames="version",
+    argvalues=[
+        TokenizerVersion.v3,
+        TokenizerVersion.v7,
+        TokenizerVersion.v11,
+        TokenizerVersion.v13,
+        TokenizerVersion.v15,
+    ],
+    ids=lambda v: v.value,
+)
+def test_encode_chat_completion_validates_merged_messages(
+    version: TokenizerVersion, split_messages: list[ChatMessage], merged_messages: list[ChatMessage], tmp_path: Path
+) -> None:
+    r"""Validate consecutive assistant messages once merged, and encode them as the merged turn."""
+    tokenizer = _tokenizer_for_version(version=version, mode=ValidationMode.test, tmp_path=tmp_path)
+    split = tokenizer.encode_chat_completion(request=ChatCompletionRequest(messages=split_messages))
+    merged = tokenizer.encode_chat_completion(request=ChatCompletionRequest(messages=merged_messages))
+    assert split.tokens == merged.tokens
+
+
+@pytest.mark.parametrize(
+    argnames="version",
+    argvalues=[
+        TokenizerVersion.v3,
+        TokenizerVersion.v7,
+        TokenizerVersion.v11,
+        TokenizerVersion.v13,
+        TokenizerVersion.v15,
+    ],
+    ids=lambda v: v.value,
+)
+def test_encode_chat_completion_split_assistant_content_and_tool_calls(
+    version: TokenizerVersion, tmp_path: Path
+) -> None:
+    r"""Reject merged assistant with both content and tool_calls on v3, accept on v7+."""
+    tokenizer = _tokenizer_for_version(version=version, mode=ValidationMode.test, tmp_path=tmp_path)
+    split_request = ChatCompletionRequest[ChatMessage](
+        messages=[
+            UserMessage(content="Hello"),
+            AssistantMessage(content="Calling tool"),
+            AssistantMessage(tool_calls=[_tool_call(call_id="aaaaaaaaa")]),
+            ToolMessage(content="1", tool_call_id="aaaaaaaaa"),
+        ]
+    )
+    if version < TokenizerVersion.v7:
+        with pytest.raises(
+            expected_exception=InvalidAssistantMessageException,
+            match="either content or tool_calls, but not both",
+        ):
+            tokenizer.encode_chat_completion(request=split_request)
+    else:
+        merged_request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="Hello"),
+                AssistantMessage(content="Calling tool", tool_calls=[_tool_call(call_id="aaaaaaaaa")]),
+                ToolMessage(content="1", tool_call_id="aaaaaaaaa"),
+            ]
+        )
+        assert (
+            tokenizer.encode_chat_completion(request=split_request).tokens
+            == tokenizer.encode_chat_completion(request=merged_request).tokens
+        )
 
 
 @pytest.mark.parametrize(
