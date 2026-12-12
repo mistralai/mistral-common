@@ -248,7 +248,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         _validate_content_chunk_types(content, (TextChunk,), "user", InvalidUserMessageException)
 
     def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""Pre-v11 assistant messages accept text content only."""
+        r"""Pre-v13 assistant messages accept text content only."""
         _validate_content_chunk_types(content, (TextChunk,), "assistant", InvalidAssistantMessageException)
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
@@ -622,13 +622,11 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         )
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""v7+ system messages accept text, audio and thinking chunks."""
-        _validate_content_chunk_types(
-            content, (TextChunk, AudioChunk, ThinkChunk), "system", InvalidSystemPromptException
-        )
+        r"""v7/v11 system messages accept text and audio chunks."""
+        _validate_content_chunk_types(content, (TextChunk, AudioChunk), "system", InvalidSystemPromptException)
 
     def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
-        r"""Validates that system prompts and audio chunks are not used together in v5."""
+        r"""Validates that system prompts and audio chunks are not used together prior to v13."""
 
         def _is_system(message: UATS) -> bool:
             return isinstance(message, SystemMessage)
@@ -656,14 +654,29 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         self._validate_system_prompt_and_audio(messages)
 
 
-class MistralRequestValidatorV11(MistralRequestValidatorV5):
-    r"""Validator for v11 Mistral requests.
+class MistralRequestValidatorV13(MistralRequestValidatorV5):
+    r"""Validator for v13 Mistral requests.
 
     This validator extends v5 functionality by:
-    - Adding stricter tool call/result pairing validation.
-    - Allowing thinking chunks in assistant messages.
-    - Allowing system prompts with audio chunks
+    - Allowing thinking chunks in assistant and system messages.
+    - Allowing system prompts with audio chunks.
+    - Adding ID-based tool call/result pairing validation.
+    - Requiring non-empty tool call IDs other than `'null'`.
     """
+
+    def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
+        r"""v13+ assistant messages accept text and thinking chunks."""
+        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
+
+    def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
+        r"""v13 system messages accept text, audio and thinking chunks."""
+        _validate_content_chunk_types(
+            content, (TextChunk, AudioChunk, ThinkChunk), "system", InvalidSystemPromptException
+        )
+
+    def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
+        r"""Allow system prompts and audio chunks to coexist."""
+        return
 
     def _validate_tool_calls_followed_by_tool_messages(self, messages: list[UATS]) -> None:
         r"""Check tool call/result pairing by ID.
@@ -718,18 +731,6 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
         }:
             raise InvalidMessageStructureException("More tool responses than tool calls")
 
-    def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""v11+ assistant messages accept text and thinking chunks."""
-        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
-
-    def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
-        r"""Allow system prompts and audio chunks to coexist."""
-        return
-
-
-class MistralRequestValidatorV13(MistralRequestValidatorV11):
-    r"""Validator for v13 Mistral requests."""
-
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
         if not message.tool_call_id or message.tool_call_id == _NULL_TOOL_CALL_ID:
             raise InvalidToolMessageException(_INVALID_TOOL_CALL_ID_MESSAGE)
@@ -775,10 +776,8 @@ def get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralReq
             validator = MistralRequestValidator(mode=mode)
         case TokenizerVersion.v3:
             validator = MistralRequestValidatorV3(mode=mode)
-        case TokenizerVersion.v7:
+        case TokenizerVersion.v7 | TokenizerVersion.v11:
             validator = MistralRequestValidatorV5(mode=mode)
-        case TokenizerVersion.v11:
-            validator = MistralRequestValidatorV11(mode=mode)
         case TokenizerVersion.v13:
             validator = MistralRequestValidatorV13(mode=mode)
         case TokenizerVersion.v15:

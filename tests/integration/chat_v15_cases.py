@@ -19,6 +19,7 @@ from tests.integration.chat_recipes import (
     CALL_ID_SLASH,
     CALL_ID_X,
     PREFIXED_FINAL,
+    REVERSED_TOOL_RESULTS,
     ChatRecipe,
     build_function_tool,
     build_image_url_chunk,
@@ -175,6 +176,11 @@ V15_USER_IMAGE_URL_CASE = PublicChatSuccessCase(
 )
 
 V15_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
+    PublicChatSuccessCase(
+        case_id="chat-v15-reversed-results",
+        recipe=REVERSED_TOOL_RESULTS,
+        configuration=PINNED_V15_IMAGE_SETTINGS_TEST,
+    ),
     PublicChatSuccessCase(case_id="chat-v15-call-id-x", recipe=CALL_ID_X, configuration=PINNED_V15_IMAGE_SETTINGS_TEST),
     PublicChatSuccessCase(
         case_id="chat-v15-call-id-slash", recipe=CALL_ID_SLASH, configuration=PINNED_V15_IMAGE_SETTINGS_TEST

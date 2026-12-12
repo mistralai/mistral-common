@@ -8,6 +8,7 @@ from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.chat_v7_cases import (
     V7_DIRECT_EQUALITY_CASES,
     V7_PREFIXED_FINAL_CASE,
+    V7_REVERSED_RESULTS_CASE,
     V7_SYSTEM_TOOLS_IMAGE_CASE,
     V7DirectEqualityCase,
 )
@@ -44,3 +45,9 @@ def test_public_chat_v7_prefixed_final(
 
     assert tokenized.prefix_ids is not None
     assert eos_id not in tokenized.prefix_ids
+
+
+def test_public_chat_v7_reversed_results(
+    public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+) -> None:
+    encode_and_verify(case=V7_REVERSED_RESULTS_CASE, public_tokenizer=public_tokenizer)
