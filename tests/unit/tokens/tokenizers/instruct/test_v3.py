@@ -3,6 +3,7 @@ r"""Direct formatting tests for both bundled v3 instruct backends."""
 import json
 from collections.abc import Callable
 from functools import partial
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -1175,3 +1176,16 @@ def test_encode_instruct_rejected(
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
         tokenizer.encode_instruct(request=instruct_request)
+
+
+def test_encode_instruct_without_image_processing(tekken_mm_tokenizer: InstructTokenizer) -> None:
+    r"""Skip pixel transformation when `process_images=False` in v3 while preserving image tokens."""
+    instruct_request = _build_text_then_image_system_prompt_request()
+    full = tekken_mm_tokenizer.encode_instruct(request=instruct_request)
+
+    with patch("mistral_common.tokens.tokenizers.image.transform_image", side_effect=AssertionError("unexpected")):
+        tokens_only = tekken_mm_tokenizer.encode_instruct(request=instruct_request, process_images=False)
+
+    assert len(full.images) == 1
+    assert tokens_only.tokens == full.tokens
+    assert tokens_only.images == []

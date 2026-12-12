@@ -373,7 +373,11 @@ class MistralTokenizer(
         raise TokenizerException(f"Unrecognized tokenizer filename: {tokenizer_filename}")
 
     def encode_chat_completion(
-        self, request: ChatCompletionRequest[UATS], max_model_input_len: int | None = None
+        self,
+        request: ChatCompletionRequest[UATS],
+        max_model_input_len: int | None = None,
+        *,
+        process_images: bool = True,
     ) -> TokenizedType:
         r"""Encode a chat completion request into tokens.
 
@@ -388,6 +392,10 @@ class MistralTokenizer(
                 accepts. Used only when `request.truncate_for_context_length` is `True` to
                 truncate the conversation from the start. If `None`, no truncation
                 is applied.
+            process_images: Whether to decode and preprocess image pixels into
+                `Tokenized.images`. When `False`, image marker tokens are still
+                computed from image dimensions without resizing or normalizing
+                pixels, and `Tokenized.images` is left empty.
 
         Returns:
             The tokenized request (tokens, message boundaries, etc.), specific to
@@ -424,7 +432,9 @@ class MistralTokenizer(
         if request.truncate_for_context_length:
             instruct_request.truncate_at_max_tokens = max_model_input_len
 
-        return self.instruct_tokenizer.encode_instruct(instruct_request)
+        if process_images:
+            return self.instruct_tokenizer.encode_instruct(instruct_request)
+        return self.instruct_tokenizer.encode_instruct(instruct_request, process_images=False)
 
     def encode_transcription(self, request: TranscriptionRequest) -> TokenizedType:
         r"""Encode a transcription request into tokens.

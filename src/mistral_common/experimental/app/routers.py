@@ -47,7 +47,7 @@ async def tokenize_request(
     if request.messages == []:
         raise HTTPException(status_code=400, detail="Messages list cannot be empty.")
 
-    tokenized = settings.tokenizer.encode_chat_completion(request)
+    tokenized = settings.tokenizer.encode_chat_completion(request=request, process_images=False)
     assert isinstance(tokenized, Tokenized), type(tokenized)
     return tokenized.tokens
 

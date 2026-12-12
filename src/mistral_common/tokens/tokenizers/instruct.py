@@ -1,6 +1,6 @@
 import json
 from abc import abstractmethod
-from typing import Any, Generic, Sequence, overload
+from typing import Any, Generic, Literal, Sequence, overload
 
 import numpy as np
 
@@ -117,7 +117,11 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
 
     @abstractmethod
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -125,6 +129,9 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
             message: The tool message to encode.
             is_before_last_user_message: `True` if this message comes before the
                 last user message of the conversation.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, images,
@@ -192,6 +199,8 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
     def encode_instruct(
         self,
         request: InstructRequest[ChatMessage, Tool],
+        *,
+        process_images: bool = True,
     ) -> Tokenized:
         r"""Encode an instruct request.
 
@@ -202,6 +211,10 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
 
         Args:
             request: The request to encode.
+            process_images: Whether to decode and preprocess image pixels into
+                `Tokenized.images`. When `False`, image marker tokens are still
+                computed from image dimensions without resizing or normalizing
+                pixels, and `Tokenized.images` is left empty.
 
         Returns:
             The tokenized request, with all images and audio collected across
@@ -231,11 +244,16 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
                     system_prompt=request.system_prompt,
                     force_img_first=True,  # img is always first when providing text/img chunk pair
                     settings=request.settings,
+                    process_images=process_images,
                 )
                 images.extend(new_images)
                 audios.extend(new_audios)
             elif isinstance(msg, ToolMessage):
-                new_tokens, new_images, new_audios = self.encode_tool_message(msg, msg_idx < last_user_idx)
+                new_tokens, new_images, new_audios = self.encode_tool_message(
+                    msg,
+                    msg_idx < last_user_idx,
+                    process_images=process_images,
+                )
                 images.extend(new_images)
                 audios.extend(new_audios)
             elif isinstance(msg, AssistantMessage):
@@ -308,6 +326,8 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -319,6 +339,7 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
             system_prompt: The system prompt.
             force_img_first: Not used.
             settings: Not used.
+            process_images: Not used.
 
         Returns:
             The encoded tokens and empty list.
@@ -333,7 +354,12 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
             content = message.content
 
         message_txt = f"[INST] {content} [/INST]"
-        curr_tokens, image, audio = self.encode_user_content(content=message_txt, is_last=False, system_prompt=None)
+        curr_tokens, image, audio = self.encode_user_content(
+            content=message_txt,
+            is_last=False,
+            system_prompt=None,
+            process_images=process_images,
+        )
         return curr_tokens, image, audio
 
     def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
@@ -350,6 +376,8 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user content.
 
@@ -358,6 +386,7 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
             is_last: Whether the message is the last one.
             system_prompt: The system prompt.
             force_img_first: Not used.
+            process_images: Not used.
 
         Returns:
             The encoded tokens and empty list.
@@ -371,7 +400,11 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         return tokens, [], []
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -443,11 +476,18 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
 
     _message_position_to_encode_tools_settings = UserMessagePosition.last
 
-    def encode_instruct(self, request: InstructRequest[ChatMessage, Tool]) -> Tokenized:
+    def encode_instruct(
+        self,
+        request: InstructRequest[ChatMessage, Tool],
+        *,
+        process_images: bool = True,
+    ) -> Tokenized:
         r"""Encode a request after validating tool-result limitations.
 
         Args:
             request: The instruct request to encode.
+            process_images: Whether to decode and preprocess image pixels into
+                `Tokenized.images`.
 
         Returns:
             The tokenized request.
@@ -457,7 +497,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
                 multiple tool results.
         """
         self._validate_tool_results(request=request)
-        return super().encode_instruct(request)
+        return super().encode_instruct(request, process_images=process_images)
 
     def _validate_tool_results(self, request: InstructRequest[ChatMessage, Tool]) -> None:
         r"""Reject multiple tool results for a single encoded v2 assistant turn.
@@ -523,6 +563,8 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -534,6 +576,9 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
             settings: Not used.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             The encoded tokens and the list of images.
@@ -566,6 +611,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             is_last=is_last,
             system_prompt=system_prompt,
             force_img_first=force_img_first,
+            process_images=process_images,
         )
 
         prefix_tokens = [*tools_settings_tokens, self.BEGIN_INST]
@@ -600,7 +646,11 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         }
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -608,6 +658,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             message: The message to encode.
             is_before_last_user_message: Whether the message is before the last user message. If true, the message is
                 not encoded.
+            process_images: Not used.
 
         Returns:
             The encoded tokens, images, and audios.
@@ -770,7 +821,11 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         }
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -782,6 +837,7 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             message: The message to encode.
             is_before_last_user_message: Whether the message is before the last user message. If true, the message is
                 not encoded.
+            process_images: Not used.
 
         Returns:
             The encoded tokens, images, and audios.
@@ -811,12 +867,28 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         return super().encode_assistant_message(message=message, is_before_last_user_message=False)
 
     @overload
-    def _encode_content_chunk(self, chunk: str | TextChunk | ThinkChunk) -> tuple[list[int], None, None]: ...
+    def _encode_content_chunk(
+        self, chunk: str | TextChunk | ThinkChunk, *, process_images: bool = True
+    ) -> tuple[list[int], None, None]: ...
     @overload
-    def _encode_content_chunk(self, chunk: ImageChunk | ImageURLChunk) -> tuple[list[int], np.ndarray, None]: ...
+    def _encode_content_chunk(
+        self, chunk: ImageChunk | ImageURLChunk, *, process_images: Literal[True] = True
+    ) -> tuple[list[int], np.ndarray, None]: ...
     @overload
-    def _encode_content_chunk(self, chunk: AudioChunk | AudioURLChunk) -> tuple[list[int], None, Audio]: ...
-    def _encode_content_chunk(self, chunk: str | ContentChunk) -> tuple[list[int], np.ndarray | None, Audio | None]:
+    def _encode_content_chunk(
+        self, chunk: ImageChunk | ImageURLChunk, *, process_images: Literal[False]
+    ) -> tuple[list[int], None, None]: ...
+    @overload
+    def _encode_content_chunk(
+        self, chunk: ImageChunk | ImageURLChunk, *, process_images: bool
+    ) -> tuple[list[int], np.ndarray | None, None]: ...
+    @overload
+    def _encode_content_chunk(
+        self, chunk: AudioChunk | AudioURLChunk, *, process_images: bool = True
+    ) -> tuple[list[int], None, Audio]: ...
+    def _encode_content_chunk(
+        self, chunk: str | ContentChunk, *, process_images: bool = True
+    ) -> tuple[list[int], np.ndarray | None, Audio | None]:
         if isinstance(chunk, str):
             return self.tokenizer.encode(chunk, bos=False, eos=False), None, None
         elif isinstance(chunk, TextChunk):
@@ -825,6 +897,8 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             return self.encode_think(chunk), None, None
         elif isinstance(chunk, (ImageChunk, ImageURLChunk)):
             assert self.image_encoder is not None, "Make sure to define a image encoder at init"
+            if not process_images:
+                return self.image_encoder.encode_tokens(content=chunk), None, None
             img_encoding = self.image_encoder(chunk)
 
             return img_encoding.tokens, img_encoding.image, None
@@ -851,14 +925,16 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         return content
 
     def _encode_content_chunks(
-        self, content: Sequence[ContentChunk]
+        self, content: Sequence[ContentChunk], *, process_images: bool = True
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         tokens: list[int] = []
         images: list[np.ndarray] = []
         audio: list[Audio] = []
 
         for chunk in content:
-            chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(chunk)
+            chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(
+                chunk=chunk, process_images=process_images
+            )
             tokens.extend(chunk_tokens)
             if maybe_image is not None:
                 images.append(maybe_image)
@@ -872,6 +948,8 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user content.
 
@@ -880,12 +958,15 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             is_last: Whether the message is the last one.
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             The encoded tokens and the images.
         """
         if isinstance(content, str):
-            return super().encode_user_content(content, is_last, system_prompt)
+            return super().encode_user_content(content, is_last, system_prompt, process_images=process_images)
 
         tokens: list[int] = []
         images: list[np.ndarray] = []
@@ -906,15 +987,22 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
                 assert not content_str, (
                     f"It is not possible that `content` is non-empty when chunk is of type {type(chunk)}."
                 )
-                chunk_tokens, maybe_image, chunk_audio = self._encode_content_chunk(chunk)
+                chunk_tokens, maybe_image, chunk_audio = self._encode_content_chunk(
+                    chunk=chunk, process_images=process_images
+                )
                 assert maybe_image is None, f"Unexpected image for audio chunk {type(chunk).__name__}."
                 audio.append(chunk_audio)
             elif isinstance(chunk, (ImageChunk, ImageURLChunk)):
-                chunk_tokens, chunk_image, maybe_audio = self._encode_content_chunk(chunk)
+                chunk_tokens, chunk_image, maybe_audio = self._encode_content_chunk(
+                    chunk=chunk, process_images=process_images
+                )
                 assert maybe_audio is None, f"Unexpected audio for image chunk {type(chunk).__name__}."
-                images.append(chunk_image)
+                if chunk_image is not None:
+                    images.append(chunk_image)
             else:
-                chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(chunk)
+                chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(
+                    chunk=chunk, process_images=process_images
+                )
                 assert maybe_image is None and maybe_audio is None, (
                     f"Unexpected image/audio for chunk {type(chunk).__name__}."
                 )
@@ -1021,6 +1109,8 @@ class InstructTokenizerV7(InstructTokenizerV3):
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user content.
 
@@ -1029,6 +1119,9 @@ class InstructTokenizerV7(InstructTokenizerV3):
             is_last: Whether the message is the last one.
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             The encoded tokens and the images.
@@ -1036,12 +1129,12 @@ class InstructTokenizerV7(InstructTokenizerV3):
         assert system_prompt is None, "in Tokenizer V7 we don't encode system prompts in user messages"
 
         if isinstance(content, str):
-            return super().encode_user_content(content, is_last, system_prompt)
+            return super().encode_user_content(content, is_last, system_prompt, process_images=process_images)
 
         if force_img_first:
             content = self._maybe_put_image_first(content)
 
-        tokens, images, audio = self._encode_content_chunks(content)
+        tokens, images, audio = self._encode_content_chunks(content, process_images=process_images)
         return tokens, images, audio
 
     def encode_user_message(
@@ -1053,6 +1146,8 @@ class InstructTokenizerV7(InstructTokenizerV3):
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -1064,6 +1159,9 @@ class InstructTokenizerV7(InstructTokenizerV3):
             system_prompt: Not used.
             force_img_first: Whether to force the image to be first.
             settings: Not used.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
 
         Returns:
             The encoded tokens and the list of images.
@@ -1078,6 +1176,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
             system_prompt=None,
             force_img_first=force_img_first,
             settings=settings,
+            process_images=process_images,
         )
 
         return tokens, images, audio
@@ -1229,7 +1328,11 @@ class InstructTokenizerV7(InstructTokenizerV3):
         )
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -1240,6 +1343,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Args:
             message: The message to encode.
             is_before_last_user_message: Not used.
+            process_images: Not used.
 
         Returns:
             The encoded tokens, images, and audios.
@@ -1435,13 +1539,21 @@ class InstructTokenizerV13(InstructTokenizerV11):
         return curr_tokens
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        process_images: bool = True,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
         Args:
             message: The message to encode.
             is_before_last_user_message: Not used.
+            process_images: Whether to decode and preprocess image pixels. When
+                `False`, only image marker tokens are returned and the image
+                list is empty.
+
         Returns:
             The encoded tokens, images, and audios.
         """
@@ -1452,7 +1564,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
             images: list[np.ndarray] = []
             audios: list[Audio] = []
         else:
-            content_tokens, images, audios = self._encode_content_chunks(message.content)
+            content_tokens, images, audios = self._encode_content_chunks(message.content, process_images=process_images)
 
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,
