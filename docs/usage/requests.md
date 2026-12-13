@@ -45,6 +45,38 @@ A conversation with a model is a sequence of messages. Each message can be a use
 
 Tools are functions that the model can call to get information to answer the user's question. See the [Tools](./tools.md) section for more information.
 
+### Validation modes
+
+When loading a [MistralTokenizer][mistral_common.tokens.tokenizers.mistral.MistralTokenizer] with `from_file` or `from_hf_hub`, you can select a [ValidationMode][mistral_common.protocol.instruct.validator.ValidationMode] via `mode=...` (defaults to `ValidationMode.test`).
+
+| Mode | `ChatCompletionRequest.model` | Last message role | Trailing tool calls / results | `"null"` tool call ID (`v3–v11`) | `FinetuningAssistantMessage.weight` |
+| --- | --- | --- | --- | --- | --- |
+| `serving` | Required (`None` raises `InvalidRequestException`) | Multi-message: cannot end with a non-prefix `assistant` message | Exact match required | Rejected | Not checked |
+| `finetuning` | Optional | Must be a non-prefix `assistant` message | Extra results rejected; unanswered calls allowed | Allowed on final `assistant` message | Checked (`0` or `1`) |
+| `test` *(default)* | Optional | Multi-message: cannot end with a non-prefix `assistant` message | `v1–v11`: not checked; `v13+`: extra results rejected (by ID), unanswered calls allowed | Rejected | Not checked |
+| `agnostic` | Optional | Not enforced | `v1–v11`: not checked; `v13+`: extra results rejected (by ID), unanswered calls allowed | Allowed on final `assistant` message | Checked (`0` or `1`) |
+
+Tokenizer versions `v1` and `v2` do not validate tool call IDs. For tokenizer version `v13` and later, empty or `"null"` tool call IDs are rejected in all modes, and tool call/result pairing is matched by ID.
+
+In production serving (`ValidationMode.serving`), always set `model` on the `ChatCompletionRequest`:
+
+```python
+from mistral_common.protocol.instruct.messages import UserMessage
+from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.validator import ValidationMode
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+
+tokenizer = MistralTokenizer.from_hf_hub(
+    "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+    mode=ValidationMode.serving,
+)
+request = ChatCompletionRequest(
+    model="mistral-small-2503",
+    messages=[UserMessage(content="Hello!")],
+)
+tokenized = tokenizer.encode_chat_completion(request)
+```
+
 ### Example
 
 Here is an example of a request where a user asks for the weather in Paris. The model is also given access to a `get_current_weather` tool to get the weather:

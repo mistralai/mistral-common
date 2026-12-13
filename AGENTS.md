@@ -134,6 +134,7 @@ mistral-common/
 ### Type Hints (Required)
 - Use Python's type hints extensively
 - Use modern (Python 3.11+) typing module types
+- Do NOT use `typing.cast`: fix the types instead (e.g. return `Self` from alternative constructors)
 
 ### Error Handling
 - Use custom exceptions from `mistral_common.exceptions`
