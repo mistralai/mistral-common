@@ -13,8 +13,9 @@ import pytest
 import mistral_common
 from mistral_common.protocol.instruct.request import ReasoningEffort
 from mistral_common.tokens.tokenizers.audio import AudioConfig, AudioSpectrogramConfig
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, Tokenizer, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, TokenizerVersion
 from mistral_common.tokens.tokenizers.image import ImageConfig
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.model_settings_builder import ModelSettingsBuilder, ReasoningEffortEnumBuilder
 from mistral_common.tokens.tokenizers.tekken import (
     SpecialTokenInfo,
@@ -56,7 +57,7 @@ def build_tekkenizer_v3(
     vocab: list[TokenInfo],
     image_config: ImageConfig,
     audio_config: AudioConfig,
-    model_settings_builder: ModelSettingsBuilder,
+    model_settings_builder: ModelSettingsBuilder | None,
     path: str | Path,
 ) -> Tekkenizer:
     return Tekkenizer(
@@ -147,7 +148,7 @@ def tekkenizer_v3() -> Tekkenizer:
         vocab=quick_vocab(extra_toks=[b"hello", b"world"]),
         image_config=ImageConfig(image_patch_size=16, max_image_size=1024),
         audio_config=audio_config(),
-        model_settings_builder=cast(ModelSettingsBuilder, None),
+        model_settings_builder=None,
         path="synthetic-v3.tekken.json",
     )
 
@@ -189,13 +190,13 @@ def test_is_tekken_rejects_directory_with_tekken_name(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("version", "model_settings_builder"),
     [
-        (TokenizerVersion.v3, cast(ModelSettingsBuilder, None)),
+        (TokenizerVersion.v3, None),
         (TokenizerVersion.v15, build_none_only_reasoning_effort_model_settings_builder()),
     ],
     ids=["legacy-v3", "modern-v15"],
 )
 def test_init_exposes_configured_values(
-    version: TokenizerVersion, model_settings_builder: ModelSettingsBuilder
+    version: TokenizerVersion, model_settings_builder: ModelSettingsBuilder | None
 ) -> None:
     tokenizer = Tekkenizer(
         vocab=quick_vocab(extra_toks=[b"hello", b"world"]),
@@ -262,7 +263,7 @@ def test_init_rejects_duplicate_special_tokens() -> None:
             vocab=quick_vocab(extra_toks=[b"hello", b"world"]),
             image_config=ImageConfig(image_patch_size=16, max_image_size=1024),
             audio_config=audio_config(),
-            model_settings_builder=cast(ModelSettingsBuilder, None),
+            model_settings_builder=None,
             path="synthetic-v3.tekken.json",
         )
 
@@ -804,7 +805,7 @@ def test_reload_mergeable_ranks_rejects_malformed_inputs(vocab: list[TokenInfo],
 
 def test_is_tekkenizer_distinguishes_tekken_from_other_tokenizers(tekkenizer: Tekkenizer) -> None:
     assert is_tekkenizer(tekkenizer)
-    assert not is_tekkenizer(cast(Tokenizer, object()))
+    assert not is_tekkenizer(MistralTokenizer.v1().instruct_tokenizer.tokenizer)
 
 
 @pytest.mark.parametrize(
