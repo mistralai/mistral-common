@@ -6,7 +6,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from mistral_common.exceptions import TokenizerException
+from mistral_common.exceptions import InvalidMessageStructureException, TokenizerException
 from mistral_common.protocol.instruct.messages import ChatMessage
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Tool
@@ -1024,14 +1024,14 @@ def test_encode_instruct(
         pytest.param(
             "audio",
             partial(build_system_then_audio_user_request, settings=None),
-            ValueError,
+            InvalidMessageStructureException,
             _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE,
             id="audio-shared-system-then-audio-user-rejected",
         ),
         pytest.param(
             "audio",
             partial(build_system_then_audio_url_user_request, settings=None),
-            ValueError,
+            InvalidMessageStructureException,
             _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE,
             id="audio-shared-system-then-audio-url-user-rejected",
         ),

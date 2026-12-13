@@ -619,7 +619,7 @@ class TestChunkPolicyAcrossVersions:
             UserMessage(content=[audio_content_chunk]),
         ]
         with pytest.raises(
-            ValueError,
+            InvalidMessageStructureException,
             match=(
                 r"Found system messages at indexes \[0\] and audio chunks in messages at indexes \[1\]\. This is "
                 r"not allowed prior to the tokenizer version 13\."
@@ -1516,8 +1516,8 @@ def test_leading_tool_wins_over_empty_assistant(
 @pytest.mark.parametrize(
     ("version", "expected_exception", "match"),
     [
-        (TokenizerVersion.v7, ValueError, _SYSTEM_AUDIO_BEFORE_V13),
-        (TokenizerVersion.v11, ValueError, _SYSTEM_AUDIO_BEFORE_V13),
+        (TokenizerVersion.v7, InvalidMessageStructureException, _SYSTEM_AUDIO_BEFORE_V13),
+        (TokenizerVersion.v11, InvalidMessageStructureException, _SYSTEM_AUDIO_BEFORE_V13),
         (TokenizerVersion.v13, InvalidAssistantMessageException, _NO_CONTENT_NOR_TOOL_CALLS),
         (TokenizerVersion.v15, InvalidAssistantMessageException, _NO_CONTENT_NOR_TOOL_CALLS),
     ],

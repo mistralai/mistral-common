@@ -21,6 +21,7 @@ from pydantic_extra_types.language_code import LanguageAlpha2
 
 from mistral_common.exceptions import (
     AudioDecodeException,
+    InvalidMessageStructureException,
     InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
@@ -471,7 +472,9 @@ def test_tokenize_audio_raise(tekkenizer: InstructTokenizerV7) -> None:
             UserMessage(content=[TextChunk(text="a"), DUMMY_AUDIO]),
         ],
     )
-    with pytest.raises(ValueError, match="System messages are not yet allowed when audio is present"):
+    with pytest.raises(
+        InvalidMessageStructureException, match="System messages are not yet allowed when audio is present"
+    ):
         tekkenizer.encode_instruct(request)
 
 

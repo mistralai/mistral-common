@@ -673,7 +673,7 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         if has_sp_and_audio:
             sp_indexes = [i for i, message in enumerate(messages) if _is_system(message=message)]
             audio_indexes = [i for i, message in enumerate(messages) if _has_audio(message=message)]
-            raise ValueError(
+            raise InvalidMessageStructureException(
                 f"Found system messages at indexes {sp_indexes} and audio chunks in messages at indexes {audio_indexes}"
                 ". This is not allowed prior to the tokenizer version 13."
             )

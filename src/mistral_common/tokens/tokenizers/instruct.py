@@ -5,6 +5,7 @@ from typing import Any, Generic, Sequence, overload
 import numpy as np
 
 from mistral_common.exceptions import (
+    InvalidMessageStructureException,
     InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
@@ -1213,11 +1214,11 @@ class InstructTokenizerV7(InstructTokenizerV3):
             messages: The messages to validate.
 
         Raises:
-            ValueError: If audio chunks are present alongside a system message.
+            InvalidMessageStructureException: If audio chunks are present alongside a system message.
         """
         if cls._has_audio(messages):
             if any(isinstance(message, SystemMessage) for message in messages):
-                raise ValueError("System messages are not yet allowed when audio is present")
+                raise InvalidMessageStructureException("System messages are not yet allowed when audio is present")
 
     @staticmethod
     def _has_audio(messages: list[UATS]) -> bool:

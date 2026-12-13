@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from mistral_common.exceptions import (
     AudioDecodeException,
+    InvalidMessageStructureException,
     InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
@@ -1237,14 +1238,14 @@ def test_encode_instruct(
         pytest.param(
             "with_audio",
             partial(build_system_then_audio_user_request, settings=None),
-            ValueError,
+            InvalidMessageStructureException,
             _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE,
             id="with-audio-shared-system-then-audio-user-rejected",
         ),
         pytest.param(
             "with_audio",
             partial(build_system_then_audio_url_user_request, settings=None),
-            ValueError,
+            InvalidMessageStructureException,
             _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE,
             id="with-audio-shared-system-then-audio-url-user-rejected",
         ),

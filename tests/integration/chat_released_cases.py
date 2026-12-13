@@ -361,14 +361,14 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         case_id="chat-v7-released-system-then-audio-user-rejected",
         recipe=SYSTEM_THEN_AUDIO_USER,
         configuration=PINNED_V7_AUDIO_TEST,
-        expected_exception=ValueError,
+        expected_exception=InvalidMessageStructureException,
         message_pattern=r"Found system messages at indexes .* and audio chunks in messages at indexes",
     ),
     PublicChatErrorCase(
         case_id="chat-v11-released-system-then-audio-user-rejected",
         recipe=SYSTEM_THEN_AUDIO_USER,
         configuration=PINNED_V11_IMAGE_TEST,
-        expected_exception=ValueError,
+        expected_exception=InvalidMessageStructureException,
         message_pattern=r"Found system messages at indexes .* and audio chunks in messages at indexes",
     ),
     PublicChatErrorCase(
