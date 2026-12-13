@@ -406,12 +406,13 @@ class InstructRequestNormalizer(
         # Add the last set of messages
         aggregated_messages.extend(self._aggregate_role(messages_to_aggregate, current_role, latest_call_ids))
 
-        # If the first message is not a user message, or we didn't aggregate
-        # anything (all system messages) for example, add an empty user message.
-        # An empty conversation stays empty so that the validator rejects it.
+        # If the first message is an assistant message (when system prompts are not
+        # kept in-band), or we didn't aggregate anything (all system messages),
+        # add an empty user message. An empty conversation or one starting with a
+        # tool message stays untouched so that the validator rejects it.
         if messages and (
             len(aggregated_messages) == 0
-            or (not self._system_prompt_in_begin and aggregated_messages[0].role != Roles.user)
+            or (not self._system_prompt_in_begin and aggregated_messages[0].role == Roles.assistant)
         ):
             aggregated_messages.insert(0, self._user_message_class(content=""))
 

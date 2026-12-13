@@ -1362,3 +1362,38 @@ class TestToolCallPairingFromFirstMessage:
             '[{"name": "get_weather", "arguments": {"city": "Paris"}, "id": "abcdef123"}]</s>'
             '[TOOL_RESULTS]{"content": 22, "call_id": "abcdef123"}[/TOOL_RESULTS][INST]Thanks[/INST]'
         )
+
+
+@pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+@pytest.mark.parametrize("mode", list(ValidationMode))
+@pytest.mark.parametrize(
+    "last_message", [UserMessage(content="foo"), AssistantMessage(content="foo")], ids=["user", "assistant"]
+)
+def test_starts_with_tool(
+    version: TokenizerVersion, mode: ValidationMode, last_message: UserMessage | AssistantMessage
+) -> None:
+    validator = get_validator(version=version, mode=mode)
+    with pytest.raises(
+        InvalidMessageStructureException, match=r"Conversation must start with a user message or system message"
+    ):
+        validator.validate_messages(
+            messages=[ToolMessage(content="foo", tool_call_id="123456789"), last_message],
+        )
+
+
+@pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+@pytest.mark.parametrize("mode", list(ValidationMode))
+def test_system_tool(version: TokenizerVersion, mode: ValidationMode) -> None:
+    validator = get_validator(version=version, mode=mode)
+    last_message: UserMessage | AssistantMessage = UserMessage(content="foo")
+    if mode == ValidationMode.finetuning:
+        # Fine-tuning checks the last message first, so end with the role it expects.
+        last_message = AssistantMessage(content="foo")
+    with pytest.raises(InvalidMessageStructureException, match=r"Unexpected role 'tool' after role 'system'"):
+        validator.validate_messages(
+            messages=[
+                SystemMessage(content="foo"),
+                ToolMessage(content="foo", tool_call_id="123456789"),
+                last_message,
+            ],
+        )

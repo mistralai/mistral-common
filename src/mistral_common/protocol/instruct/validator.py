@@ -489,13 +489,14 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         r"""Check the overall structure of the conversation.
 
         The conversation must have at least one message; a single message must
-        be a user or system message; and message order, last-message role, and
-        tool call/result pairing are all validated.
+        be a user or system message; the first message cannot be a tool
+        message; and message order, last-message role, and tool call/result
+        pairing are all validated.
 
         Raises:
             InvalidMessageStructureException: If the conversation is empty,
-            starts with a non-user/system message, or violates message order
-            or tool call pairing rules.
+            is a single non-user/system message, starts with a tool message,
+            or violates message order or tool call pairing rules.
         """
 
         if len(messages) == 0:
@@ -505,6 +506,9 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         if len(messages) == 1:
             if messages[0].role not in {Roles.user, Roles.system}:
                 raise InvalidMessageStructureException("Conversation must start with a user message or system message")
+        # A tool message answers an assistant tool call, so it cannot come first
+        elif messages[0].role == Roles.tool:
+            raise InvalidMessageStructureException("Conversation must start with a user message or system message")
 
         # Always check the last message if in fine-tuning mode
         if self._mode == ValidationMode.finetuning or len(messages) > 1:
