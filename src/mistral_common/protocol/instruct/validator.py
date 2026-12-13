@@ -366,6 +366,10 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             raise InvalidAssistantMessageException(
                 "Assistant message must have either content or tool_calls, but not both."
             )
+        if not message.content and not message.tool_calls:
+            raise InvalidAssistantMessageException(
+                "Assistant message must have either content or tool_calls, but not none."
+            )
 
         # If we have tool calls, validate them
         if message.tool_calls is not None:
@@ -382,7 +386,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         if message.prefix:
             if not is_last_message:
                 raise InvalidAssistantMessageException("Assistant message with prefix True must be last message")
-            # note : we already validate that assistant message has content 3 lines up.
+            # note: an assistant message with neither content nor tool_calls is rejected above.
 
     def _validate_tool_calls_followed_by_tool_messages(self, messages: list[UATS]) -> None:
         r"""Check that every tool call is followed by a matching tool message.

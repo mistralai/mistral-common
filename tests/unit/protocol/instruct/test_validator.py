@@ -802,13 +802,17 @@ class TestServingMessagePolicyAcrossVersions:
 
     @pytest.mark.parametrize("content,tool_calls", [("", None), (None, None), ("", []), (None, [])])
     @pytest.mark.parametrize("version", _V7_AND_LATER_VERSIONS, ids=lambda v: v.value)
-    def test_no_content_and_no_tool_calls_allowed_v7_and_later(
+    def test_no_content_and_no_tool_calls_rejected_v7_and_later(
         self, version: TokenizerVersion, content: str | None, tool_calls: list | None
     ) -> None:
-        # V5+ only enforces the XOR rule when content and tool calls are both set.
+        # V5+ allows content and tool calls together, but still rejects neither.
         validator = get_validator(version, ValidationMode.serving)
         message = AssistantMessage(role=Roles.assistant, content=content, tool_calls=tool_calls)
-        validator._validate_assistant_message(message)
+        with pytest.raises(
+            InvalidAssistantMessageException,
+            match=r"^Assistant message must have either content or tool_calls, but not none\.$",
+        ):
+            validator._validate_assistant_message(message)
 
     def test_no_content_and_tool_calls_OK(self, validator_serving: MistralRequestValidator) -> None:
         validator_serving._validate_assistant_message(
@@ -1397,3 +1401,35 @@ def test_system_tool(version: TokenizerVersion, mode: ValidationMode) -> None:
                 last_message,
             ],
         )
+
+
+_NO_CONTENT_NOR_TOOL_CALLS = r"^Assistant message must have either content or tool_calls, but not none\.$"
+
+
+@pytest.mark.parametrize("version", _V7_AND_LATER_VERSIONS, ids=lambda v: v.value)
+@pytest.mark.parametrize("mode", list(ValidationMode))
+@pytest.mark.parametrize(("content", "tool_calls"), [(None, None), ("", None), ([], None), (None, [])])
+def test_rejects_assistant_without_content_nor_tool_calls(
+    version: TokenizerVersion, mode: ValidationMode, content: str | list | None, tool_calls: list | None
+) -> None:
+    validator = get_validator(version, mode)
+    messages: _Messages = [
+        UserMessage(content="a"),
+        AssistantMessage(content=content, tool_calls=tool_calls),
+        UserMessage(content="b"),
+    ]
+    if mode == ValidationMode.finetuning:
+        messages.append(AssistantMessage(content="c"))
+    with pytest.raises(InvalidAssistantMessageException, match=_NO_CONTENT_NOR_TOOL_CALLS):
+        validator.validate_messages(messages)
+
+
+@pytest.mark.parametrize("version", _V7_AND_LATER_VERSIONS, ids=lambda v: v.value)
+@pytest.mark.parametrize("mode", [ValidationMode.test, ValidationMode.serving, ValidationMode.agnostic])
+def test_rejects_prefix_assistant_without_content_nor_tool_calls(
+    version: TokenizerVersion, mode: ValidationMode
+) -> None:
+    validator = get_validator(version, mode)
+    messages: _Messages = [UserMessage(content="a"), AssistantMessage(content=None, prefix=True)]
+    with pytest.raises(InvalidAssistantMessageException, match=_NO_CONTENT_NOR_TOOL_CALLS):
+        validator.validate_messages(messages)
