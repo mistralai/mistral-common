@@ -1224,7 +1224,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         return any(
             isinstance(message, UserMessage)
             and isinstance(message.content, list)
-            and any(isinstance(chunk, AudioChunk) for chunk in message.content)
+            and any(isinstance(chunk, (AudioChunk, AudioURLChunk)) for chunk in message.content)
             for message in messages
         )
 
