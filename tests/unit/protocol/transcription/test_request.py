@@ -3,6 +3,7 @@ import base64
 import numpy as np
 import pytest
 from openai.types.audio.transcription_create_params import TranscriptionCreateParamsBase
+from pydantic import ValidationError
 from pydantic_extra_types.language_code import LanguageAlpha2
 
 from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
@@ -97,3 +98,48 @@ def test_transcription_request_to_openai_rejects_invalid_audio_bytes() -> None:
 
     with pytest.raises(ValueError, match="Failed to detect audio format"):
         request.to_openai()
+
+
+@pytest.mark.parametrize(
+    "target_streaming_delay_ms",
+    [
+        pytest.param(-1, id="minus-one"),
+        pytest.param(-80, id="minus-one-token"),
+        pytest.param(-480, id="minus-default-delay"),
+        pytest.param(-1000, id="large-negative"),
+    ],
+)
+@pytest.mark.parametrize(
+    "streaming",
+    [StreamingMode.DISABLED, StreamingMode.OFFLINE, StreamingMode.ONLINE],
+)
+def test_transcription_request_rejects_negative_target_streaming_delay_ms(
+    streaming: StreamingMode, target_streaming_delay_ms: int
+) -> None:
+    with pytest.raises(ValidationError, match="greater_than_equal"):
+        TranscriptionRequest(
+            audio="",
+            language=None,
+            streaming=streaming,
+            target_streaming_delay_ms=target_streaming_delay_ms,
+        )
+
+
+@pytest.mark.parametrize(
+    "target_streaming_delay_ms",
+    [
+        pytest.param(None, id="none"),
+        pytest.param(0, id="zero"),
+        pytest.param(480, id="positive"),
+    ],
+)
+def test_transcription_request_accepts_non_negative_target_streaming_delay_ms(
+    target_streaming_delay_ms: int | None,
+) -> None:
+    request = TranscriptionRequest(
+        audio="",
+        language=None,
+        streaming=StreamingMode.ONLINE,
+        target_streaming_delay_ms=target_streaming_delay_ms,
+    )
+    assert request.target_streaming_delay_ms == target_streaming_delay_ms
