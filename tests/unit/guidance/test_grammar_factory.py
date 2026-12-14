@@ -817,15 +817,10 @@ def _generate_json_schema_cases(mistral_tokenizer: MistralTokenizer) -> list[Tes
 
     text = encode("Hello world!")
     invalid_person = swapped_person
-    # Independent oracle, derived from the tokenizer only: with tools plus a JSON schema,
-    # `auto` allows JSON or tool calls but not plain text. The base template rejects the
-    # text at its first token; the think templates accept the text tokens but require a
-    # call or JSON before EOS, so the EOS token is the rejected continuation.
-    text_boundary = 0 if tokenizer.version < TokenizerVersion.v13 else len(text) - 1
     with_tools: dict[str, tuple[list[int], dict[Mode, int | None], bool]] = {
         "json_schema_with_tools": (single_call, {"auto": None, "none": 0}, True),
         "json_schema_with_tools_json": (encode(valid_person), {"auto": None, "none": None}, True),
-        "json_schema_with_tools_text": (text, {"auto": text_boundary, "none": 0}, True),
+        "json_schema_with_tools_text": (text, {"auto": 0, "none": 0}, True),
         "json_schema_with_tools_invalid_json": (
             invalid_person,
             {"auto": swapped_boundary},
@@ -1356,7 +1351,7 @@ def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVe
 
 @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
 def test_json_schema_with_tools_think_grammar(version: TokenizerVersion) -> None:
-    r"""Think grammars keep text before a tool call, unless it starts like JSON (INFENG-3774)."""
+    r"""Think grammars allow thinking or whitespace before a tool call, but not text."""
     factory = _factory_for(version=version)
     grammar = _chat_grammar(
         factory=factory,
@@ -1370,14 +1365,47 @@ def test_json_schema_with_tools_think_grammar(version: TokenizerVersion) -> None
     def accepts(content: str | list[Any]) -> bool:
         return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
 
-    assert accepts(content=[TextChunk(text="Looking it up."), call])
-    assert accepts(content=[ThinkChunk(thinking="hmm"), TextChunk(text=" Looking it up."), call])
+    assert accepts(content=[ThinkChunk(thinking="hmm"), call])
+    assert accepts(content=[TextChunk(text="\n"), call])
+    assert not accepts(content=[TextChunk(text="Looking it up."), call])
+    assert not accepts(content=[ThinkChunk(thinking="hmm"), TextChunk(text=" Looking it up."), call])
     # Thinking before the JSON answer needs model settings support (v15+), as without tools.
     think_then_json = [ThinkChunk(thinking="hmm"), TextChunk(text='{"name": "John", "age": 30}')]
     assert accepts(content=think_then_json) == version.supports_model_settings
     assert not accepts(content=[TextChunk(text='{"name": "John"}'), call])
     assert not accepts(content=[TextChunk(text="[1]"), call])
     assert not accepts(content=[TextChunk(text="Hello world!")])
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize(
+    "response_format", [_strict_schema(schema={"type": "object"}), _JSON_OBJECT], ids=["json_schema", "json_object"]
+)
+def test_json_schema_with_tools_rejects_text_first_token(
+    version: TokenizerVersion, response_format: ResponseFormat
+) -> None:
+    r"""Text cannot start a JSON-or-tool-call reply, as it could only end with a call and never with EOS."""
+    factory = _factory_for(version=version)
+    tokenizer = _ALL_TOKENIZERS[version].instruct_tokenizer.tokenizer
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice="auto",
+        tools=[ToolProvider.make(name="get_weather")],
+        response_format=response_format,
+        parallel_tool_calls=True,
+    )
+
+    for text in ("Hello, how can I help?", "word " * 200):
+        matcher = llg.LLMatcher(tokenizer=factory.llg_tokenizer, grammar=grammar)
+        assert matcher.try_consume_tokens(tokenizer.encode(text, bos=False, eos=False)) == 0
+
+    matcher = llg.LLMatcher(tokenizer=factory.llg_tokenizer, grammar=grammar)
+    whitespace = tokenizer.encode(" \n", bos=False, eos=False)
+    assert matcher.try_consume_tokens(whitespace) == len(whitespace)
+    assert not matcher.is_accepting()
+    json_answer = tokenizer.encode('{"a": 1}', bos=False, eos=False)
+    assert matcher.try_consume_tokens(json_answer) == len(json_answer)
+    assert matcher.is_accepting()
 
 
 @pytest.mark.parametrize(

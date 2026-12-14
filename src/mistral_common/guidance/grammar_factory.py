@@ -423,8 +423,8 @@ class GrammarFactory:
                 unioned with tool call and text alternatives. If `None`, no JSON
                 section is added. With tools and a mode other than `none`, the
                 `required` branch is rendered so plain text cannot replace the JSON
-                answer; think templates still allow text that does not start
-                like JSON before a tool call.
+                answer; only whitespace or a thinking section may precede the tool
+                call.
             parallel_tool_calls: If `True`, the grammar allows one or more tool
                 calls in sequence; if `False`, exactly one.
             json_only: If `True`, generates only JSON schema grammar without
@@ -467,8 +467,8 @@ class GrammarFactory:
 
         json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema else None
         if json_schema_str is not None and tools and not json_only and mode == _GrammarMode.auto:
-            # Free text before a tool call would also match the JSON answer and defeat the schema,
-            # so the union with tools only allows JSON or tool calls.
+            # Free text would defeat the schema, and free text before a tool call leaves no way to end
+            # the reply but a call, so the union with tools only allows JSON or tool calls.
             mode = _GrammarMode.required
 
         fcall = _convert_tool_calls(
