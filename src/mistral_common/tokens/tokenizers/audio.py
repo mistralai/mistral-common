@@ -473,6 +473,7 @@ class AudioConfig:
         Raises:
             AssertionError: If not streaming, or no delay is set on either the
                 argument or the config.
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
         assert self.is_streaming, f"Can't call get_num_delay_tokens if {self.is_streaming=}."
         if transcription_delay_ms is None:
@@ -485,11 +486,19 @@ class AudioConfig:
         r"""Convert a transcription delay into an audio length in samples.
 
         Args:
-            transcription_delay_ms: The delay in milliseconds.
+            transcription_delay_ms: The delay in milliseconds. Must be finite and
+                non-negative.
 
         Returns:
             The corresponding number of audio samples at this config's sampling rate.
+
+        Raises:
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
+        if not math.isfinite(transcription_delay_ms) or transcription_delay_ms < 0:
+            raise ValueError(
+                f"transcription_delay_ms must be a non-negative finite number, got {transcription_delay_ms}."
+            )
         return int(transcription_delay_ms / 1000.0 * self.sampling_rate)
 
     @property
@@ -539,6 +548,7 @@ class AudioConfig:
         Raises:
             AssertionError: If not streaming, or no delay is set on either the
                 argument or the config.
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
         assert self.is_streaming, f"Can't call n_right_pad_tokens if {self.is_streaming=}."
         # we need to pad on the right to ensure the models transcribes
@@ -643,6 +653,8 @@ class AudioEncoder:
         Raises:
             AssertionError: If streaming and no delay is set on either the argument
                 or the audio config.
+            ValueError: If streaming and `transcription_delay_ms` is negative or
+                not finite.
         """
         if self.audio_config.chunk_length_s:
             next_multiple_of_chunk_frames = self.next_multiple_of_chunk_frames(audio_array.shape[-1], sampling_rate)
@@ -675,6 +687,7 @@ class AudioEncoder:
         Raises:
             AssertionError: If no delay is set on either the argument or the
                 audio config.
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
 
         left_pad, right_pad = self._get_streaming_pad(0, transcription_delay_ms)
