@@ -1115,8 +1115,26 @@ def test_convert_tool_calls(
         parallel_tool_calls=parallel_tool_calls,
         get_special_token_id=_stub_get_special_token_id,
         force_tool_names=force_tool_names,
+        allow_call_id=False,
     )
     assert result == expected
+
+
+@pytest.mark.parametrize("allow_call_id", [False, True])
+def test_convert_tool_calls_allow_call_id(allow_call_id: bool) -> None:
+    result = _convert_tool_calls(
+        tools=[ToolProvider.make(name="get_weather")],
+        mode=_GrammarMode.required,
+        parallel_tool_calls=False,
+        get_special_token_id=_stub_get_special_token_id,
+        force_tool_names=True,
+        allow_call_id=allow_call_id,
+    )
+    call_id = "(<[[CALL_ID]]> /[a-zA-Z0-9]{9}/)? " if allow_call_id else ""
+    assert (
+        result
+        == f'<[[TOOL_CALLS]]> SAFE_WS? "get_weather" {call_id}<[[ARGS]]> SAFE_WS? %json {{"type": "object"}} SAFE_WS?'
+    )
 
 
 def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
@@ -1127,6 +1145,7 @@ def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
             parallel_tool_calls=False,
             get_special_token_id=_stub_get_special_token_id,
             force_tool_names=True,
+            allow_call_id=False,
         )
 
 
@@ -1314,6 +1333,44 @@ def test_named_tool_choice_grammar(version: TokenizerVersion, strict: bool, para
     assert accepts(content=[TextChunk(text="before"), named_call]) == (version >= TokenizerVersion.v13)
     if version >= TokenizerVersion.v13:
         assert accepts(content=[ThinkChunk(thinking="reasoning"), TextChunk(text="before"), named_call])
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("tool_choice", [ToolChoiceEnum.auto, ToolChoiceEnum.required])
+def test_grammar_accepts_tool_calls_encoded_by_tokenizer(
+    version: TokenizerVersion, strict: bool, tool_choice: ToolChoiceEnum
+) -> None:
+    r"""The grammar accepts tool calls as the instruct tokenizer encodes them.
+
+    v11 encodes a call ID as `name[CALL_ID]id[ARGS]`, and a call without an ID as `name[ARGS]`; later versions
+    drop the ID.
+    """
+    factory = _factory_for(version=version)
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice=tool_choice,
+        tools=[ToolProvider.make(name="get_weather", strict=strict)],
+        response_format=ResponseFormat(),
+        parallel_tool_calls=True,
+    )
+
+    def accepts(tool_calls: list[ToolCall]) -> bool:
+        tokens = _instruct(mistral_tokenizer=_ALL_TOKENIZERS[version]).encode_assistant_message(
+            AssistantMessage(tool_calls=tool_calls), is_before_last_user_message=False
+        )
+        matcher = llg.LLMatcher(tokenizer=factory.llg_tokenizer, grammar=grammar)
+        return all(matcher.consume_token(token) for token in tokens) and matcher.is_stopped()
+
+    with_id = ToolCall(id="abcDEF123", function=FunctionCall(name="get_weather", arguments="{}"))
+    other_id = ToolCall(id="XYZ987abc", function=FunctionCall(name="get_weather", arguments="{}"))
+    assert accepts(tool_calls=[with_id])
+    assert accepts(tool_calls=[with_id, other_id])
+    if version == TokenizerVersion.v11:
+        # v13+ requires call IDs in assistant messages
+        assert accepts(tool_calls=[_tool_call(name="get_weather", arguments="{}")])
+        # IDs that are not 9 alphanumeric characters are rejected
+        assert not accepts(tool_calls=[ToolCall(id="abc", function=FunctionCall(name="get_weather", arguments="{}"))])
 
 
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
