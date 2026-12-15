@@ -808,9 +808,9 @@ class AudioEncoder:
         Returns:
             Number of audio tokens (includes +1 for END_OUTPUT_AUDIO).
         """
-        return (
-            math.ceil((audio_length / self.audio_config.sampling_rate) * self.audio_config.frame_rate) + 1
-        )  # +1 for eoa (END_OUTPUT_AUDIO)
+        # Converting to seconds first can round an exact frame count just above the integer.
+        frames = audio_length * self.audio_config.frame_rate / self.audio_config.sampling_rate
+        return math.ceil(frames) + 1  # END_OUTPUT_AUDIO
 
     def encode_audio_for_speech_request(self, audio: Audio | None, voice: str | None) -> AudioEncoding:
         r"""Encode audio or voice preset into an AudioEncoding for speech synthesis.
