@@ -92,25 +92,33 @@ def mel_filter_bank(
         sampling_rate: The sampling rate of the audio signal.
 
     Returns:
-        A filter bank matrix of shape (`num_mel_bins`, `num_frequency_bins`)
+        A filter bank matrix of shape (`num_frequency_bins`, `num_mel_bins`)
         that can be used to project frequency bin energies onto Mel bins.
 
     Raises:
-        ValueError: If `num_frequency_bins` < 2, `min_frequency` > `max_frequency`,
+        ValueError: If `num_frequency_bins` < 2, `min_frequency` >= `max_frequency`,
+            the range cannot produce distinct finite filter breakpoints,
             or at least one mel filter ends up all zero (`num_mel_bins` too
             high or `num_frequency_bins` too low).
     """
     if num_frequency_bins < 2:
         raise ValueError(f"Require num_frequency_bins: {num_frequency_bins} >= 2")
 
-    if min_frequency > max_frequency:
-        raise ValueError(f"Require min_frequency: {min_frequency} <= max_frequency: {max_frequency}")
+    if min_frequency >= max_frequency:
+        raise ValueError(f"Require min_frequency: {min_frequency} < max_frequency: {max_frequency}")
 
     # center points of the triangular mel filters
     mel_min = hertz_to_mel(min_frequency)
     mel_max = hertz_to_mel(max_frequency)
     mel_freqs = np.linspace(mel_min, mel_max, num_mel_bins + 2)
     filter_freqs = mel_to_hertz(mel_freqs)
+
+    # Distinct input bounds can round to the same filter breakpoints after conversion.
+    filter_steps = np.diff(filter_freqs)
+    if not (np.isfinite(filter_steps) & (filter_steps > 0)).all():
+        raise ValueError(
+            "Mel filter bank requires distinct finite breakpoints. Widen the frequency range or reduce num_mel_bins."
+        )
 
     # frequencies of FFT bins in Hz
     fft_freqs = np.linspace(0, sampling_rate // 2, num_frequency_bins)
