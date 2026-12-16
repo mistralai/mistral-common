@@ -172,7 +172,17 @@ def _json_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec:
     r"""Resolve JSON response settings and any compatible tool-call union."""
     tools = request.tools or None
     choice = request.tool_choice
-    if tools is not None and choice not in (ToolChoiceEnum.none, ToolChoiceEnum.auto):
+    if tools is None:
+        match choice:
+            case ToolChoiceEnum.auto | ToolChoiceEnum.none:
+                pass
+            case ToolChoiceEnum.any | ToolChoiceEnum.required:
+                raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
+            case NamedToolChoice():
+                raise InvalidRequestException("No tools provided for named tool choice.")
+            case _ as unreachable:
+                assert_never(unreachable)
+    elif choice not in (ToolChoiceEnum.none, ToolChoiceEnum.auto):
         raise InvalidRequestException(
             f"`{request.response_format.type}` response type with tools is only compatible with `tool_choice: auto`"
         )
