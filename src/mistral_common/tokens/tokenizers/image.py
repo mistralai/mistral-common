@@ -223,8 +223,9 @@ def normalize(
 def transform_image(image: Image.Image, new_size: tuple[int, int]) -> np.ndarray:
     r"""Resize and normalize an image for the model.
 
-    Converts to RGB (transparent backgrounds become white), resizes with cubic
-    interpolation, then normalizes with the dataset statistics.
+    Converts to RGB (transparent backgrounds become white), resizes with area
+    interpolation (`cv2.INTER_AREA`), then normalizes with the dataset
+    statistics.
 
     Args:
         image: PIL image to transform.
@@ -238,7 +239,7 @@ def transform_image(image: Image.Image, new_size: tuple[int, int]) -> np.ndarray
     """
     assert_opencv_installed()
 
-    np_image = cv2.resize(np.array(_convert_to_rgb(image), dtype=np.float32), new_size, interpolation=cv2.INTER_CUBIC)
+    np_image = cv2.resize(np.array(_convert_to_rgb(image), dtype=np.float32), new_size, interpolation=cv2.INTER_AREA)
     return normalize(np_image, DATASET_MEAN, DATASET_STD)
 
 
