@@ -56,7 +56,8 @@ from mistral_common.protocol.instruct.validator import (
     ValidationMode,
     get_validator,
 )
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, TokenizerVersion
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.fixtures.audio import get_dummy_audio_chunk, get_dummy_audio_url_chunk
 from tests.fixtures.chunks import get_content_chunks
 from tests.integration.chat_recipes import build_tool_call_messages, build_user_content_request
@@ -1276,3 +1277,88 @@ def test_get_validator_version_mapping(version: TokenizerVersion, expected_class
 def test_get_validator_mode_passed_correctly(mode: ValidationMode) -> None:
     validator = get_validator(TokenizerVersion.v2, mode)
     assert validator._mode == validator.mode == mode
+
+
+_PAIRING_TOOL_CALL = ToolCall(id="abcdef123", function=FunctionCall(name="get_weather", arguments='{"city": "Paris"}'))
+_PAIRING_TOOL_RESULT = ToolMessage(content="22", tool_call_id="abcdef123")
+_PAIRING_USER = UserMessage(content="Thanks")
+# Serving and test conversations end with a user message, finetuning and agnostic ones with an assistant answer.
+_PAIRING_NEXT_MESSAGE: dict[ValidationMode, ChatMessage] = {
+    ValidationMode.test: _PAIRING_USER,
+    ValidationMode.serving: _PAIRING_USER,
+    ValidationMode.finetuning: AssistantMessage(content="It is 22 degrees in Paris."),
+    ValidationMode.agnostic: AssistantMessage(content="It is 22 degrees in Paris."),
+}
+_PAIRING_PREFIXES = pytest.mark.parametrize(
+    "prefix", [[], [UserMessage(content="Hi")]], ids=["leading_assistant", "after_user"]
+)
+
+
+class TestToolCallPairingFromFirstMessage:
+    r"""Tool calls and results pair the same way in first position as after a user message."""
+
+    @_PAIRING_PREFIXES
+    @pytest.mark.parametrize("mode", list(_PAIRING_NEXT_MESSAGE))
+    def test_tool_call_followed_by_its_result_is_accepted(
+        self, version: TokenizerVersion, mode: ValidationMode, prefix: list[ChatMessage]
+    ) -> None:
+        messages = [
+            *prefix,
+            AssistantMessage(tool_calls=[_PAIRING_TOOL_CALL]),
+            _PAIRING_TOOL_RESULT,
+            _PAIRING_NEXT_MESSAGE[mode],
+        ]
+
+        get_validator(version, mode).validate_messages(messages)
+
+    @_PAIRING_PREFIXES
+    @pytest.mark.parametrize("mode", [ValidationMode.serving, ValidationMode.finetuning, ValidationMode.agnostic])
+    def test_tool_call_without_result_is_rejected(
+        self, version: TokenizerVersion, mode: ValidationMode, prefix: list[ChatMessage]
+    ) -> None:
+        messages = [*prefix, AssistantMessage(tool_calls=[_PAIRING_TOOL_CALL]), _PAIRING_NEXT_MESSAGE[mode]]
+
+        with pytest.raises(
+            InvalidMessageStructureException, match=r"Not the same number of function calls and responses"
+        ):
+            get_validator(version, mode).validate_messages(messages)
+
+    @pytest.mark.parametrize(
+        ("version", "mode"),
+        [
+            *[(version, ValidationMode.serving) for version in _ALL_VERSIONS],
+            *[(version, ValidationMode.test) for version in _POST_V13_VERSIONS],
+            *[
+                (version, mode)
+                for version in _ALL_VERSIONS
+                for mode in [ValidationMode.finetuning, ValidationMode.agnostic]
+            ],
+        ],
+        ids=lambda param: param.value,
+    )
+    def test_leading_tool_result_without_call_is_rejected(
+        self, version: TokenizerVersion, mode: ValidationMode
+    ) -> None:
+        # Only the exception type is checked: the exact message depends on which structure check runs first.
+        with pytest.raises(InvalidMessageStructureException):
+            get_validator(version, mode).validate_messages([_PAIRING_TOOL_RESULT, _PAIRING_NEXT_MESSAGE[mode]])
+
+    @pytest.mark.parametrize("tokenizer_file", ["tekken_240718.json", "tekken_240911.json"])
+    def test_leading_assistant_tool_call_encodes_in_serving(self, tokenizer_file: str) -> None:
+        tokenizer = MistralTokenizer.from_file(
+            MistralTokenizer._data_path() / tokenizer_file, mode=ValidationMode.serving
+        )
+        messages: list[ChatMessage] = [
+            AssistantMessage(tool_calls=[_PAIRING_TOOL_CALL]),
+            _PAIRING_TOOL_RESULT,
+            _PAIRING_USER,
+        ]
+        request = ChatCompletionRequest(messages=messages, model="test")
+
+        tokens = tokenizer.encode_chat_completion(request).tokens
+
+        assert tokenizer.decode(tokens, special_token_policy=SpecialTokenPolicy.KEEP) == (
+            "<s>[INST][/INST][TOOL_CALLS]"
+            '[{"name": "get_weather", "arguments": {"city": "Paris"}, "id": "abcdef123"}]</s>'
+            '[TOOL_RESULTS]{"content": 22, "call_id": "abcdef123"}[/TOOL_RESULTS][INST]Thanks[/INST]'
+        )

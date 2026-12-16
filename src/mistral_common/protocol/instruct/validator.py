@@ -396,13 +396,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             InvalidMessageStructureException: If tool calls and tool messages
                 do not match up per the active mode's rule.
         """
-        prev_role = None
         expected_tool_messages = 0
         for message in messages:
-            if prev_role is None:
-                prev_role = message.role
-                continue
-
             if message.role == Roles.tool:
                 expected_tool_messages -= 1
             elif message.role == Roles.assistant:
@@ -414,8 +409,6 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                 if message.tool_calls is not None:
                     # Validate that the number of function calls and responses are the same
                     expected_tool_messages = len(message.tool_calls)
-
-            prev_role = message.role
 
         if expected_tool_messages != 0 and self._mode == ValidationMode.serving:
             raise InvalidMessageStructureException("Not the same number of function calls and responses")
@@ -718,14 +711,9 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
                 do not pair up by ID per the active mode's rule, or IDs are
                 duplicated or unexpected.
         """
-        prev_role = None
         expected_tool_ids: set[str] = set()
         observed_tool_ids: set[str] = set()
         for message in messages:
-            if prev_role is None:
-                prev_role = message.role
-                continue
-
             if message.role == Roles.tool:
                 tool_call_id = message.tool_call_id
                 if tool_call_id in observed_tool_ids:
@@ -748,8 +736,6 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
                         if tool_call.id in expected_tool_ids:
                             raise InvalidMessageStructureException("Duplicate tool call id in assistant message")
                         expected_tool_ids.add(tool_call.id)
-
-            prev_role = message.role
 
         if len(expected_tool_ids) != len(observed_tool_ids) and self._mode == ValidationMode.serving:
             raise InvalidMessageStructureException("Not the same number of function calls and responses")
