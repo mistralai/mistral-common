@@ -64,6 +64,7 @@ In production serving (`ValidationMode.serving`), always set `model` on the `Cha
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.validator import ValidationMode
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 tokenizer = MistralTokenizer.from_hf_hub(
@@ -74,7 +75,7 @@ request = ChatCompletionRequest(
     model="mistral-small-2503",
     messages=[UserMessage(content="Hello!")],
 )
-tokenized = tokenizer.encode_chat_completion(request)
+tokenized = tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 ```
 
 ### Example
@@ -85,6 +86,7 @@ Here is an example of a request where a user asks for the weather in Paris. The 
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.tool_calls import Function, Tool
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 request = ChatCompletionRequest(
@@ -117,7 +119,7 @@ request = ChatCompletionRequest(
 )
 
 tokenizer = MistralTokenizer.v3()
-tokenizer.encode_chat_completion(request)
+tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 ```
 
 ## FIM

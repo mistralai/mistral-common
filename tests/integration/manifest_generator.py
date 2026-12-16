@@ -23,7 +23,7 @@ import numpy as np
 
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.protocol.transcription.request import TranscriptionRequest
-from mistral_common.tokens.tokenizers.base import Tokenized
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.chat_cases import PublicChatSuccessCase
 from tests.integration.chat_registry import ALL_SUCCESS_CASES as CHAT_SUCCESS_CASES
@@ -49,7 +49,10 @@ def _encode(
     elif isinstance(request, SpeechRequest):
         tokenized = tokenizer.encode_speech_request(request)
     else:
-        tokenized = tokenizer.encode_chat_completion(request)
+        tokenized = tokenizer.encode_chat_completion(
+            request=request,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
     return tokenized, decode_keep(tokenizer=tokenizer, tokenized=tokenized)
 
 

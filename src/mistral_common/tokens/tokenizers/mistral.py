@@ -28,6 +28,7 @@ from mistral_common.tokens.tokenizers.base import (
     InstructRequest,
     InstructRequestType,
     InstructTokenizer,
+    MediaEncodingPolicy,
     SpecialTokenPolicy,
     SpecialTokens,
     TokenizedType,
@@ -382,7 +383,11 @@ class MistralTokenizer(
         raise TokenizerException(f"Unrecognized tokenizer filename: {tokenizer_filename}")
 
     def encode_chat_completion(
-        self, request: ChatCompletionRequest[UATS], max_model_input_len: int | None = None
+        self,
+        request: ChatCompletionRequest[UATS],
+        max_model_input_len: int | None = None,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> TokenizedType:
         r"""Encode a chat completion request into tokens.
 
@@ -399,18 +404,25 @@ class MistralTokenizer(
                 accepts. Used only when `request.truncate_for_context_length` is `True` to
                 truncate the conversation from the start. If `None`, no truncation
                 is applied.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized request (tokens, message boundaries, etc.), specific to
             the tokenizer version.
 
         Raises:
+            ValueError: If `media_encoding_policy` is not a valid
+                [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy].
             TokenizerException: If `request.truncate_for_context_length` is `True` but
                 `max_model_input_len` is `None`.
             MistralCommonException: If request validation fails under `self.mode`
                 (see
                 [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]).
         """
+        media_encoding_policy = MediaEncodingPolicy.validate(media_encoding_policy)
+
         if max_model_input_len is not None:
             warn_once(
                 key="MistralTokenizer.encode_chat_completion.max_model_input_len",
@@ -439,7 +451,10 @@ class MistralTokenizer(
         if request.truncate_for_context_length:
             instruct_request.truncate_at_max_tokens = max_model_input_len
 
-        return self.instruct_tokenizer.encode_instruct(instruct_request)
+        return self.instruct_tokenizer.encode_instruct(
+            instruct_request,
+            media_encoding_policy=media_encoding_policy,
+        )
 
     def encode_transcription(self, request: TranscriptionRequest) -> TokenizedType:
         r"""Encode a transcription request into tokens.

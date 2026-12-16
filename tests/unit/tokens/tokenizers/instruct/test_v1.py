@@ -9,7 +9,7 @@ from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.instruct.messages import ChatMessage
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Tool
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, Tokenized
+from mistral_common.tokens.tokenizers.base import InstructTokenizer, MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_assistant_tool_calls_request,
@@ -117,7 +117,9 @@ def test_encode_instruct(
     expected_text: str,
 ) -> None:
     r"""Preserve the complete v1 instruct encoding for each request shape."""
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -176,4 +178,4 @@ def test_encode_instruct_rejected(
     request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=request)
+        tokenizer.encode_instruct(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)

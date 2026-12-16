@@ -17,7 +17,12 @@ from mistral_common.tokens.tokenizers.audio import (
     AudioSpectrogramConfig,
     SpecialAudioIDs,
 )
-from mistral_common.tokens.tokenizers.base import SpecialTokens, Tokenized, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import (
+    MediaEncodingPolicy,
+    SpecialTokens,
+    Tokenized,
+    TokenizerVersion,
+)
 from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD, ImageConfig, ImageEncoder, SpecialImageIDs
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV11
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
@@ -922,7 +927,9 @@ def test_encode_instruct(
 ) -> None:
     r"""Preserve complete v11 instruct encodings for each configuration and request."""
     tokenizer: InstructTokenizerV11 = request.getfixturevalue(argname=f"{config}_tokenizer")
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -1049,4 +1056,4 @@ def test_encode_instruct_rejected(
     instruct_request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=instruct_request)
+        tokenizer.encode_instruct(request=instruct_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)

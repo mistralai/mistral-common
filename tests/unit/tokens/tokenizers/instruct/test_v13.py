@@ -7,14 +7,23 @@ import numpy as np
 import pytest
 
 from mistral_common.exceptions import TokenizerException
-from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
+from mistral_common.protocol.instruct.chunk import (
+    AudioURL,
+    AudioURLChunk,
+    ContentChunk,
+    ImageURL,
+    ImageURLChunk,
+    TextChunk,
+    ThinkChunk,
+)
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
     ToolMessage,
+    UserMessage,
 )
 from mistral_common.protocol.instruct.request import InstructRequest
-from mistral_common.protocol.instruct.tool_calls import Tool
+from mistral_common.protocol.instruct.tool_calls import FunctionCall, Tool, ToolCall
 from mistral_common.tokens.tokenizers.audio import (
     Audio,
     AudioConfig,
@@ -22,7 +31,12 @@ from mistral_common.tokens.tokenizers.audio import (
     AudioSpectrogramConfig,
     SpecialAudioIDs,
 )
-from mistral_common.tokens.tokenizers.base import SpecialTokens, Tokenized, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import (
+    MediaEncodingPolicy,
+    SpecialTokens,
+    Tokenized,
+    TokenizerVersion,
+)
 from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD, ImageConfig, ImageEncoder, SpecialImageIDs
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
@@ -1090,7 +1104,9 @@ def test_encode_instruct(
 ) -> None:
     r"""Preserve complete v13 instruct encodings for each configuration and request."""
     tokenizer: InstructTokenizerV13 = request.getfixturevalue(argname=f"{config}_tokenizer")
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -1203,7 +1219,7 @@ def test_encode_instruct_rejected(
     instruct_request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=instruct_request)
+        tokenizer.encode_instruct(request=instruct_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
 @pytest.mark.parametrize(argnames="prefix", argvalues=[False, True], ids=["final", "prefix"])
@@ -1265,8 +1281,86 @@ def test_encode_tool_message_image_ordering(
 ) -> None:
     r"""Place a single trailing image before leading text chunks in tool messages."""
     message = ToolMessage(content=content_factory(), tool_call_id="call12345")
-    tokens, images, audios = image_tokenizer.encode_tool_message(message=message, is_before_last_user_message=False)
+    tokens, images, audios = image_tokenizer.encode_tool_message(
+        message=message,
+        is_before_last_user_message=False,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
 
     assert len(images) == expected_num_images
     assert audios == []
     assert decode_keep(tokenizer=image_tokenizer, tokenized=Tokenized(tokens=tokens)) == expected_text
+
+
+def test_v13_tool_message_image_placeholder_skips_encoder(
+    image_tokenizer: InstructTokenizerV13,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r"""Emit a single `[IMG]` token in a v13 tool result without invoking `ImageEncoder`."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[
+            UserMessage(content="a"),
+            AssistantMessage(tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="f", arguments="{}"))]),
+            ToolMessage(
+                name="f",
+                tool_call_id="123456789",
+                content=[
+                    TextChunk(text="b"),
+                    ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/tool.png")),
+                ],
+            ),
+        ]
+    )
+
+    def _forbid_image_encode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("ImageEncoder must not be invoked under MediaEncodingPolicy.PLACEHOLDER")
+
+    monkeypatch.setattr(ImageEncoder, "__call__", _forbid_image_encode)
+
+    tokenized = image_tokenizer.encode_instruct(
+        request=instruct_request,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    assert tokenized.images == []
+    assert tokenized.audios == []
+    assert decode_keep(tokenizer=image_tokenizer, tokenized=tokenized) == (
+        "<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS][IMG]b[/TOOL_RESULTS]"
+    )
+
+
+def test_v13_tool_message_audio_placeholder_skips_encoder(
+    audio_tokenizer: InstructTokenizerV13,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r"""Emit a single `[AUDIO]` token in a v13 tool result without invoking `AudioEncoder`."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[
+            UserMessage(content="a"),
+            AssistantMessage(tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="f", arguments="{}"))]),
+            ToolMessage(
+                name="f",
+                tool_call_id="123456789",
+                content=[
+                    TextChunk(text="b"),
+                    AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/tool.wav")),
+                ],
+            ),
+        ]
+    )
+
+    def _forbid_audio_encode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("AudioEncoder must not be invoked under MediaEncodingPolicy.PLACEHOLDER")
+
+    monkeypatch.setattr(AudioEncoder, "__call__", _forbid_audio_encode)
+
+    tokenized = audio_tokenizer.encode_instruct(
+        request=instruct_request,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    assert tokenized.images == []
+    assert tokenized.audios == []
+    assert decode_keep(tokenizer=audio_tokenizer, tokenized=tokenized) == (
+        "<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS]b[AUDIO][/TOOL_RESULTS]"
+    )

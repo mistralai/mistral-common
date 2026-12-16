@@ -9,6 +9,7 @@ import mistral_common.deprecation
 from mistral_common.deprecation import deprecated_import, warn_once
 from mistral_common.protocol.instruct.messages import AssistantMessage, ChatMessage, UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest, InstructRequest
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 _TRUNCATION_REMOVAL = "is deprecated and will be removed in 2.0.0. Truncate the conversation before encoding instead."
@@ -160,12 +161,19 @@ def test_truncate_at_max_tokens_warns(build: Callable[[], Any]) -> None:
 
 def test_encode_chat_completion_max_model_input_len_warns_once_per_deprecated_name() -> None:
     tokenizer = MistralTokenizer.v7()
-    full = tokenizer.encode_chat_completion(ChatCompletionRequest(messages=_MESSAGES))
+    full = tokenizer.encode_chat_completion(
+        request=ChatCompletionRequest(messages=_MESSAGES),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
     budget = len(full.tokens) - 10
 
     def encode() -> Any:
         request = ChatCompletionRequest(messages=_MESSAGES, truncate_for_context_length=True)
-        return tokenizer.encode_chat_completion(request, max_model_input_len=budget)
+        return tokenizer.encode_chat_completion(
+            request=request,
+            max_model_input_len=budget,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
 
     # One warning per deprecated name: building the InstructRequest internally does not warn.
     assert _record_deprecation_warnings(encode) == [_CHAT_FIELD_WARNING, _ENCODE_ARG_WARNING]
@@ -186,7 +194,14 @@ def test_no_truncation_warning_without_deprecated_arguments() -> None:
         round_trip = ChatCompletionRequest.from_openai(**request.to_openai())
         ChatCompletionRequest.from_openai(_OPENAI_MESSAGES)
         InstructRequest(messages=_MESSAGES)
-        tokenizer.encode_chat_completion(round_trip)
-        tokenizer.encode_chat_completion(request, max_model_input_len=None)
+        tokenizer.encode_chat_completion(
+            request=round_trip,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
+        tokenizer.encode_chat_completion(
+            request=request,
+            max_model_input_len=None,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
 
     assert _record_deprecation_warnings(use_defaults) == []

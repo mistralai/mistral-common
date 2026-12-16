@@ -149,6 +149,41 @@ class SpecialTokenPolicy(StrEnum):
             raise ValueError(f"Invalid `special_token_policy` {policy!r}. Expected one of: {valid}.") from e
 
 
+class MediaEncodingPolicy(StrEnum):
+    r"""How to encode multimodal (image and audio) content chunks.
+
+    Attributes:
+        TOKENIZED: Load, decode, and encode media into expanded multimodal tokens
+            and populate `images`/`audios` on the returned `Tokenized` object.
+        PLACEHOLDER: Skip all media I/O and decoding, emit a single `[IMG]` or
+            `[AUDIO]` placeholder token per media chunk, and return empty
+            `images` and `audios` lists.
+    """
+
+    TOKENIZED = auto()
+    PLACEHOLDER = auto()
+
+    @classmethod
+    def validate(cls, policy: "MediaEncodingPolicy | str") -> "MediaEncodingPolicy":
+        r"""Validate and coerce a media encoding policy to a `MediaEncodingPolicy`.
+
+        Args:
+            policy: The policy to validate, either a `MediaEncodingPolicy` or one
+                of its string values ("tokenized", "placeholder").
+
+        Returns:
+            The validated `MediaEncodingPolicy`.
+
+        Raises:
+            ValueError: If `policy` is not a valid media encoding policy.
+        """
+        try:
+            return cls(policy)
+        except ValueError as e:
+            valid = ", ".join(repr(p.value) for p in cls)
+            raise ValueError(f"Invalid `media_encoding_policy` {policy!r}. Expected one of: {valid}.") from e
+
+
 class TokenizerVersion(StrEnum):
     r"""Enum of tokenizer versions, ordered and comparable.
 
@@ -439,11 +474,19 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         """
 
     @abstractmethod
-    def encode_instruct(self, request: InstructRequestType) -> TokenizedType:
+    def encode_instruct(
+        self,
+        request: InstructRequestType,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> TokenizedType:
         r"""Encode an instruct request into a Tokenized object.
 
         Args:
             request: The instruct request to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized instruct request.
@@ -516,6 +559,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -531,6 +576,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
             force_img_first: If `True`, image tokens are placed before text
                 tokens within the message.
             settings: The model settings to encode into the token stream.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the
@@ -539,11 +587,19 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         ...
 
     @abstractmethod
-    def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
+    def encode_system_message(
+        self,
+        message: SystemMessage,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message.
 
         Args:
             message: The system message to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, audios): the encoded token IDs and the loaded
@@ -558,6 +614,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode user content.
 
@@ -569,6 +627,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
                 on the tokenizer version.
             force_img_first: If `True`, image tokens are placed before text
                 tokens.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the

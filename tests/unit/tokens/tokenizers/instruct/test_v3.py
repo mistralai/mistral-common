@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from mistral_common.exceptions import TokenizerException
-from mistral_common.protocol.instruct.chunk import ContentChunk, ImageChunk, TextChunk
+from mistral_common.protocol.instruct.chunk import ContentChunk, ImageChunk, ImageURL, ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
@@ -18,8 +18,8 @@ from mistral_common.protocol.instruct.messages import (
 )
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, Tokenized
-from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD
+from mistral_common.tokens.tokenizers.base import InstructTokenizer, MediaEncodingPolicy, Tokenized
+from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD, ImageEncoder
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_arbitrary_tool_call_id_request,
@@ -1025,7 +1025,9 @@ def test_encode_instruct(
 ) -> None:
     r"""Preserve complete v3 instruct encodings for each backend and request."""
     tokenizer: InstructTokenizer = request.getfixturevalue(argname=f"{backend}_tokenizer")
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -1061,7 +1063,12 @@ def test_encodes_unloadable_json_as_string(request: pytest.FixtureRequest, backe
         ]
     )
 
-    text = decode_keep(tokenizer=tokenizer, tokenized=tokenizer.encode_instruct(request=instruct_request))
+    text = decode_keep(
+        tokenizer=tokenizer,
+        tokenized=tokenizer.encode_instruct(
+            request=instruct_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+        ),
+    )
 
     assert text.count(json.dumps(payload)) == 2
 
@@ -1174,4 +1181,74 @@ def test_encode_instruct_rejected(
     instruct_request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=instruct_request)
+        tokenizer.encode_instruct(request=instruct_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+
+
+def test_encode_instruct_requires_media_encoding_policy(spm_tokenizer: InstructTokenizer) -> None:
+    r"""Require `media_encoding_policy` as a keyword-only argument on `encode_instruct`."""
+    instruct_request = InstructRequest[ChatMessage, Tool](messages=[UserMessage(content="a")])
+    with pytest.raises(expected_exception=TypeError, match="media_encoding_policy"):
+        spm_tokenizer.encode_instruct(request=instruct_request)  # type: ignore[call-arg]
+
+
+def test_encode_instruct_rejects_invalid_media_encoding_policy(spm_tokenizer: InstructTokenizer) -> None:
+    r"""Reject invalid `media_encoding_policy` values on `encode_instruct`."""
+    instruct_request = InstructRequest[ChatMessage, Tool](messages=[UserMessage(content="a")])
+    with pytest.raises(expected_exception=ValueError, match=r"Invalid `media_encoding_policy`"):
+        spm_tokenizer.encode_instruct(
+            request=instruct_request,
+            media_encoding_policy="invalid",  # type: ignore[arg-type]
+        )
+
+
+def test_encode_instruct_image_placeholder_skips_encoder_and_preserves_ordering(
+    tekken_mm_tokenizer: InstructTokenizer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r"""Emit single `[IMG]` tokens without calling `ImageEncoder`, keeping v3 `force_img_first` ordering."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[
+            UserMessage(
+                content=[
+                    TextChunk(text="a"),
+                    ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/image.png")),
+                ]
+            ),
+            AssistantMessage(content="b"),
+            UserMessage(
+                content=[
+                    ImageURLChunk(image_url=ImageURL(url="file:///nonexistent/first.png")),
+                    TextChunk(text="c"),
+                    ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/second.png")),
+                ]
+            ),
+        ]
+    )
+
+    def _forbid_image_encode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("ImageEncoder must not be invoked under MediaEncodingPolicy.PLACEHOLDER")
+
+    monkeypatch.setattr(ImageEncoder, "__call__", _forbid_image_encode)
+
+    tokenized = tekken_mm_tokenizer.encode_instruct(
+        request=instruct_request,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    assert tokenized.images == []
+    assert tokenized.audios == []
+    assert decode_keep(tokenizer=tekken_mm_tokenizer, tokenized=tokenized) == (
+        "<s>[INST][IMG]a[/INST]b</s>[INST][IMG]c[IMG][/INST]"
+    )
+
+
+def test_encode_instruct_image_placeholder_still_requires_image_encoder(spm_tokenizer: InstructTokenizer) -> None:
+    r"""Still reject image chunks in `PLACEHOLDER` mode when no `ImageEncoder` is configured."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[UserMessage(content=[ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/image.png"))])]
+    )
+    with pytest.raises(expected_exception=AssertionError, match="image encoder"):
+        spm_tokenizer.encode_instruct(
+            request=instruct_request,
+            media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+        )

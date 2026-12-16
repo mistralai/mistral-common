@@ -45,6 +45,7 @@ from huggingface_hub import hf_hub_download
 from mistral_common.protocol.instruct.chunk import ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 model_id = "mistralai/Mistral-Small-3.1-24B-Instruct-2503"
@@ -61,7 +62,8 @@ tokenizer.encode_chat_completion(
                 ]
             )
         ],
-    )
+    ),
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
 # Tokenized(tokens=[1, 3, 10, 10, ...], prefix_ids=None, images=[array[[(0.95238595, 0.95238795, 0.95224484, ...,)]]], audios=[])
 ```

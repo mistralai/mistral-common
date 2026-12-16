@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.chat_v7_cases import (
     V7_DIRECT_EQUALITY_CASES,
@@ -32,7 +33,10 @@ def test_public_chat_v7_direct_equality(
     public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
 ) -> None:
     tokenizer, tokenized = encode_and_verify(case=direct_case.case, public_tokenizer=public_tokenizer)
-    direct = tokenizer.instruct_tokenizer.encode_instruct(direct_case.build_direct_request())
+    direct = tokenizer.instruct_tokenizer.encode_instruct(
+        request=direct_case.build_direct_request(),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
 
     assert tokenized.tokens == direct.tokens
 

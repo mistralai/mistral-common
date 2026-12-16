@@ -12,7 +12,7 @@ from mistral_common.protocol.instruct.chunk import TextChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage, UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.validator import ValidationMode
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.chat_templates.fixtures_data import (
     get_parity_conversations,
@@ -117,7 +117,10 @@ class TestTransformersMistralCommonParity:
             if compare_hf_tokens:
                 assert hf_tokenizer is not None
                 hf_tokens = encode_hf_tokens(hf_tokenizer, conversation.model_copy(deep=True), keep_name_for_tools=True)
-                mc_tokens = mistral_tokenizer.encode_chat_completion(conversation.model_copy(deep=True)).tokens
+                mc_tokens = mistral_tokenizer.encode_chat_completion(
+                    request=conversation.model_copy(deep=True),
+                    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+                ).tokens
                 assert mc_tokens == hf_tokens
                 # The `{% generation %}` blocks mask exactly the tokens of the assistant messages.
                 hf_assistant_tokens = encode_hf_assistant_tokens(
@@ -266,7 +269,10 @@ class TestTransformersMistralCommonParity:
         for mode in [ValidationMode.test, ValidationMode.finetuning]:
             mistral_tokenizer = MistralTokenizer.from_file(str(tokenizer_path), mode=mode)
             with pytest.raises(InvalidMessageStructureException, match="Conversation must have at least one message"):
-                mistral_tokenizer.encode_chat_completion(ChatCompletionRequest(messages=[]))
+                mistral_tokenizer.encode_chat_completion(
+                    request=ChatCompletionRequest(messages=[]),
+                    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+                )
 
         has_reasoning_effort = config.version.supports_model_settings and (
             config.model_settings_fields is None or "reasoning_effort" in config.model_settings_fields

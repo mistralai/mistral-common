@@ -20,9 +20,15 @@ from mistral_common.exceptions import (
     TokenizerException,
     UnsupportedTokenizerFeatureException,
 )
-from mistral_common.protocol.instruct.chunk import AudioChunk
+from mistral_common.protocol.instruct.chunk import (
+    AudioChunk,
+    ImageURL,
+    ImageURLChunk,
+    TextChunk,
+)
 from mistral_common.protocol.instruct.messages import (
     ChatMessage,
+    SystemMessage,
     UserMessage,
 )
 from mistral_common.protocol.instruct.request import (
@@ -42,7 +48,13 @@ from mistral_common.tokens.tokenizers.audio import (
     AudioSpectrogramConfig,
     SpecialAudioIDs,
 )
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, SpecialTokens, Tokenized, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import (
+    InstructTokenizer,
+    MediaEncodingPolicy,
+    SpecialTokens,
+    Tokenized,
+    TokenizerVersion,
+)
 from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD, ImageConfig, ImageEncoder
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV7, InstructTokenizerV15
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
@@ -1136,7 +1148,9 @@ def test_encode_instruct(
 ) -> None:
     r"""Preserve complete v7 instruct encodings for each tokenizer configuration and request."""
     tokenizer: InstructTokenizer = request.getfixturevalue(argname=f"{config}_tokenizer")
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -1263,7 +1277,7 @@ def test_encode_instruct_rejected(
     instruct_request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=instruct_request)
+        tokenizer.encode_instruct(request=instruct_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
 # --- Audio decode-error cases (transcription and speech request paths) ---
@@ -1395,6 +1409,7 @@ def test_instruct_transcription_matches_user_message_encoding(audio_kind: str) -
         is_first=True,
         system_prompt=None,
         settings=ModelSettings.none(),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
     assert not oracle_images
     assert tokenized.tokens == [*tekkenizer.start(), *oracle_tokens, tekkenizer.TRANSCRIBE]
@@ -1585,4 +1600,51 @@ def test_chat_audio_decode_errors(audio: str | bytes, error_type: type[Exception
     request = ChatCompletionRequest(messages=[UserMessage(content=[AudioChunk(input_audio=audio)])])
 
     with pytest.raises(error_type, match=message):
-        tokenizer.encode_chat_completion(request)
+        tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+
+
+def test_v7_system_message_audio_placeholder_skips_audio_encoder(
+    with_audio_tokenizer: InstructTokenizer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r"""Emit a single `[AUDIO]` token for audio in a v7 system message without decoding in `PLACEHOLDER` mode."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[
+            SystemMessage(
+                content=[
+                    TextChunk(text="a"),
+                    AudioChunk(input_audio=b"not-valid-audio-bytes"),
+                ]
+            ),
+            UserMessage(content="b"),
+        ]
+    )
+
+    def _forbid_audio_encode(*args: object, **kwargs: object) -> None:
+        raise AssertionError("AudioEncoder must not be invoked under MediaEncodingPolicy.PLACEHOLDER")
+
+    monkeypatch.setattr(AudioEncoder, "__call__", _forbid_audio_encode)
+
+    tokenized = with_audio_tokenizer.encode_instruct(
+        request=instruct_request,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    assert tokenized.images == []
+    assert tokenized.audios == []
+    assert decode_keep(tokenizer=with_audio_tokenizer, tokenized=tokenized) == (
+        "<s>[SYSTEM_PROMPT]a[AUDIO][/SYSTEM_PROMPT][INST]b[/INST]"
+    )
+
+
+def test_v7_system_message_rejects_image_in_placeholder_mode(with_audio_tokenizer: InstructTokenizer) -> None:
+    r"""Keep rejecting images inside v7 system messages even when `PLACEHOLDER` returns `images=[]`."""
+    system_message = SystemMessage.model_construct(
+        content=[ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/sys.png"))]
+    )
+
+    with pytest.raises(expected_exception=AssertionError, match="System messages cannot contain images"):
+        with_audio_tokenizer.encode_system_message(
+            message=system_message,
+            media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+        )
