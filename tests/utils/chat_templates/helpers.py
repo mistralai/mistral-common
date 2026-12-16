@@ -302,9 +302,11 @@ def _create_dummy_image() -> Image.Image:
     return Image.new("RGB", (2, 2), color="red")
 
 
-def _sin_wave(sampling_rate: int, duration: float) -> np.ndarray:
+def _sin_wave(sampling_rate: int, duration: float, frequency: float = 440.0) -> np.ndarray:
     r"""Generate a sine wave numpy array."""
-    return np.sin(np.ones([int(duration * sampling_rate)]))
+    num_samples = int(duration * sampling_rate)
+    t = np.arange(num_samples, dtype=np.float64) / sampling_rate
+    return np.sin(2.0 * np.pi * frequency * t).astype(np.float32)
 
 
 def _sample_audio() -> Audio:
