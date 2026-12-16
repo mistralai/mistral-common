@@ -1,4 +1,6 @@
+import re
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pytest
@@ -120,6 +122,41 @@ def test_decode_invalid_special_token_policy_string_raises(tokenizer_v7: Sentenc
     ids = tokenizer_v7.encode("Hello world", bos=True, eos=True)
     with pytest.raises(ValueError, match=r"Invalid `special_token_policy`"):
         tokenizer_v7.decode(ids, "keeep")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+@pytest.mark.parametrize(
+    ("make_tokens", "expected_bad_id"),
+    [
+        pytest.param(lambda _n: [-1], lambda _n: -1, id="neg-one"),
+        pytest.param(lambda _n: [-1000], lambda _n: -1000, id="neg-large"),
+        pytest.param(lambda _n: [1001, -1], lambda _n: -1, id="mixed-regular-and-neg"),
+        pytest.param(lambda _n: [1, -1], lambda _n: -1, id="mixed-special-and-neg"),
+        pytest.param(lambda n: [n], lambda n: n, id="at-n-words"),
+        pytest.param(lambda n: [n + 1], lambda n: n + 1, id="above-n-words"),
+        pytest.param(lambda _n: [2**31], lambda _n: 2**31, id="above-int32"),
+        pytest.param(lambda _n: [10**30], lambda _n: 10**30, id="overflow"),
+        pytest.param(lambda n: [1001, n], lambda n: n, id="mixed-regular-and-oob"),
+    ],
+)
+def test_decode_rejects_out_of_range_token_ids(
+    tokenizer_v7: SentencePieceTokenizer,
+    policy: SpecialTokenPolicy,
+    make_tokens: Callable[[int], list[int]],
+    expected_bad_id: Callable[[int], int],
+) -> None:
+    r"""Reject token IDs outside `[0, n_words)` with the same `ValueError` as `Tekkenizer.decode`."""
+    tokens = make_tokens(tokenizer_v7.n_words)
+    bad_id = expected_bad_id(tokenizer_v7.n_words)
+    expected_msg = re.escape(f"Token ID must be in [0, {tokenizer_v7.n_words}), got {bad_id}")
+    with pytest.raises(ValueError, match=expected_msg):
+        tokenizer_v7.decode(tokens=tokens, special_token_policy=policy)
+
+
+def test_decode_non_integer_token_keeps_sentencepiece_error(tokenizer_v7: SentencePieceTokenizer) -> None:
+    r"""Leave the SentencePiece `TypeError` for a non-integer token, which is not an out-of-range ID."""
+    with pytest.raises(TypeError):
+        tokenizer_v7.decode(tokens=[1001, "a"])  # type: ignore[list-item]
 
 
 _KNOWN_SUFFIXES = [
