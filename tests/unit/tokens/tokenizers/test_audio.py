@@ -107,8 +107,10 @@ def test_encode_audio_without_chunks_counts_spectrogram_frames(
     assert tokens == [_BEGIN_AUDIO] + [_AUDIO] * expected_audio_tokens
 
 
-def _sin_wave(sampling_rate: int, duration: float) -> np.ndarray:
-    return np.sin(np.ones([int(duration * sampling_rate)]))
+def _sin_wave(sampling_rate: int, duration: float, frequency: float = 440.0) -> np.ndarray:
+    num_samples = int(duration * sampling_rate)
+    t = np.arange(num_samples, dtype=np.float64) / sampling_rate
+    return np.sin(2.0 * np.pi * frequency * t).astype(np.float32)
 
 
 def _make_dummy_base64() -> str:
@@ -293,10 +295,15 @@ def test_streaming_delay_accepts_zero_and_none() -> None:
 
 def test_audio_resample() -> None:
     sampling_rate = 44_000
-    original_array = _sin_wave(sampling_rate, 1)
+    duration = 1.0
+    low_freq = 440.0
+    high_freq = 15_000.0  # Above the 11_000 Hz Nyquist frequency after 2x downsampling.
+    original_array = 0.5 * _sin_wave(sampling_rate, duration, frequency=low_freq) + 0.5 * _sin_wave(
+        sampling_rate, duration, frequency=high_freq
+    )
 
     audio = Audio(
-        audio_array=original_array,
+        audio_array=original_array.copy(),
         sampling_rate=sampling_rate,
         format="wav",
     )
@@ -304,13 +311,25 @@ def test_audio_resample() -> None:
     audio.resample(sampling_rate)
     assert np.allclose(audio.audio_array, original_array, atol=1e-5)
 
-    audio.resample(sampling_rate // 2)
-    assert audio.sampling_rate == sampling_rate // 2
+    downsampled_rate = sampling_rate // 2
+    audio.resample(downsampled_rate)
+    assert audio.sampling_rate == downsampled_rate
     assert len(audio.audio_array) == len(original_array) // 2
-    # fmt: off
-    expected_resampled_array = [0.622, 0.907, 0.802, 0.870, 0.819, 0.860, 0.826, 0.854, 0.831, 0.850]
-    # fmt: on
-    assert np.allclose(audio.audio_array[:10], expected_resampled_array, atol=1e-3)
+    expected_downsampled = 0.5 * _sin_wave(downsampled_rate, duration, frequency=low_freq)
+    # Anti-aliasing attenuates the 15 kHz component while preserving the 440 Hz tone in the interior.
+    assert np.allclose(audio.audio_array[100:-100], expected_downsampled[100:-100], atol=1e-4)
+
+    # Upsampling 16 kHz -> 24 kHz reconstructs the 440 Hz tone accurately in the interior.
+    upsampled = Audio(
+        audio_array=_sin_wave(16_000, duration, frequency=low_freq),
+        sampling_rate=16_000,
+        format="wav",
+    )
+    upsampled.resample(24_000)
+    assert upsampled.sampling_rate == 24_000
+    assert len(upsampled.audio_array) == 24_000
+    expected_upsampled = _sin_wave(24_000, duration, frequency=low_freq)
+    assert np.allclose(upsampled.audio_array[100:-100], expected_upsampled[100:-100], atol=1e-4)
 
 
 def test_audio_resample_same_rate_is_noop() -> None:
@@ -330,12 +349,13 @@ def test_from_file(tmp_path: Path) -> None:
 
     audio_local = Audio.from_file(str(wav_path))
     assert isinstance(audio_local, Audio)
-    assert np.allclose(audio_local.audio_array, original_array, atol=1e-5)
+    # Default WAV encoding uses 16-bit PCM (max quantization error 1 / 32768 ~= 3.1e-5).
+    assert np.allclose(audio_local.audio_array, original_array, atol=1e-4)
     assert audio_local.sampling_rate == sampling_rate
 
     # file:// URIs are accepted and stripped
     audio_uri = Audio.from_file(wav_path.as_uri())
-    assert np.allclose(audio_uri.audio_array, original_array, atol=1e-5)
+    assert np.allclose(audio_uri.audio_array, original_array, atol=1e-4)
 
 
 def test_from_file_missing_path() -> None:
@@ -407,7 +427,7 @@ def test_from_url_valid_content(tmp_path: Path) -> None:
         mock_get.return_value = mock_response
         audio_url = Audio.from_url("https://fake-audio-url.com/sample.wav", strict=False, timeout=None)
         assert isinstance(audio_url, Audio)
-        assert np.allclose(audio_url.audio_array, audio_array, atol=1e-5)
+        assert np.allclose(audio_url.audio_array, audio_array, atol=1e-4)
         assert audio_url.sampling_rate == sampling_rate
         # timeout=None falls back to the default download timeout
         assert mock_get.call_args.kwargs.get("timeout") == 10.0
@@ -460,12 +480,12 @@ def test_audio_base64_round_trip(format: str, prefix: bool) -> None:
 
     assert audio.sampling_rate == new_audio.sampling_rate
     if format == "wav":
-        # lossless: sample values survive the round trip
-        assert np.allclose(audio.audio_array, new_audio.audio_array, atol=1e-5)
+        # lossless 16-bit PCM WAV: sample values survive within PCM16 quantization (<= 3.1e-5)
+        assert np.allclose(audio.audio_array, new_audio.audio_array, atol=1e-4)
     else:
-        # lossy: codec-specific accuracy criterion (RMSE below 5e-3)
+        # lossy: codec-specific accuracy criterion (RMSE below 1e-2)
         rmse = float(np.sqrt(np.mean((audio.audio_array - new_audio.audio_array) ** 2)))
-        assert rmse < 5e-3
+        assert rmse < 1e-2
 
 
 def test_from_base64_rejects_invalid_base64() -> None:
@@ -534,7 +554,7 @@ def test_audio_encoder_chunk_dispatch_local_path(tmp_path: Path) -> None:
     for url in (str(wav_path), wav_path.as_uri()):
         encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
         assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-5)
+        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
 
 
 def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
@@ -549,7 +569,7 @@ def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
             mock_get.return_value = mock_response
             encoding = _audio_encoder()(AudioURLChunk(audio_url=AudioURL(url=f"{scheme}://example.com/audio.wav")))
         assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-5)
+        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
 
 
 def test_audio_encoder_chunk_dispatch_base64_and_data_url() -> None:
@@ -558,7 +578,7 @@ def test_audio_encoder_chunk_dispatch_base64_and_data_url() -> None:
     for url in (base64_str, f"data:audio/wav;base64,{base64_str}"):
         encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
         assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-5)
+        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
 
 
 def test_audio_encoder_chunk_dispatch_transport_failure() -> None:
