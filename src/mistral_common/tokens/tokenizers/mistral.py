@@ -144,8 +144,9 @@ class MistralTokenizer(
 
         Args:
             instruct_tokenizer: Versioned tokenizer that performs the actual tokenization.
-            validator: Validator applied to normalized InstructRequests. Its mode
-                (serving/finetuning/test) controls which constraints are enforced.
+            validator: Validator applied to normalized InstructRequests. Its
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                controls which constraints are enforced.
             request_normalizer: Normalizer converting ChatCompletionRequests
                 into InstructRequests before validation and tokenization.
         """
@@ -158,7 +159,8 @@ class MistralTokenizer(
         r"""The validation mode of the tokenizer.
 
         Returns:
-            The ValidationMode (serving, finetuning, or test) used by this tokenizer's validator.
+            The [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+            used by this tokenizer's validator.
         """
         return self._chat_completion_request_validator.mode
 
@@ -254,7 +256,10 @@ class MistralTokenizer(
                 locally logged-in token. If `None`, uses no token.
             revision: Git branch, tag, or commit hash to download. If `None`, uses
                 the latest revision of the default branch.
-            mode: The validation mode to use for the loaded tokenizer.
+            mode: Validation mode applied when encoding chat completion requests.
+                Defaults to `ValidationMode.test`. See
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                for the rules enforced in each mode.
             force_download: If `True`, re-downloads the tokenizer even if it is
                 already present in the local Hugging Face cache.
             local_files_only: If `True`, only uses the local cache and never hits
@@ -287,7 +292,10 @@ class MistralTokenizer(
         Args:
             tokenizer_filename: Path to a tekken (.json containing "tekken" in the
                 name) or sentencepiece (.model) tokenizer file.
-            mode: The validation mode to use for the loaded tokenizer.
+            mode: Validation mode applied when encoding chat completion requests.
+                Defaults to `ValidationMode.test`. See
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                for the rules enforced in each mode.
 
         Returns:
             The loaded tokenizer, configured with the version-appropriate
@@ -378,8 +386,10 @@ class MistralTokenizer(
     ) -> TokenizedType:
         r"""Encode a chat completion request into tokens.
 
-        Normalizes the chat request into an InstructRequest, validates it, and
-        tokenizes it. This is the main entry point for chat tokenization.
+        Normalizes the chat request into an InstructRequest, validates it
+        according to `self.mode` (see
+        [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]),
+        and tokenizes it. This is the main entry point for chat tokenization.
 
         Args:
             request: The chat completion request to encode.
@@ -397,7 +407,9 @@ class MistralTokenizer(
         Raises:
             TokenizerException: If `request.truncate_for_context_length` is `True` but
                 `max_model_input_len` is `None`.
-            MistralCommonException: If request validation fails.
+            MistralCommonException: If request validation fails under `self.mode`
+                (see
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]).
         """
         if max_model_input_len is not None:
             warn_once(

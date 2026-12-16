@@ -216,6 +216,81 @@ def test_audio_config_delay(rate: float, delay: int, num_delay_tokens: int) -> N
         assert audio_config_fn().get_num_delay_tokens() == num_delay_tokens
 
 
+def _streaming_audio_encoder() -> AudioEncoder:
+    spectrogram_config = AudioSpectrogramConfig(num_mel_bins=128, hop_length=160, window_size=400)
+    config = AudioConfig(
+        sampling_rate=16_000,
+        frame_rate=12.5,
+        encoding_config=spectrogram_config,
+        transcription_delay_ms=480.0,
+        transcription_format=TranscriptionFormat.STREAMING,
+        streaming_look_ahead_ms=2.5,
+        streaming_look_back_ms=52.5,
+        streaming_n_left_pad_tokens=16,
+    )
+    return AudioEncoder(
+        audio_config=config,
+        special_ids=SpecialAudioIDs(
+            audio=_AUDIO,
+            begin_audio=_BEGIN_AUDIO,
+            streaming_pad=39,
+            text_to_audio=None,
+            audio_to_text=None,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "delay_ms",
+    [
+        pytest.param(-1.0, id="minus-one"),
+        pytest.param(-80.0, id="minus-one-token"),
+        pytest.param(-480.0, id="minus-default-delay"),
+        pytest.param(-1000.0, id="large-negative"),
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="pos-inf"),
+        pytest.param(float("-inf"), id="neg-inf"),
+    ],
+)
+def test_streaming_delay_rejects_negative_and_non_finite_values(delay_ms: float) -> None:
+    encoder = _streaming_audio_encoder()
+    config = encoder.audio_config
+
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        config.delay_len(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        config.get_num_delay_tokens(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        config.n_right_pad_tokens(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        encoder.encode_streaming_tokens(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        encoder.get_padding_audio(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        encoder.pad(
+            audio_array=np.zeros(1600, dtype=np.float32),
+            sampling_rate=config.sampling_rate,
+            transcription_delay_ms=delay_ms,
+        )
+
+
+def test_streaming_delay_accepts_zero_and_none() -> None:
+    encoder = _streaming_audio_encoder()
+    config = encoder.audio_config
+
+    assert config.delay_len(transcription_delay_ms=0) == 0
+    assert config.get_num_delay_tokens(transcription_delay_ms=0) == 0
+    assert config.get_num_delay_tokens(transcription_delay_ms=None) == 6
+    assert encoder.encode_streaming_tokens(transcription_delay_ms=0) == [39] * 16
+    assert encoder.encode_streaming_tokens(transcription_delay_ms=None) == [39] * 22
+    left_zero, right_zero = encoder.get_padding_audio(transcription_delay_ms=0)
+    assert left_zero.audio_array.shape[0] == 16 * config.raw_audio_length_per_tok
+    assert (
+        right_zero.audio_array.shape[0]
+        == config.n_right_pad_tokens(transcription_delay_ms=0) * config.raw_audio_length_per_tok
+    )
+
+
 def test_audio_resample() -> None:
     sampling_rate = 44_000
     original_array = _sin_wave(sampling_rate, 1)

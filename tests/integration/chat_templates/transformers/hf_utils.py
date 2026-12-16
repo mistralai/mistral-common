@@ -9,7 +9,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypeGuard
 
 from tokenizers import Regex, decoders, pre_tokenizers, processors
 from tokenizers import Tokenizer as HFTokenizer
@@ -190,7 +190,14 @@ def encode_hf_tokens(
     Returns:
         Token IDs produced by the HuggingFace tokenizer.
     """
-    return cast(list[int], _apply_chat_template(hf_tokenizer, chat_request, keep_name_for_tools, return_dict=False))
+    result = _apply_chat_template(hf_tokenizer, chat_request, keep_name_for_tools, return_dict=False)
+    assert _is_token_ids(result), type(result)
+    return result
+
+
+def _is_token_ids(value: object) -> TypeGuard[list[int]]:
+    r"""Check that `value` is a flat list of token IDs."""
+    return isinstance(value, list) and all(isinstance(token_id, int) for token_id in value)
 
 
 def encode_hf_assistant_tokens(
