@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 import pytest
 import requests
@@ -318,3 +319,25 @@ def test_transform_image_returns_float32() -> None:
     pil_img = _create_test_image((128, 128))
     transformed = transform_image(pil_img, (64, 64))
     assert transformed.dtype == np.float32, f"Expected float32 but got {transformed.dtype}"
+
+
+def test_transform_image_uses_inter_area_interpolation() -> None:
+    rng = np.random.default_rng(0)
+    raw = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+    pil_img = Image.fromarray(raw)
+    target_size = (32, 32)
+
+    transformed = transform_image(image=pil_img, new_size=target_size)
+    expected_area = normalize(
+        np_image=cv2.resize(raw.astype(np.float32), target_size, interpolation=cv2.INTER_AREA),
+        mean=DATASET_MEAN,
+        std=DATASET_STD,
+    )
+    cubic = normalize(
+        np_image=cv2.resize(raw.astype(np.float32), target_size, interpolation=cv2.INTER_CUBIC),
+        mean=DATASET_MEAN,
+        std=DATASET_STD,
+    )
+
+    np.testing.assert_array_equal(transformed, expected_area)
+    assert not np.allclose(transformed, cubic)
