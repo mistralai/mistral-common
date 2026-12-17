@@ -2006,3 +2006,11 @@ class TestCrossVersionNormalization:
         ]
         assert isinstance(normalized.messages[1], FinetuningAssistantMessage)
         assert normalized.messages[1].weight == 0.5
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_leading_tool_message_does_not_prepend_empty_user(self, version: TokenizerVersion) -> None:
+        tool_message = ToolMessage(content="result", tool_call_id="123456789")
+        user_message = UserMessage(content="hello")
+        request = ChatCompletionRequest[ChatMessage](messages=[tool_message, user_message])
+        normalized = _normalizer_for(version).from_chat_completion_request(request)
+        assert normalized.messages == [tool_message, user_message]
