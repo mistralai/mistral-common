@@ -661,3 +661,23 @@ def test_from_base64_rejects_malformed_data_url() -> None:
     r"""Reject a malformed data URL before attempting to decode."""
     with pytest.raises(ValueError, match="Invalid base64 data URL"):
         Audio.from_base64("data:text/plain,hello")
+
+
+@pytest.mark.parametrize(("num_samples", "frames"), [(8_959, 7), (8_960, 7), (8_961, 8), (17_920, 14)])
+def test_speech_reference_frame_boundaries(num_samples: int, frames: int) -> None:
+    """Count a partial frame only when the clip extends past the frame boundary."""
+    config = AudioConfig(
+        sampling_rate=16_000,
+        frame_rate=12.5,
+        encoding_config=AudioSpectrogramConfig(num_mel_bins=128, window_size=400, hop_length=160),
+    )
+    ids = SpecialAudioIDs(
+        audio=_AUDIO, begin_audio=_BEGIN_AUDIO, streaming_pad=None, text_to_audio=None, audio_to_text=None
+    )
+    audio = Audio(audio_array=np.zeros(num_samples, dtype=np.float32), sampling_rate=16_000, format="wav")
+    encoder = AudioEncoder(audio_config=config, special_ids=ids)
+
+    result = encoder.encode_audio_for_speech_request(audio=audio, voice=None)
+
+    # One additional placeholder represents END_OUTPUT_AUDIO.
+    assert result.tokens == [_BEGIN_AUDIO] + [_AUDIO] * (frames + 1)
