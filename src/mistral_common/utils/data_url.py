@@ -34,15 +34,15 @@ def maybe_strip_base64_data_url_prefix(s: str) -> str:
         >>> maybe_strip_base64_data_url_prefix("data:text/plain,hello")
         Traceback (most recent call last):
         ...
-        ValueError: Invalid base64 data URL data:text/plain,hello: expected the form `data:<mime>;base64,<payload>`.
+        ValueError: Invalid base64 data URL: expected the form `data:<mime>;base64,<payload>`.
         >>> maybe_strip_base64_data_url_prefix("data:image/png;base64,")
         Traceback (most recent call last):
         ...
-        ValueError: Invalid base64 data URL data:image/png;base64,: expected the form `data:<mime>;base64,<payload>`.
+        ValueError: Invalid base64 data URL: expected the form `data:<mime>;base64,<payload>`.
     """
     if s.startswith("data:"):
         header, sep, payload = s.partition(",")
         if sep and header.endswith(";base64") and payload:
             return payload
-        raise ValueError(f"Invalid base64 data URL {s[:64]}: expected the form `data:<mime>;base64,<payload>`.")
+        raise ValueError("Invalid base64 data URL: expected the form `data:<mime>;base64,<payload>`.")
     return s

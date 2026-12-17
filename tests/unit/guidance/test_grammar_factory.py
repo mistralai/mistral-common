@@ -1227,14 +1227,14 @@ def test_get_grammar_for_chat_request_returns_lark(
         ({"tool_choice": ToolChoiceEnum.required}, "No tools provided for tool choice `required`"),
         (
             {"tool_choice": NamedToolChoice(function=FunctionName(name="get_weather"))},
-            "No tools provided for tool choice `get_weather`",
+            "No tools provided for named tool choice.",
         ),
         (
             {
                 "tools": [ToolProvider.make(name="get_weather"), ToolProvider.make(name="get_time")],
                 "tool_choice": NamedToolChoice(function=FunctionName(name="missing")),
             },
-            "Tool choice `missing` not found in available tools: ['get_weather', 'get_time'].",
+            "Specified named tool choice was not found in the provided tools.",
         ),
         (
             {

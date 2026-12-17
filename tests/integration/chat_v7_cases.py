@@ -16,6 +16,7 @@ from mistral_common.protocol.instruct.tool_calls import FunctionCall, Tool, Tool
 from tests.integration.chat_cases import PublicChatSuccessCase
 from tests.integration.chat_recipes import (
     PREFIXED_FINAL,
+    REVERSED_TOOL_RESULTS,
     ChatRecipe,
     build_function_tool,
     build_red_image,
@@ -145,6 +146,11 @@ V7_PREFIXED_FINAL_CASE = PublicChatSuccessCase(
     recipe=PREFIXED_FINAL,
     configuration=BUNDLED_SPM_V7_MM_TEST,
 )
+V7_REVERSED_RESULTS_CASE = PublicChatSuccessCase(
+    case_id="chat-v7-reversed-results",
+    recipe=REVERSED_TOOL_RESULTS,
+    configuration=BUNDLED_SPM_V7_MM_TEST,
+)
 
 V7_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
     V7_SYSTEM_TOOLS_IMAGE_CASE,
@@ -153,6 +159,7 @@ V7_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
     _TOOL_RESULTS_NO_AUDIO_CASE,
     _TOOL_RESULTS_AUDIO_CASE,
     V7_PREFIXED_FINAL_CASE,
+    V7_REVERSED_RESULTS_CASE,
 )
 
 V7_DIRECT_EQUALITY_CASES: tuple[V7DirectEqualityCase, ...] = (

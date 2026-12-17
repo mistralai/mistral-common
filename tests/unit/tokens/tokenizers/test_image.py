@@ -1,9 +1,11 @@
 import base64
+import traceback
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 import pytest
 import requests
@@ -82,8 +84,75 @@ def test_image_from_chunk_file_uri_with_localhost(tmp_path: Path) -> None:
 
 
 def test_image_from_chunk_file_uri_with_remote_host_is_unsupported() -> None:
-    with pytest.raises(ValueError, match="Unsupported file URI host 'remote-host'"):
+    with pytest.raises(ValueError, match=r"Unsupported file URI host: only local files are supported\."):
         image_from_chunk(chunk=ImageURLChunk(image_url="file://remote-host/image.png"))
+
+
+def _assert_anonymized_file_uri_error(exc: BaseException, *, url: str, path: Path) -> None:
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
+    rendered = f"{exc}\n{''.join(traceback.format_exception(exc))}"
+    for secret in (url, str(path), path.name):
+        assert secret not in rendered
+
+
+def test_image_from_chunk_file_uri_missing_file_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "missing.png"
+    url = path.as_uri()
+
+    with pytest.raises(
+        ValueError, match=r"^Invalid image file URI: cannot load file: No such file or directory\.$"
+    ) as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+def test_image_from_chunk_file_uri_directory_raises_value_error(tmp_path: Path) -> None:
+    directory = tmp_path / "secret_dir"
+    directory.mkdir()
+    url = directory.as_uri()
+
+    with pytest.raises(ValueError, match=r"^Invalid image file URI: cannot load file: Is a directory\.$") as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=directory)
+
+
+def test_image_from_chunk_file_uri_not_an_image_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "not_an_image.png"
+    path.write_text("hello")
+    url = path.as_uri()
+
+    with pytest.raises(ValueError, match=r"^Invalid image file URI: file is not a decodable image\.$") as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+def test_image_from_chunk_file_uri_truncated_image_raises_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "truncated.png"
+    Image.new("RGB", (64, 64), color="red").save(path)
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+    url = path.as_uri()
+
+    with pytest.raises(ValueError, match=r"^Invalid image file URI: cannot load file\.$") as e:
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+def test_image_from_chunk_file_uri_os_error_without_errno_does_not_leak_path(tmp_path: Path) -> None:
+    path = _save_image(tmp_path / "secret_image.png")
+    url = path.as_uri()
+
+    with (
+        patch("mistral_common.tokens.tokenizers.image.Image.open", side_effect=OSError(f"failed to decode {path}")),
+        pytest.raises(ValueError, match=r"^Invalid image file URI: cannot load file\.$") as e,
+    ):
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    _assert_anonymized_file_uri_error(e.value, url=url, path=path)
 
 
 @pytest.mark.parametrize("spatial_merge_size", [1, 2])
@@ -250,3 +319,25 @@ def test_transform_image_returns_float32() -> None:
     pil_img = _create_test_image((128, 128))
     transformed = transform_image(pil_img, (64, 64))
     assert transformed.dtype == np.float32, f"Expected float32 but got {transformed.dtype}"
+
+
+def test_transform_image_uses_inter_area_interpolation() -> None:
+    rng = np.random.default_rng(0)
+    raw = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+    pil_img = Image.fromarray(raw)
+    target_size = (32, 32)
+
+    transformed = transform_image(image=pil_img, new_size=target_size)
+    expected_area = normalize(
+        np_image=cv2.resize(raw.astype(np.float32), target_size, interpolation=cv2.INTER_AREA),
+        mean=DATASET_MEAN,
+        std=DATASET_STD,
+    )
+    cubic = normalize(
+        np_image=cv2.resize(raw.astype(np.float32), target_size, interpolation=cv2.INTER_CUBIC),
+        mean=DATASET_MEAN,
+        std=DATASET_STD,
+    )
+
+    np.testing.assert_array_equal(transformed, expected_area)
+    assert not np.allclose(transformed, cubic)

@@ -58,8 +58,9 @@ class TranscriptionRequest(BaseCompletionRequest):
             decoding is attempted.
         streaming: The streaming mode for the request. See StreamingMode.
         target_streaming_delay_ms: When streaming is enabled, the target delay in
-            milliseconds between hearing a word and producing its transcript. This
-            is a request, not a guarantee; unsupported models ignore it.
+            milliseconds between hearing a word and producing its transcript. Must be
+            non-negative when provided. This is a request, not a guarantee;
+            unsupported models ignore it.
     """
 
     id: str | None = None
@@ -82,7 +83,8 @@ class TranscriptionRequest(BaseCompletionRequest):
         ),
     )
     target_streaming_delay_ms: int | None = Field(
-        None,
+        default=None,
+        ge=0,
         description=(
             "When streaming is enabled, the target streaming delay (in milli-seconds). "
             "This controls how much latency will the model be requested to target after "

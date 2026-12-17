@@ -36,14 +36,14 @@ from mistral_common.protocol.instruct.messages import (
     UserMessage,
     UserMessageType,
 )
-from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import (
     Function,
     FunctionCall,
     Tool,
     ToolCall,
 )
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import InstructRequestType, TokenizerVersion
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 _NULL_TOOL_CALL_ID = "null"
@@ -82,14 +82,42 @@ class ValidationMode(StrEnum):
     r"""Validation mode controlling which validation rules are applied.
 
     Attributes:
-        serving: Strict validation for production serving. Requires model to be
-            specified and enforces all constraints.
-        finetuning: Validation for finetuning scenarios. May allow some fields
-            that are not allowed in serving mode.
-        test: Lenient validation for testing. Skips some production constraints.
-        agnostic: Pipeline-agnostic validation. Applies all content checks
-            without assuming a downstream pipeline, so no terminal-role rule is
-            enforced.
+        serving: Strict validation for production serving. Requires
+            [`ChatCompletionRequest.model`][mistral_common.protocol.instruct.request.ChatCompletionRequest]
+            to be set (not `None`) when encoding via
+            [`MistralTokenizer.encode_chat_completion`][mistral_common.tokens.tokenizers.mistral.MistralTokenizer.encode_chat_completion],
+            requires every tool call to be matched by a tool result (including
+            at the end of the conversation), rejects `"null"` tool call IDs in
+            v3+ (v1–v2 do not validate tool call IDs), and for multi-message
+            conversations rejects a trailing `AssistantMessage` unless
+            `prefix=True`.
+        finetuning: Validation for fine-tuning datasets. Requires the
+            conversation to end with an `AssistantMessage` with `prefix=False`,
+            rejects extra trailing tool results while allowing unanswered
+            trailing tool calls, allows `"null"` tool call IDs on the final
+            assistant message in v3–v11 (v1–v2 do not validate tool call IDs;
+            v13+ rejects empty/`"null"` IDs in all modes), and validates that
+            `FinetuningAssistantMessage.weight` is `0` or `1`.
+            `ChatCompletionRequest.model` is optional.
+        test: Default mode for local development and testing. Applies
+            message-order, content, and multi-message terminal-role checks
+            (rejecting a trailing non-prefix `AssistantMessage`) and rejects
+            `"null"` tool call IDs in v3+ (v1–v2 do not validate tool call
+            IDs), while keeping `ChatCompletionRequest.model` optional. At the
+            end of the conversation, trailing tool-call/result balance is not
+            checked in v1–v11; in v13+, extra trailing tool results are
+            rejected by ID matching while unanswered trailing tool calls are
+            allowed.
+        agnostic: Pipeline-agnostic validation. Applies content and
+            message-order checks, validates `FinetuningAssistantMessage.weight`
+            is `0` or `1`, and allows `"null"` tool call IDs on the final
+            assistant message in v3–v11 (v1–v2 do not validate tool call IDs;
+            v13+ rejects empty/`"null"` IDs in all modes). At the end of the
+            conversation, trailing tool-call/result balance is not checked in
+            v1–v11; in v13+, extra trailing tool results are rejected by ID
+            matching while unanswered trailing tool calls are allowed. Skips
+            terminal-role rules and keeps `ChatCompletionRequest.model`
+            optional.
 
     Examples:
         >>> mode = ValidationMode.serving
@@ -102,16 +130,17 @@ class ValidationMode(StrEnum):
 
 
 class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, ToolMessageType, SystemMessageType]):
-    r"""Validates Mistral chat completion requests and messages.
+    r"""Validates normalized Mistral instruct requests and messages.
 
     Performs comprehensive validation of request structure, message content,
     tool definitions, and model settings according to the specified validation mode.
 
     Examples:
-        >>> from mistral_common.protocol.instruct.messages import UserMessage, AssistantMessage
+        >>> from mistral_common.protocol.instruct.messages import UserMessage
+        >>> from mistral_common.protocol.instruct.request import InstructRequest
         >>> validator = MistralRequestValidator()
-        >>> messages = [UserMessage(content="Hello how are you ?")]
-        >>> validator.validate_messages(messages)
+        >>> request = InstructRequest(messages=[UserMessage(content="Hello how are you ?")])
+        >>> _ = validator.validate_request(request)
     """
 
     _allow_tool_call_and_content: bool = False
@@ -120,12 +149,10 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         r"""Initialize the MistralRequestValidator.
 
         Args:
-            mode: The validation mode to use. Options:
-                - `ValidationMode.serving`: Strict production validation
-                - `ValidationMode.finetuning`: Finetuning-specific validation
-                - `ValidationMode.test`: Lenient testing validation (default)
-                - `ValidationMode.agnostic`: Pipeline-agnostic validation that
-                    applies all content checks without terminal-role rules
+            mode: Validation mode controlling which rules are enforced.
+                Defaults to `ValidationMode.test`. See
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                for the rules applied in each mode.
         """
         self._mode = mode
 
@@ -167,42 +194,43 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         self._validate_message_list_structure(messages)
         self._validate_message_list_content(messages)
 
-    def validate_request(self, request: ChatCompletionRequest) -> ChatCompletionRequest[UATS]:
-        r"""Validate a complete ChatCompletionRequest.
+    def validate_request(self, request: InstructRequestType) -> InstructRequestType:
+        r"""Validate a normalized InstructRequest.
 
         Performs full validation including:
-        - Model field (required in serving mode)
         - Message list structure and content
         - Tool definitions and tool calls
         - Model settings
 
         Args:
-            request: The ChatCompletionRequest to validate.
+            request: The normalized InstructRequest to validate.
 
         Returns:
-            The same request object after validation. Note: validation may mutate
-            the request in-place for some normalizations.
+            The same request object after validation.
 
         Raises:
-            InvalidRequestException: If request fails validation (missing model in
-                serving mode, invalid messages, invalid tools, etc.).
+            InvalidRequestException: If `request` is not a normalized
+                `InstructRequest`, or if request fails validation (invalid
+                messages, invalid tools, unsupported model settings, etc.).
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
+            >>> from mistral_common.protocol.instruct.request import InstructRequest
             >>> validator = MistralRequestValidator()
-            >>> request = ChatCompletionRequest(messages=[UserMessage(content="Hello")])
+            >>> request = InstructRequest(messages=[UserMessage(content="Hello")])
             >>> validated_request = validator.validate_request(request)
         """
-
-        if self._mode == ValidationMode.serving:
-            if request.model is None:
-                raise InvalidRequestException("Model name parameter is required for serving mode")
+        if not isinstance(request, InstructRequest):
+            raise InvalidRequestException(
+                f"validate_request expects a normalized InstructRequest, got {type(request).__name__}. "
+                "Normalize the request first with InstructRequestNormalizer.from_chat_completion_request."
+            )
 
         # Validate the messages
         self.validate_messages(request.messages)
 
         # Validate the tools
-        self._validate_tools(request.tools or [])
+        self._validate_tools(request.available_tools or [])
 
         self._validate_model_settings(request)
 
@@ -220,13 +248,12 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         """
         try:
             validate_json_schema_by_draft7(value=function.parameters)
-        except ValueError as e:
-            raise InvalidToolSchemaException(f"Invalid tool schema: {e}") from e
+        except ValueError:
+            raise InvalidToolSchemaException("Invalid tool schema: must be a valid Draft 7 JSON Schema.") from None
 
         if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function.name):
             raise InvalidToolException(
-                f"Function name was {function.name} but must be a-z, A-Z, 0-9, "
-                "or contain underscores and dashes, with a maximum length of 64."
+                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
             )
 
     def _validate_tools(self, tools: list[Tool]) -> None:
@@ -249,7 +276,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         _validate_content_chunk_types(content, (TextChunk,), "user", InvalidUserMessageException)
 
     def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""Pre-v11 assistant messages accept text content only."""
+        r"""Pre-v13 assistant messages accept text content only."""
         _validate_content_chunk_types(content, (TextChunk,), "assistant", InvalidAssistantMessageException)
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
@@ -272,8 +299,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         if message.name is not None:
             if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", message.name):
                 raise InvalidToolMessageException(
-                    f"Function name was {message.name} but must be a-z, A-Z, 0-9, "
-                    "or contain underscores and dashes, with a maximum length of 64."
+                    "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, "
+                    "with a maximum length of 64."
                 )
         self._validate_tool_message_id(message)
 
@@ -300,8 +327,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         """
         if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function_call.name):
             raise InvalidFunctionCallException(
-                f"Function name was {function_call.name} but must be a-z, A-Z, 0-9, "
-                "or contain underscores and dashes, with a maximum length of 64."
+                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
             )
 
     def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
@@ -370,13 +396,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             InvalidMessageStructureException: If tool calls and tool messages
                 do not match up per the active mode's rule.
         """
-        prev_role = None
         expected_tool_messages = 0
         for message in messages:
-            if prev_role is None:
-                prev_role = message.role
-                continue
-
             if message.role == Roles.tool:
                 expected_tool_messages -= 1
             elif message.role == Roles.assistant:
@@ -388,8 +409,6 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                 if message.tool_calls is not None:
                     # Validate that the number of function calls and responses are the same
                     expected_tool_messages = len(message.tool_calls)
-
-            prev_role = message.role
 
         if expected_tool_messages != 0 and self._mode == ValidationMode.serving:
             raise InvalidMessageStructureException("Not the same number of function calls and responses")
@@ -518,8 +537,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             else:
                 raise InvalidRequestException(f"Unsupported message type {type(message)}")
 
-    def _validate_model_settings(self, request: ChatCompletionRequest) -> None:
-        if (reasoning_effort := request.reasoning_effort) is not None:
+    def _validate_model_settings(self, request: InstructRequestType) -> None:
+        if (reasoning_effort := request.settings.reasoning_effort) is not None:
             raise InvalidRequestException(f"{reasoning_effort=} is not supported for this model")
 
 
@@ -548,15 +567,13 @@ class MistralRequestValidatorV3(MistralRequestValidator):
             raise InvalidRequestException("Tool call id has to be defined.")
 
         if not _TOOL_CALL_ID_REGEX.match(message.tool_call_id):
-            raise InvalidToolMessageException(
-                f"Tool call id was {message.tool_call_id} but must be a-z, A-Z, 0-9, with a length of 9."
-            )
+            raise InvalidToolMessageException("Tool call id must be a-z, A-Z, 0-9, with a length of 9.")
 
     def _validate_tool_call_id(self, tool_call: ToolCall, is_last_message: bool) -> None:
         r"""Check that a tool call ID is valid for the mode.
 
         The "null" ID is only allowed for the last assistant message in
-        finetuning mode. All other IDs must match `^[a-zA-Z0-9]{9}$`.
+        finetuning or agnostic mode. All other IDs must match `^[a-zA-Z0-9]{9}$`.
 
         Args:
             tool_call: The tool call whose ID is validated.
@@ -585,9 +602,7 @@ class MistralRequestValidatorV3(MistralRequestValidator):
                     )
 
         if not _TOOL_CALL_ID_REGEX.match(tool_call.id):
-            raise InvalidFunctionCallException(
-                f"Tool call id was {tool_call.id} but must be a-z, A-Z, 0-9, with a length of 9."
-            )
+            raise InvalidFunctionCallException("Tool call id must be a-z, A-Z, 0-9, with a length of 9.")
 
     def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
         self._validate_tool_call_id(tool_call, is_last_message=is_last_message)
@@ -628,13 +643,11 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         )
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""v7+ system messages accept text, audio and thinking chunks."""
-        _validate_content_chunk_types(
-            content, (TextChunk, AudioChunk, ThinkChunk), "system", InvalidSystemPromptException
-        )
+        r"""v7/v11 system messages accept text and audio chunks."""
+        _validate_content_chunk_types(content, (TextChunk, AudioChunk), "system", InvalidSystemPromptException)
 
     def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
-        r"""Validates that system prompts and audio chunks are not used together in v5."""
+        r"""Validates that system prompts and audio chunks are not used together prior to v13."""
 
         def _is_system(message: UATS) -> bool:
             return isinstance(message, SystemMessage)
@@ -662,14 +675,29 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         self._validate_system_prompt_and_audio(messages)
 
 
-class MistralRequestValidatorV11(MistralRequestValidatorV5):
-    r"""Validator for v11 Mistral requests.
+class MistralRequestValidatorV13(MistralRequestValidatorV5):
+    r"""Validator for v13 Mistral requests.
 
     This validator extends v5 functionality by:
-    - Adding stricter tool call/result pairing validation.
-    - Allowing thinking chunks in assistant messages.
-    - Allowing system prompts with audio chunks
+    - Allowing thinking chunks in assistant and system messages.
+    - Allowing system prompts with audio chunks.
+    - Adding ID-based tool call/result pairing validation.
+    - Requiring non-empty tool call IDs other than `'null'`.
     """
+
+    def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
+        r"""v13+ assistant messages accept text and thinking chunks."""
+        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
+
+    def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
+        r"""v13 system messages accept text, audio and thinking chunks."""
+        _validate_content_chunk_types(
+            content, (TextChunk, AudioChunk, ThinkChunk), "system", InvalidSystemPromptException
+        )
+
+    def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
+        r"""Allow system prompts and audio chunks to coexist."""
+        return
 
     def _validate_tool_calls_followed_by_tool_messages(self, messages: list[UATS]) -> None:
         r"""Check tool call/result pairing by ID.
@@ -683,20 +711,15 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
                 do not pair up by ID per the active mode's rule, or IDs are
                 duplicated or unexpected.
         """
-        prev_role = None
         expected_tool_ids: set[str] = set()
         observed_tool_ids: set[str] = set()
         for message in messages:
-            if prev_role is None:
-                prev_role = message.role
-                continue
-
             if message.role == Roles.tool:
                 tool_call_id = message.tool_call_id
                 if tool_call_id in observed_tool_ids:
-                    raise InvalidMessageStructureException(f"Duplicate tool call id {tool_call_id} in tool results")
+                    raise InvalidMessageStructureException("Duplicate tool call id in tool results")
                 if tool_call_id not in expected_tool_ids:
-                    raise InvalidMessageStructureException(f"Unexpected tool call id {tool_call_id} in tool results")
+                    raise InvalidMessageStructureException("Unexpected tool call id in tool results")
                 observed_tool_ids.add(tool_call_id)
 
             elif message.role == Roles.assistant:
@@ -711,12 +734,8 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
                     # Validate that the number of function calls and ids are the same
                     for tool_call in message.tool_calls:
                         if tool_call.id in expected_tool_ids:
-                            raise InvalidMessageStructureException(
-                                f"Duplicate tool call id {tool_call.id} in assistant message"
-                            )
+                            raise InvalidMessageStructureException("Duplicate tool call id in assistant message")
                         expected_tool_ids.add(tool_call.id)
-
-            prev_role = message.role
 
         if len(expected_tool_ids) != len(observed_tool_ids) and self._mode == ValidationMode.serving:
             raise InvalidMessageStructureException("Not the same number of function calls and responses")
@@ -725,18 +744,6 @@ class MistralRequestValidatorV11(MistralRequestValidatorV5):
             ValidationMode.agnostic,
         }:
             raise InvalidMessageStructureException("More tool responses than tool calls")
-
-    def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""v11+ assistant messages accept text and thinking chunks."""
-        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
-
-    def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
-        r"""Allow system prompts and audio chunks to coexist."""
-        return
-
-
-class MistralRequestValidatorV13(MistralRequestValidatorV11):
-    r"""Validator for v13 Mistral requests."""
 
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
         if not message.tool_call_id or message.tool_call_id == _NULL_TOOL_CALL_ID:
@@ -758,7 +765,7 @@ class MistralRequestValidatorV15(MistralRequestValidatorV13):
         r"""v15 tool messages accept all content chunk types except thinking (rejected at ToolMessage model level)."""
         return
 
-    def _validate_model_settings(self, request: ChatCompletionRequest) -> None:
+    def _validate_model_settings(self, request: InstructRequestType) -> None:
         pass
 
 
@@ -783,10 +790,8 @@ def get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralReq
             validator = MistralRequestValidator(mode=mode)
         case TokenizerVersion.v3:
             validator = MistralRequestValidatorV3(mode=mode)
-        case TokenizerVersion.v7:
+        case TokenizerVersion.v7 | TokenizerVersion.v11:
             validator = MistralRequestValidatorV5(mode=mode)
-        case TokenizerVersion.v11:
-            validator = MistralRequestValidatorV11(mode=mode)
         case TokenizerVersion.v13:
             validator = MistralRequestValidatorV13(mode=mode)
         case TokenizerVersion.v15:

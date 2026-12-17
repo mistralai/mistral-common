@@ -2,6 +2,7 @@ import base64
 import copy
 import json
 import pickle
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Sequence, cast
@@ -12,13 +13,15 @@ import pytest
 import mistral_common
 from mistral_common.protocol.instruct.request import ReasoningEffort
 from mistral_common.tokens.tokenizers.audio import AudioConfig, AudioSpectrogramConfig
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, Tokenizer, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, TokenizerVersion
 from mistral_common.tokens.tokenizers.image import ImageConfig
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.model_settings_builder import ModelSettingsBuilder, ReasoningEffortEnumBuilder
 from mistral_common.tokens.tokenizers.tekken import (
     SpecialTokenInfo,
     Tekkenizer,
     TokenInfo,
+    _reload_mergeable_ranks,
     is_tekken,
     is_tekkenizer,
 )
@@ -54,7 +57,7 @@ def build_tekkenizer_v3(
     vocab: list[TokenInfo],
     image_config: ImageConfig,
     audio_config: AudioConfig,
-    model_settings_builder: ModelSettingsBuilder,
+    model_settings_builder: ModelSettingsBuilder | None,
     path: str | Path,
 ) -> Tekkenizer:
     return Tekkenizer(
@@ -145,7 +148,7 @@ def tekkenizer_v3() -> Tekkenizer:
         vocab=quick_vocab(extra_toks=[b"hello", b"world"]),
         image_config=ImageConfig(image_patch_size=16, max_image_size=1024),
         audio_config=audio_config(),
-        model_settings_builder=cast(ModelSettingsBuilder, None),
+        model_settings_builder=None,
         path="synthetic-v3.tekken.json",
     )
 
@@ -187,13 +190,13 @@ def test_is_tekken_rejects_directory_with_tekken_name(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("version", "model_settings_builder"),
     [
-        (TokenizerVersion.v3, cast(ModelSettingsBuilder, None)),
+        (TokenizerVersion.v3, None),
         (TokenizerVersion.v15, build_none_only_reasoning_effort_model_settings_builder()),
     ],
     ids=["legacy-v3", "modern-v15"],
 )
 def test_init_exposes_configured_values(
-    version: TokenizerVersion, model_settings_builder: ModelSettingsBuilder
+    version: TokenizerVersion, model_settings_builder: ModelSettingsBuilder | None
 ) -> None:
     tokenizer = Tekkenizer(
         vocab=quick_vocab(extra_toks=[b"hello", b"world"]),
@@ -260,7 +263,7 @@ def test_init_rejects_duplicate_special_tokens() -> None:
             vocab=quick_vocab(extra_toks=[b"hello", b"world"]),
             image_config=ImageConfig(image_patch_size=16, max_image_size=1024),
             audio_config=audio_config(),
-            model_settings_builder=cast(ModelSettingsBuilder, None),
+            model_settings_builder=None,
             path="synthetic-v3.tekken.json",
         )
 
@@ -577,6 +580,40 @@ def test_string_and_piece_helpers_keep_special_token_text(tekkenizer: Tekkenizer
     assert tekkenizer.vocab()[276] == "hello"
 
 
+def test_id_to_piece_and_vocab_match_decode_across_piece_types() -> None:
+    tokenizer = build_tekkenizer_with_vocab(
+        vocab=quick_vocab(extra_toks=[b"hello", "café".encode(), "🦊".encode()]),
+        vocab_size=259 + 20,
+    )
+    # Special token, valid ASCII byte, invalid-UTF-8 byte (0x80 -> replacement char), valid UTF-8 merges.
+    assert tokenizer.id_to_piece(token_id=0) == "<unk>"
+    assert tokenizer.id_to_piece(token_id=1) == "<s>"
+    assert tokenizer.id_to_piece(token_id=20 + ord("A")) == "A"
+    assert tokenizer.id_to_piece(token_id=20 + 0x80) == "\ufffd"
+    assert tokenizer.id_to_piece(token_id=20 + 0xFF) == "\ufffd"
+    assert tokenizer.id_to_piece(token_id=276) == "hello"
+    assert tokenizer.id_to_piece(token_id=277) == "café"
+    assert tokenizer.id_to_piece(token_id=278) == "🦊"
+
+    expected = [
+        tokenizer.decode(tokens=[i], special_token_policy=SpecialTokenPolicy.KEEP) for i in range(tokenizer.n_words)
+    ]
+    assert [tokenizer.id_to_piece(token_id=i) for i in range(tokenizer.n_words)] == expected
+    assert tokenizer.vocab() == expected
+
+
+@pytest.mark.parametrize("token_id", [-1, -100], ids=["minus-one", "negative-hundred"])
+def test_id_to_piece_rejects_negative_token_id(tekkenizer: Tekkenizer, token_id: int) -> None:
+    with pytest.raises(ValueError, match="Token ID must be non-negative"):
+        tekkenizer.id_to_piece(token_id=token_id)
+
+
+@pytest.mark.parametrize("offset", [0, 10], ids=["at-n-words", "past-n-words"])
+def test_id_to_piece_rejects_out_of_range_token_id(tekkenizer: Tekkenizer, offset: int) -> None:
+    with pytest.raises(KeyError):
+        tekkenizer.id_to_piece(token_id=tekkenizer.n_words + offset)
+
+
 def test_vocab_is_built_on_first_use() -> None:
     # A full-size vocabulary, so that the concurrent first calls below overlap.
     tokenizer = Tekkenizer.from_file(path=Path(mistral_common.__file__).parent / "data" / "tekken_240911.json")
@@ -724,6 +761,188 @@ def test_init_rejects_vocab_smaller_than_inner_vocab_size() -> None:
         build_tekkenizer_with_vocab(vocab=quick_vocab(extra_toks=()), vocab_size=257 + 20)
 
 
+def test_init_rejects_vocab_size_smaller_than_num_special_tokens() -> None:
+    with pytest.raises(AssertionError, match=r"\(19, 20\)"):
+        build_tekkenizer_with_vocab(vocab=quick_vocab(extra_toks=()), vocab_size=19)
+
+
+@pytest.mark.parametrize(
+    ("vocab", "max_vocab"),
+    [
+        ([cast(TokenInfo, {"rank": 0, "token_bytes": "AA=="})], None),
+        ([cast(TokenInfo, {"rank": 0, "token_bytes": "AA==", "token_str": "\x00", "extra": 1})], None),
+        (
+            [
+                TokenInfo(rank=0, token_bytes="AA==", token_str="\x00"),
+                TokenInfo(rank=2, token_bytes="AQ==", token_str="\x01"),
+            ],
+            None,
+        ),
+        (
+            [
+                *quick_vocab(extra_toks=()),
+                TokenInfo(rank=256, token_bytes=base64.b64encode(b"dup").decode(), token_str="dup"),
+                TokenInfo(rank=257, token_bytes=base64.b64encode(b"dup").decode(), token_str="dup"),
+            ],
+            None,
+        ),
+        (quick_vocab(extra_toks=()), -1),
+        (quick_vocab(extra_toks=()), 257),
+    ],
+    ids=[
+        "missing-key",
+        "extra-key",
+        "non-contiguous-rank",
+        "duplicate-bytes",
+        "negative-max-vocab",
+        "oversized-max-vocab",
+    ],
+)
+def test_reload_mergeable_ranks_rejects_malformed_inputs(vocab: list[TokenInfo], max_vocab: int | None) -> None:
+    with pytest.raises(AssertionError):
+        _reload_mergeable_ranks(vocab, max_vocab=max_vocab)
+
+
 def test_is_tekkenizer_distinguishes_tekken_from_other_tokenizers(tekkenizer: Tekkenizer) -> None:
     assert is_tekkenizer(tekkenizer)
-    assert not is_tekkenizer(cast(Tokenizer, object()))
+    assert not is_tekkenizer(MistralTokenizer.v1().instruct_tokenizer.tokenizer)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "hello world",
+        "<s>[INST]hello[/INST]</s><pad><unk><SPECIAL_10>",
+        "café 🦊 日本語",
+        "lone surrogate \ud800 and \udfff and pair \ud83d\ude00",
+        " " * 10_000 + "hello",
+    ],
+    ids=["empty", "ascii", "literal-special-tokens", "unicode-emoji", "surrogates", "long-whitespace"],
+)
+@pytest.mark.parametrize(
+    ("bos", "eos"),
+    [(False, False), (True, False), (False, True), (True, True)],
+    ids=["no-boundaries", "bos-only", "eos-only", "both-boundaries"],
+)
+def test_encode_matches_tiktoken_encode_for_ordinary_and_edge_inputs(
+    tekkenizer: Tekkenizer, text: str, bos: bool, eos: bool
+) -> None:
+    expected = [t + tekkenizer.num_special_tokens for t in tekkenizer._model.encode(text)]
+    if bos:
+        expected = [tekkenizer.bos_id, *expected]
+    if eos:
+        expected = [*expected, tekkenizer.eos_id]
+
+    assert tekkenizer.encode(s=text, bos=bos, eos=eos) == expected
+
+
+def test_encode_backtracking_error_raises_value_error() -> None:
+    pattern = (
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|"
+        r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|"
+        r"\p{N}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+"
+    )
+    vocab = quick_vocab([])
+    tokenizer = Tekkenizer(
+        vocab=vocab,
+        special_tokens=deprecated_special_tokens(),
+        pattern=pattern,
+        vocab_size=len(vocab) + 20,
+        num_special_tokens=20,
+        version=TokenizerVersion.v3,
+    )
+
+    with pytest.raises(ValueError, match=r"^Regex error while tokenizing") as exc_info:
+        tokenizer.encode(s=" " * 1_000_000, bos=False, eos=False)
+
+    cause = exc_info.value.__cause__
+    assert cause is not None
+    assert (type(cause).__module__, type(cause).__name__) == ("pyo3_runtime", "PanicException")
+
+
+class PanicException(BaseException):
+    pass
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [KeyboardInterrupt(), PanicException("not from pyo3_runtime")],
+    ids=["keyboard-interrupt", "foreign-panic"],
+)
+def test_encode_reraises_non_panic_base_exceptions(
+    tekkenizer: Tekkenizer, monkeypatch: pytest.MonkeyPatch, exc: BaseException
+) -> None:
+    def _raise(*args: object, **kwargs: object) -> list[int]:
+        raise exc
+
+    monkeypatch.setattr(tekkenizer._model, "encode_ordinary", _raise)
+    with pytest.raises(type(exc)) as exc_info:
+        tekkenizer.encode(s="hello", bos=False, eos=False)
+    assert exc_info.value is exc
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+def test_decode_all_empty_input_across_policies(tekkenizer: Tekkenizer, policy: SpecialTokenPolicy) -> None:
+    assert tekkenizer._decode_all(tokens=[], special_token_policy=policy) == []
+    assert tekkenizer.decode(tokens=[], special_token_policy=policy) == ""
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+@pytest.mark.parametrize(
+    ("make_tokens", "expected_bad_id"),
+    [
+        (lambda _n: [-1], lambda _n: -1),
+        (lambda _n: [-1000], lambda _n: -1000),
+        (lambda _n: [276, -1], lambda _n: -1),
+        (lambda _n: [1, -1], lambda _n: -1),
+        (lambda n: [n], lambda n: n),
+        (lambda n: [n + 1], lambda n: n + 1),
+        (lambda _n: [10**30], lambda _n: 10**30),
+        (lambda n: [276, n], lambda n: n),
+    ],
+    ids=[
+        "neg-one",
+        "neg-large",
+        "mixed-regular-and-neg",
+        "mixed-special-and-neg",
+        "at-n-words",
+        "above-n-words",
+        "overflow",
+        "mixed-regular-and-oob",
+    ],
+)
+def test_decode_rejects_out_of_range_token_ids(
+    tekkenizer: Tekkenizer,
+    policy: SpecialTokenPolicy,
+    make_tokens: Callable[[int], list[int]],
+    expected_bad_id: Callable[[int], int],
+) -> None:
+    tokens = make_tokens(tekkenizer.n_words)
+    bad_id = expected_bad_id(tekkenizer.n_words)
+    expected_msg = re.escape(f"Token ID must be in [0, {tekkenizer.n_words}), got {bad_id}")
+    with pytest.raises(ValueError, match=expected_msg):
+        tekkenizer.decode(tokens=tokens, special_token_policy=policy)
+
+
+@pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
+@pytest.mark.parametrize(
+    "make_token_id",
+    [
+        lambda _n: -1,
+        lambda _n: -1000,
+        lambda n: n,
+        lambda n: n + 1,
+        lambda _n: 10**30,
+    ],
+    ids=["neg-one", "neg-large", "at-n-words", "above-n-words", "overflow"],
+)
+def test_id_to_byte_piece_rejects_out_of_range_token_ids(
+    tekkenizer: Tekkenizer,
+    policy: SpecialTokenPolicy,
+    make_token_id: Callable[[int], int],
+) -> None:
+    token_id = make_token_id(tekkenizer.n_words)
+    expected_msg = re.escape(f"Token ID must be in [0, {tekkenizer.n_words}), got {token_id}")
+    with pytest.raises(ValueError, match=expected_msg):
+        tekkenizer.id_to_byte_piece(token_id=token_id, special_token_policy=policy)

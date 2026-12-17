@@ -51,12 +51,14 @@ mistral_common serve mistralai/Magistral-Small-2507 [validation_mode] \
 #### Command Line Options
 
 - `tokenizer_path`: Path to the tokenizer. Can be a HuggingFace model ID or a local path.
-- `validation_mode`: Validation mode to use, choices in: "test", "finetuning", "serving", "agnostic" (Optional, defaults to `"test"`)
+- `validation_mode`: [ValidationMode][mistral_common.protocol.instruct.validator.ValidationMode] to use, choices in: `"test"`, `"finetuning"`, `"serving"`, `"agnostic"` (optional, defaults to `"test"`). See [Validation modes](./requests.md#validation-modes).
 - `--host`: API host (default: `127.0.0.1`)
 - `--port`: API port (default: `0` - auto-selects available port)
 - `--engine-url`: URL of the engine (default: `http://127.0.0.1:8080`)
 - `--engine-backend`: Engine backend to use (default: `llama_cpp`)
 - `--timeout`: Timeout for the engine in seconds, a positive finite number such as `30` or `1.5` (default: `60`)
+
+If the engine requires an API key, set the `API_KEY` environment variable; it is sent to the engine as an `Authorization: Bearer` header.
 
 ## Available Routes
 

@@ -109,6 +109,8 @@ class SpeechRequest(BaseCompletionRequest):
 
         Raises:
             AssertionError: If decoded reference audio has no detectable format.
+            AudioDecodeException: If the reference audio bytes cannot be decoded,
+                or the audio is multi-channel and `strict` is `True`.
             ValidationError: If neither ref_audio nor voice is provided.
         """
         seed = openai_request.get("seed")

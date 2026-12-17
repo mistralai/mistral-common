@@ -80,7 +80,7 @@ def expected_v7() -> dict[str, Any]:
         "start_anchor": _TOOL_ANCHORS,
         "fields": {
             "tool_calls": {
-                "open": SpecialTokens.tool_calls.value,
+                "open_pattern": re.escape(SpecialTokens.tool_calls.value) + "(?P<id>)",
                 "close": SpecialTokens.eos.value,
                 "content": "json",
                 "transform_each": True,
@@ -159,8 +159,13 @@ def _pre_v11_tool_calls(*, with_id: bool) -> dict[str, Any]:
     transform: dict[str, Any] = {"id": "{id}"} if with_id else {}
     transform["type"] = "function"
     transform["function"] = {"name": "{name}", "arguments": "{arguments}"}
+    open_field = (
+        {"open_pattern": re.escape(SpecialTokens.tool_calls.value) + "(?P<id>)"}
+        if with_id
+        else {"open": SpecialTokens.tool_calls.value}
+    )
     return {
-        "open": SpecialTokens.tool_calls.value,
+        **open_field,
         "close": SpecialTokens.eos.value,
         "content": "json",
         "transform_each": True,
@@ -364,6 +369,18 @@ def test_v11_open_pattern_matches_call_with_and_without_id() -> None:
     assert without_id is not None and without_id.group("name") == "f" and without_id.group("id") == ""
 
 
+@pytest.mark.parametrize("version", [TokenizerVersion.v3, TokenizerVersion.v7], ids=["v3", "v7"])
+def test_pre_v11_open_pattern_captures_empty_id(version: TokenizerVersion) -> None:
+    template = generate_response_template(tokenizer_version=version, thinking_mode=ThinkingMode.none)
+    tool_calls_field = template["fields"]["tool_calls"]
+    assert "open" not in tool_calls_field
+    match = re.fullmatch(
+        pattern=tool_calls_field["open_pattern"] + ".*",
+        string=f'{SpecialTokens.tool_calls.value}[{{"name": "f", "arguments": {{}}}}]{SpecialTokens.eos.value}',
+    )
+    assert match is not None and match.group("id") == ""
+
+
 @pytest.mark.parametrize(
     ("version", "think", "n_tool_calls", "with_thinking", "format_kind", "thinking_mode"),
     [
@@ -396,10 +413,12 @@ def test_matches_experimental_parser(
 
     tool_calls_field = template["fields"]["tool_calls"]
     if format_kind == "json-array":
-        assert "open_pattern" not in tool_calls_field
-        assert tool_calls_field["open"] == SpecialTokens.tool_calls.value
+        assert "open" not in tool_calls_field
+        open_pattern = tool_calls_field["open_pattern"]
         assert tool_calls_field["transform_each"] is True
         region = tokenizer.decode(tokens=tool_call_tokens[0], special_token_policy=SpecialTokenPolicy.KEEP)
+        match = re.fullmatch(pattern=open_pattern + ".*", string=region)
+        assert match is not None and match.group("id") == ""
         payload = json.loads(
             s=region[len(SpecialTokens.tool_calls.value) :].strip().removesuffix(SpecialTokens.eos.value)
         )

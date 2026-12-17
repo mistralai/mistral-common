@@ -49,8 +49,8 @@ def _mock_png_response(image: Image.Image | None = None) -> Mock:
 @pytest.mark.parametrize(
     ("image", "match"),
     [
-        pytest.param("not base64 at all!!", "starting with 'not base64 at all!!'", id="not-base64"),
-        pytest.param("aGVsbG8gd29ybGQ=", "starting with 'aGVsbG8gd29ybGQ='", id="not-an-image"),
+        pytest.param("not base64 at all!!", "Encountered an error when decoding base64 image payload", id="not-base64"),
+        pytest.param("aGVsbG8gd29ybGQ=", "Encountered an error when decoding base64 image payload", id="not-an-image"),
         pytest.param(b"notanimage", "from bytes", id="bytes-not-an-image"),
         pytest.param(42, "got int", id="int"),
         pytest.param(None, "got NoneType", id="none"),
@@ -79,7 +79,7 @@ def test_image_from_chunk_bare_file_name_is_unsupported(tmp_path: Path, monkeypa
     _create_test_image((8, 8)).save(tmp_path / "file.png")
     monkeypatch.chdir(tmp_path)
 
-    with pytest.raises(ValueError, match="Unsupported image url scheme"):
+    with pytest.raises(ValueError, match="Unsupported image URL scheme"):
         image_from_chunk(chunk=ImageURLChunk(image_url="file.png"))
 
 
@@ -122,7 +122,7 @@ def test_download_image_passes_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
         download_image(url="https://example.com/image.png", timeout=10.0)
     assert mock_get.call_args.kwargs.get("timeout") == 10.0
 
-    timeout_error = requests.exceptions.ReadTimeout("timed out")
+    timeout_error = requests.exceptions.ReadTimeout("timed out", request=Mock(), response=Mock())
     with (
         patch("mistral_common.image.requests.get", side_effect=timeout_error),
         pytest.raises(
@@ -132,19 +132,21 @@ def test_download_image_passes_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
         ) as exc_info,
     ):
         download_image(url="https://example.com/image.png", timeout=10.0)
-    assert exc_info.value.__cause__ is timeout_error
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.request is None
+    assert exc_info.value.response is None
 
 
-def test_download_image_preserves_request_error() -> None:
+def test_download_image_wraps_request_error() -> None:
     request_error = requests.exceptions.ConnectionError("connection failed")
 
     with (
         patch("mistral_common.image.requests.get", side_effect=request_error),
-        pytest.raises(requests.exceptions.ConnectionError) as exc_info,
+        pytest.raises(ImageDecodeException, match=r"^Error downloading the image\.$") as exc_info,
     ):
         download_image(url="https://example.com/image.png", timeout=10.0)
 
-    assert exc_info.value is request_error
+    assert exc_info.value.__cause__ is None
 
 
 def test_download_image_preserves_image_error() -> None:
@@ -251,8 +253,10 @@ def test_download_image_http_error() -> None:
     response._content = b"Not found"
 
     with patch("mistral_common.image.requests.get", return_value=response):
-        with pytest.raises(requests.exceptions.HTTPError, match="404 Client Error"):
+        with pytest.raises(ImageDecodeException, match=r"^Error downloading the image: HTTP 404\.$") as exc_info:
             download_image(url="https://invalid.url/image.jpg", timeout=10.0)
+
+    assert exc_info.value.__cause__ is None
 
 
 def test_maybe_load_image_from_str_or_bytes_rejects_malformed_data_url() -> None:

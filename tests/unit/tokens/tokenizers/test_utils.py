@@ -7,7 +7,7 @@ import huggingface_hub
 import pytest
 from huggingface_hub.utils import httpx as hub_httpx
 
-from mistral_common.exceptions import MistralCommonException
+from mistral_common.exceptions import HfHubException, MistralCommonException
 from mistral_common.tokens.tokenizers.utils import (
     download_tokenizer_from_hf_hub,
     get_one_valid_tokenizer_file,
@@ -16,12 +16,138 @@ from mistral_common.tokens.tokenizers.utils import (
 
 _REPO_ID = "mistralai/Mistral-7B-v0.1"
 _COMMIT = "RANDOM_REVISION"
+_SECRET_TOKEN = "hf_secret_token_123"
+_HUB_URL = f"https://huggingface.co/api/models/{_REPO_ID}/revision/{_COMMIT}?token={_SECRET_TOKEN}"
 
-_NETWORK_ERRORS: list[Exception] = [
-    hub_httpx.ConnectError("no connection"),
-    hub_httpx.ReadTimeout("timed out"),
-    huggingface_hub.errors.OfflineModeIsEnabled("offline mode is enabled"),
+
+def _hub_request() -> hub_httpx.Request:
+    return hub_httpx.Request("GET", _HUB_URL, headers={"Authorization": f"Bearer {_SECRET_TOKEN}"})
+
+
+def _hub_response(status_code: int) -> hub_httpx.Response:
+    return hub_httpx.Response(
+        status_code,
+        request=_hub_request(),
+        text=f"error for {_REPO_ID}@{_COMMIT} with {_SECRET_TOKEN}",
+    )
+
+
+_NETWORK_ERRORS = [
+    pytest.param(
+        hub_httpx.ConnectError(
+            f"connection failed for {_HUB_URL} ({_REPO_ID} {_COMMIT} {_SECRET_TOKEN})",
+            request=_hub_request(),
+        ),
+        "Could not connect to the Hugging Face Hub.",
+        id="connect-error",
+    ),
+    pytest.param(
+        hub_httpx.ReadTimeout(
+            f"timed out for {_HUB_URL} ({_REPO_ID} {_COMMIT} {_SECRET_TOKEN})",
+            request=_hub_request(),
+        ),
+        "Timed out while connecting to the Hugging Face Hub.",
+        id="read-timeout",
+    ),
+    pytest.param(
+        huggingface_hub.errors.OfflineModeIsEnabled(
+            f"offline mode for {_HUB_URL} ({_REPO_ID} {_COMMIT} {_SECRET_TOKEN})"
+        ),
+        "Offline mode is enabled for the Hugging Face Hub.",
+        id="offline-mode",
+    ),
 ]
+
+_HUB_HTTP_ERRORS = [
+    pytest.param(
+        huggingface_hub.errors.RepositoryNotFoundError(
+            f"404 Repository Not Found for {_HUB_URL}",
+            response=_hub_response(404),
+        ),
+        "Hugging Face Hub repository not found.",
+        id="repo-not-found",
+    ),
+    pytest.param(
+        huggingface_hub.errors.RevisionNotFoundError(
+            f"404 Revision Not Found for {_HUB_URL}",
+            response=_hub_response(404),
+        ),
+        "Hugging Face Hub revision not found.",
+        id="revision-not-found",
+    ),
+    pytest.param(
+        huggingface_hub.errors.GatedRepoError(
+            f"401 Cannot access gated repo {_HUB_URL}",
+            response=_hub_response(401),
+        ),
+        "Access to the Hugging Face Hub repository is gated or requires authentication.",
+        id="gated-401",
+    ),
+    pytest.param(
+        huggingface_hub.errors.DisabledRepoError(
+            f"403 Disabled repo {_HUB_URL}",
+            response=_hub_response(403),
+        ),
+        "Access to the Hugging Face Hub repository is disabled.",
+        id="disabled-403",
+    ),
+    pytest.param(
+        huggingface_hub.errors.HfHubHTTPError(
+            f"403 Forbidden for {_HUB_URL}",
+            response=_hub_response(403),
+        ),
+        "Hugging Face Hub request failed with HTTP 403.",
+        id="forbidden-403",
+    ),
+    pytest.param(
+        huggingface_hub.errors.HfHubHTTPError(
+            f"500 Internal Server Error for {_HUB_URL}",
+            response=_hub_response(500),
+        ),
+        "Hugging Face Hub request failed with HTTP 500.",
+        id="server-error-500",
+    ),
+    pytest.param(
+        hub_httpx.HTTPStatusError(
+            f"502 Bad Gateway for {_HUB_URL}",
+            request=_hub_request(),
+            response=_hub_response(502),
+        ),
+        "Hugging Face Hub request failed with HTTP 502.",
+        id="http-status-error-502",
+    ),
+]
+
+_DOWNLOAD_ERRORS = [
+    pytest.param(
+        huggingface_hub.errors.RemoteEntryNotFoundError(
+            f"404 Entry Not Found for {_HUB_URL}",
+            response=_hub_response(404),
+        ),
+        "Tokenizer file not found in the Hugging Face Hub repository.",
+        id="remote-entry-not-found",
+    ),
+    pytest.param(
+        huggingface_hub.errors.LocalEntryNotFoundError(
+            f"Cannot find {_REPO_ID}@{_COMMIT} at {_HUB_URL} with {_SECRET_TOKEN}"
+        ),
+        "Tokenizer file not found in the local Hugging Face Hub cache.",
+        id="local-entry-not-found",
+    ),
+    *_NETWORK_ERRORS,
+    *_HUB_HTTP_ERRORS,
+]
+
+
+def _assert_hf_hub_exception(raised: HfHubException, expected_message: str) -> None:
+    assert type(raised) is HfHubException
+    assert isinstance(raised, MistralCommonException)
+    assert raised.__cause__ is None
+    assert raised.__suppress_context__ is True
+    assert str(raised) == expected_message
+    for sensitive in (_REPO_ID, _COMMIT, _HUB_URL, _SECRET_TOKEN):
+        assert sensitive not in str(raised)
+        assert sensitive not in repr(raised)
 
 
 def _cached_tokenizer_path(cache_dir: Path) -> Path:
@@ -75,10 +201,10 @@ def test_download_tokenizer_from_hf_hub_local_files_only_uses_cache_dir(custom_c
 
 
 @pytest.mark.usefixtures("empty_default_cache")
-@pytest.mark.parametrize("network_error", _NETWORK_ERRORS)
+@pytest.mark.parametrize(("network_error", "_expected_message"), _NETWORK_ERRORS)
 @patch("huggingface_hub.HfApi.list_repo_files")
 def test_download_tokenizer_from_hf_hub_offline_fallback_uses_cache_dir(
-    mock_list_repo_files: MagicMock, network_error: Exception, custom_cache: Path
+    mock_list_repo_files: MagicMock, network_error: Exception, _expected_message: str, custom_cache: Path
 ) -> None:
     mock_list_repo_files.side_effect = network_error
 
@@ -96,30 +222,72 @@ def test_download_tokenizer_from_hf_hub_falls_back_to_cache_on_real_connection_e
     assert Path(tokenizer_path) == _cached_tokenizer_path(cache_dir=custom_cache)
 
 
-@pytest.mark.parametrize("network_error", _NETWORK_ERRORS)
+@pytest.mark.parametrize(("hub_error", "expected_message"), [*_NETWORK_ERRORS, *_HUB_HTTP_ERRORS])
 @patch("huggingface_hub.HfApi.list_repo_files")
-def test_download_tokenizer_from_hf_hub_force_download_raises_network_error(
-    mock_list_repo_files: MagicMock, network_error: Exception
+def test_download_tokenizer_from_hf_hub_force_download_raises_hf_hub_exception(
+    mock_list_repo_files: MagicMock, hub_error: Exception, expected_message: str
 ) -> None:
-    mock_list_repo_files.side_effect = network_error
+    mock_list_repo_files.side_effect = hub_error
 
-    with pytest.raises(type(network_error), match=str(network_error)):
-        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, force_download=True)
+    with pytest.raises(HfHubException) as exc_info:
+        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=_COMMIT, token=_SECRET_TOKEN, force_download=True)
+
+    _assert_hf_hub_exception(raised=exc_info.value, expected_message=expected_message)
 
 
 @pytest.mark.usefixtures("empty_default_cache")
-@pytest.mark.parametrize("network_error", _NETWORK_ERRORS)
+@pytest.mark.parametrize(("network_error", "expected_message"), _NETWORK_ERRORS)
 @patch("huggingface_hub.HfApi.list_repo_files")
 def test_download_tokenizer_from_hf_hub_offline_without_cache_raises(
-    mock_list_repo_files: MagicMock, network_error: Exception
+    mock_list_repo_files: MagicMock, network_error: Exception, expected_message: str
 ) -> None:
     mock_list_repo_files.side_effect = network_error
 
-    with pytest.raises(FileNotFoundError, match="Could not connect to the Hugging Face Hub and no local files"):
-        download_tokenizer_from_hf_hub(repo_id=_REPO_ID)
+    with pytest.raises(HfHubException) as exc_info:
+        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=_COMMIT, token=_SECRET_TOKEN)
 
-    with pytest.raises(FileNotFoundError, match="No local files found for the repo ID"):
-        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, local_files_only=True)
+    _assert_hf_hub_exception(raised=exc_info.value, expected_message=expected_message)
+
+    with pytest.raises(FileNotFoundError, match="No local files found for the repo ID and revision.") as local_exc:
+        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=_COMMIT, local_files_only=True)
+
+    assert _REPO_ID not in str(local_exc.value)
+    assert _COMMIT not in str(local_exc.value)
+
+
+@pytest.mark.usefixtures("empty_default_cache")
+@pytest.mark.parametrize(("hub_error", "expected_message"), _HUB_HTTP_ERRORS)
+@patch("huggingface_hub.HfApi.list_repo_files")
+def test_download_tokenizer_from_hf_hub_http_error_falls_back_to_cache_or_raises_hf_hub_exception(
+    mock_list_repo_files: MagicMock, hub_error: Exception, expected_message: str, custom_cache: Path
+) -> None:
+    mock_list_repo_files.side_effect = hub_error
+    revision = huggingface_hub.constants.DEFAULT_REVISION
+
+    tokenizer_path = download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=revision, cache_dir=custom_cache)
+    assert Path(tokenizer_path) == _cached_tokenizer_path(cache_dir=custom_cache)
+
+    with pytest.raises(HfHubException) as exc_info:
+        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=revision, token=_SECRET_TOKEN)
+
+    _assert_hf_hub_exception(raised=exc_info.value, expected_message=expected_message)
+
+
+@pytest.mark.parametrize(("download_error", "expected_message"), _DOWNLOAD_ERRORS)
+@patch("huggingface_hub.hf_hub_download")
+@patch("huggingface_hub.HfApi.list_repo_files", return_value=["tekken.json"])
+def test_download_tokenizer_from_hf_hub_download_error_raises_hf_hub_exception(
+    mock_list_repo_files: MagicMock,
+    mock_hf_hub_download: MagicMock,
+    download_error: Exception,
+    expected_message: str,
+) -> None:
+    mock_hf_hub_download.side_effect = download_error
+
+    with pytest.raises(HfHubException) as exc_info:
+        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=_COMMIT, token=_SECRET_TOKEN)
+
+    _assert_hf_hub_exception(raised=exc_info.value, expected_message=expected_message)
 
 
 @pytest.mark.parametrize("force_download", [False, True])
@@ -130,9 +298,11 @@ def test_download_tokenizer_from_hf_hub_unexpected_error_raises_general_error(
     mock_list_repo_files.side_effect = RuntimeError("boom")
 
     with pytest.raises(MistralCommonException, match="Something went wrong") as exc_info:
-        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, force_download=force_download)
+        download_tokenizer_from_hf_hub(repo_id=_REPO_ID, revision=_COMMIT, force_download=force_download)
 
     assert isinstance(exc_info.value.__cause__, RuntimeError)
+    assert _REPO_ID not in str(exc_info.value)
+    assert _COMMIT not in str(exc_info.value)
 
 
 @pytest.mark.usefixtures("empty_default_cache")
@@ -277,10 +447,11 @@ def test_download_tokenizer_from_hf_hub_selects_file_and_forwards_arguments(
 ) -> None:
     mock_list_repo_files.return_value = files
     if expected is None:
-        with pytest.raises(ValueError, match="No valid tokenizer file found in the repo"):
+        with pytest.raises(ValueError, match="No valid tokenizer file found in the repo.") as exc_info:
             download_tokenizer_from_hf_hub(
                 repo_id=_REPO_ID, token=None, revision=None, local_files_only=False, force_download=False
             )
+        assert _REPO_ID not in str(exc_info.value)
         mock_hf_hub_download.assert_not_called()
         return
     mock_hf_hub_download.return_value = expected

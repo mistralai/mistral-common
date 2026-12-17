@@ -32,7 +32,7 @@ async def redirect_to_docs() -> RedirectResponse:
 
 
 @tokenize_router.post("/")
-async def tokenize_request(
+def tokenize_request(
     request: ChatCompletionRequest | OpenAIChatCompletionRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> list[int]:
@@ -53,7 +53,7 @@ async def tokenize_request(
 
 
 @decode_router.post("/string")
-async def detokenize_to_string(
+def detokenize_to_string(
     settings: Annotated[Settings, Depends(get_settings)],
     tokens: list[int] = Body(default_factory=list),
     special_token_policy: SpecialTokenPolicy = Body(default=SpecialTokenPolicy.IGNORE),
@@ -81,7 +81,7 @@ async def detokenize_to_string(
 
 
 @decode_router.post("/")
-async def detokenize_to_assistant_message(
+def detokenize_to_assistant_message(
     settings: Annotated[Settings, Depends(get_settings)],
     tokens: list[int] = Body(default_factory=list),
 ) -> AssistantMessage:
@@ -159,7 +159,7 @@ async def detokenize_to_assistant_message(
 
 
 @main_router.post("/v1/chat/completions", tags=["chat", "completions"])
-async def generate(
+def generate(
     request: ChatCompletionRequest | OpenAIChatCompletionRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AssistantMessage:
@@ -167,6 +167,7 @@ async def generate(
 
     The request is validated and tokenized locally, then forwarded to the
     engine, and the returned tokens are detokenized into an assistant message.
+    If an API key is set, it is sent to the engine as a bearer token.
 
     Args:
         request: The chat completion request, in Mistral or OpenAI format.
@@ -185,7 +186,7 @@ async def generate(
         request = ChatCompletionRequest.from_openai(**request.model_dump())
     else:
         extra_fields = {}
-    tokens_ids = await tokenize_request(request, settings)
+    tokens_ids = tokenize_request(request=request, settings=settings)
 
     exclude_fields = {"messages", "tools"}
 
@@ -208,6 +209,7 @@ async def generate(
                     "return_tokens": True,
                     **request_json,
                 },
+                headers={"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else None,
                 timeout=settings.timeout,
             )
         else:
@@ -224,4 +226,4 @@ async def generate(
         tokens = TypeAdapter(list[int]).validate_python(response.json()["tokens"], strict=True)
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(status_code=502, detail=f"Engine returned an invalid response: {e!r}")
-    return await detokenize_to_assistant_message(settings, tokens)
+    return detokenize_to_assistant_message(settings=settings, tokens=tokens)

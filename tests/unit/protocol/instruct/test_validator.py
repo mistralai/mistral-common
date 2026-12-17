@@ -42,6 +42,8 @@ from mistral_common.protocol.instruct.messages import (
 )
 from mistral_common.protocol.instruct.request import (
     ChatCompletionRequest,
+    InstructRequest,
+    ModelSettings,
     ReasoningEffort,
 )
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
@@ -49,13 +51,13 @@ from mistral_common.protocol.instruct.validator import (
     MistralRequestValidator,
     MistralRequestValidatorV3,
     MistralRequestValidatorV5,
-    MistralRequestValidatorV11,
     MistralRequestValidatorV13,
     MistralRequestValidatorV15,
     ValidationMode,
     get_validator,
 )
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, TokenizerVersion
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.fixtures.audio import get_dummy_audio_chunk, get_dummy_audio_url_chunk
 from tests.fixtures.chunks import get_content_chunks
 from tests.integration.chat_recipes import build_tool_call_messages, build_user_content_request
@@ -68,9 +70,10 @@ _V3_UP_TO_V11_VERSIONS = [
     version for version in _ALL_VERSIONS if TokenizerVersion.v3 <= version <= TokenizerVersion.v11
 ]
 _PRE_V7_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v7]
+_V7_UP_TO_V11_VERSIONS = [
+    version for version in _ALL_VERSIONS if TokenizerVersion.v7 <= version <= TokenizerVersion.v11
+]
 _V7_AND_LATER_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v7]
-_PRE_V11_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v11]
-_POST_V11_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v11]
 _PRE_V13_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v13]
 _POST_V13_VERSIONS = [version for version in _ALL_VERSIONS if version >= TokenizerVersion.v13]
 _PRE_V15_VERSIONS = [version for version in _ALL_VERSIONS if version < TokenizerVersion.v15]
@@ -97,9 +100,9 @@ def _tool_convo(content: "str | list[Any]") -> _Messages:
 
 
 # Per-version chunk allow-lists, mirroring the validator dispatch: base allows
-# text only; v3 adds image chunks to user messages; v7 (V5) adds audio to user
-# and audio+think to system; v11 adds think to assistant; v15 drops the tool
-# content check and removes think from system.
+# text only; v3 adds image chunks to user messages; v7 (V5) and v11 add audio
+# to user and system; v13 adds think to assistant and system; v15 drops the
+# tool content check and removes think from system.
 def _user_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
     if chunk_name == "text":
         return True
@@ -113,13 +116,13 @@ def _system_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
         return True
     if chunk_name == "audio":
         return version >= TokenizerVersion.v7
-    return TokenizerVersion.v7 <= version < TokenizerVersion.v15
+    return version == TokenizerVersion.v13
 
 
 def _assistant_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
     if chunk_name == "text":
         return True
-    return version >= TokenizerVersion.v11
+    return version >= TokenizerVersion.v13
 
 
 def _tool_chunk_allowed(version: TokenizerVersion, chunk_name: str) -> bool:
@@ -288,14 +291,24 @@ class TestChatStructureAcrossVersions:
                 ],
             )
 
-    def test_serving_requires_model_across_versions(self, version: TokenizerVersion) -> None:
+    @pytest.mark.parametrize(
+        ("invalid_request", "expected_type"),
+        [
+            (ChatCompletionRequest(messages=[UserMessage(content="foo")]), "ChatCompletionRequest"),
+            ({"messages": []}, "dict"),
+            (object(), "object"),
+        ],
+        ids=["chat_completion_request", "dict", "object"],
+    )
+    def test_rejects_non_instruct_request(
+        self, version: TokenizerVersion, invalid_request: Any, expected_type: str
+    ) -> None:
         validator = get_validator(version, ValidationMode.serving)
-        with pytest.raises(InvalidRequestException, match=r"Model name parameter is required for serving mode"):
-            validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))
-
-    def test_test_mode_allows_missing_model_across_versions(self, version: TokenizerVersion) -> None:
-        validator = get_validator(version, ValidationMode.test)
-        validator.validate_request(ChatCompletionRequest(messages=[UserMessage(content="foo")]))
+        with pytest.raises(
+            InvalidRequestException,
+            match=rf"expects a normalized InstructRequest, got {expected_type}\.",
+        ):
+            validator.validate_request(invalid_request)
 
     def test_tool_calls_OK(self, validator_serving: MistralRequestValidator) -> None:
         validator_serving.validate_messages(
@@ -361,8 +374,8 @@ class TestChatStructureAcrossVersions:
             )
 
     def test_allow_tool_results_wrong_order(self, validator_serving: MistralRequestValidator) -> None:
-        # v11+ pairing compares the sets of expected and observed ids, and the count-based
-        # base validator is order-agnostic too, so reversed results are accepted on every
+        # v13+ pairing compares the sets of expected and observed ids, and the count-based
+        # pre-v13 validator is order-agnostic too, so reversed results are accepted on every
         # version; normalizer reordering is owned by the normalization tests.
         validator_serving.validate_messages(
             messages=[
@@ -371,8 +384,8 @@ class TestChatStructureAcrossVersions:
             ],
         )
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_tool_call_duplicate_ids_same_assistant_messages_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_tool_call_duplicate_ids_same_assistant_messages_pre_v13(
         self, version: TokenizerVersion, validator_serving: MistralRequestValidator
     ) -> None:
         # The count-based validator rejects at the final message: 2 calls, 1 result.
@@ -382,15 +395,13 @@ class TestChatStructureAcrossVersions:
         ):
             validator_serving.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_tool_call_duplicate_ids_same_assistant_messages_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_tool_call_duplicate_ids_same_assistant_messages_post_v13(
         self, version: TokenizerVersion, validator_serving: MistralRequestValidator
     ) -> None:
         # The id-aware validator rejects the duplicate id inside the assistant message.
         messages = build_tool_call_messages(call_ids=("123456789", "123456789"), result_ids=("123456789",))
-        with pytest.raises(
-            InvalidMessageStructureException, match=r"Duplicate tool call id 123456789 in assistant message"
-        ):
+        with pytest.raises(InvalidMessageStructureException, match=r"Duplicate tool call id in assistant message"):
             validator_serving.validate_messages(messages=messages)
 
     def test_tool_call_duplicate_ids_different_assistant_messages(
@@ -420,7 +431,9 @@ class TestChatStructureAcrossVersions:
         self, version: TokenizerVersion, validator_serving: MistralRequestValidator
     ) -> None:
         # v15 acceptance is covered by test_v15_accepts_every_reasoning_effort below.
-        request = ChatCompletionRequest(messages=[UserMessage(content="Hello")], reasoning_effort=ReasoningEffort.none)
+        request = InstructRequest[ChatMessage, Tool](
+            messages=[UserMessage(content="Hello")], settings=ModelSettings(reasoning_effort=ReasoningEffort.none)
+        )
         with pytest.raises(InvalidRequestException, match="reasoning_effort='none' is not supported for this model"):
             validator_serving._validate_model_settings(request)
 
@@ -428,7 +441,9 @@ class TestChatStructureAcrossVersions:
     def test_v15_accepts_every_reasoning_effort(
         self, reasoning_effort: ReasoningEffort | None, validator_v15: MistralRequestValidatorV15
     ) -> None:
-        request = ChatCompletionRequest(messages=[UserMessage(content="Hello")], reasoning_effort=reasoning_effort)
+        request = InstructRequest[ChatMessage, Tool](
+            messages=[UserMessage(content="Hello")], settings=ModelSettings(reasoning_effort=reasoning_effort)
+        )
         validator_v15._validate_model_settings(request)
 
 
@@ -459,7 +474,7 @@ def _tool_message_id_expectation(version: TokenizerVersion, variant: str) -> tup
         return (None, None)
     if variant == "missing":
         return (InvalidRequestException, r"Tool call id has to be defined")
-    return (InvalidToolMessageException, r"Tool call id was .* but must be a-z, A-Z, 0-9, with a length of 9")
+    return (InvalidToolMessageException, r"Tool call id must be a-z, A-Z, 0-9, with a length of 9")
 
 
 _TOOL_MESSAGE_ID_ROWS = [
@@ -580,9 +595,12 @@ class TestChunkPolicyAcrossVersions:
             with pytest.raises(InvalidUserMessageException, match=match):
                 validator.validate_messages(_user_convo(chunks))
 
-    def test_system_prompt_with_audio_raises_on_v7(self, audio_content_chunk: AudioChunk | AudioURLChunk) -> None:
-        # Only the V5 validator (selected by v7) forbids system+audio.
-        validator = get_validator(TokenizerVersion.v7, ValidationMode.serving)
+    @pytest.mark.parametrize("version", _V7_UP_TO_V11_VERSIONS, ids=lambda v: v.value)
+    def test_system_prompt_with_audio_raises_v7_to_v11(
+        self, version: TokenizerVersion, audio_content_chunk: AudioChunk | AudioURLChunk
+    ) -> None:
+        # V5 (selected by v7) and V11 (selected by v11) forbid system+audio.
+        validator = get_validator(version, ValidationMode.serving)
         messages = [
             SystemMessage(content="This is a system prompt"),
             UserMessage(content=[audio_content_chunk]),
@@ -596,8 +614,8 @@ class TestChunkPolicyAcrossVersions:
         ):
             validator.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_system_prompt_with_audio_allowed_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_system_prompt_with_audio_allowed_post_v13(
         self, version: TokenizerVersion, audio_content_chunk: AudioChunk | AudioURLChunk
     ) -> None:
         validator = get_validator(version, ValidationMode.serving)
@@ -714,10 +732,10 @@ class TestToolCallIdPolicyAcrossVersionsAndModes:
         validator = get_validator(version, mode)
         match = self._expected_rejection(version, mode, variant)
         if match is None:
-            validator.validate_request(ChatCompletionRequest(messages=messages, model="test"))
+            validator.validate_request(InstructRequest(messages=messages))
         else:
             with pytest.raises(InvalidFunctionCallException, match=match):
-                validator.validate_request(ChatCompletionRequest(messages=messages, model="test"))
+                validator.validate_request(InstructRequest(messages=messages))
 
     @pytest.mark.parametrize(
         ("version", "variant", "exc_type", "match"),
@@ -937,8 +955,8 @@ class TestFinetuningPolicyAcrossVersions:
             FinetuningAssistantMessage(content="foo"),
         ]
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_parallel_tool_extra_result_rejected_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_parallel_tool_extra_result_rejected_pre_v13(
         self, version: TokenizerVersion, validator_finetuning: MistralRequestValidator
     ) -> None:
         # The count-based validator rejects at the final assistant message.
@@ -947,8 +965,8 @@ class TestFinetuningPolicyAcrossVersions:
         ):
             validator_finetuning.validate_messages(messages=self._parallel_tool_extra_result_messages())
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_parallel_tool_extra_result_rejected_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_parallel_tool_extra_result_rejected_post_v13(
         self, version: TokenizerVersion, validator_finetuning: MistralRequestValidator
     ) -> None:
         # The id-aware validator rejects the unknown third result id when it is consumed.
@@ -1099,36 +1117,36 @@ class TestAgnosticPolicyAcrossVersions:
                 ],
             )
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_extra_tool_response_accepted_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_extra_tool_response_accepted_pre_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "999999999"))
         validator_agnostic.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_extra_tool_response_rejected_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_extra_tool_response_rejected_post_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "999999999"))
         with pytest.raises(InvalidMessageStructureException, match=r"Unexpected tool call id"):
             validator_agnostic.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _PRE_V11_VERSIONS, ids=lambda v: v.value)
-    def test_duplicate_tool_response_accepted_pre_v11(
+    @pytest.mark.parametrize("version", _PRE_V13_VERSIONS, ids=lambda v: v.value)
+    def test_duplicate_tool_response_accepted_pre_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "123456789"))
         validator_agnostic.validate_messages(messages=messages)
 
-    @pytest.mark.parametrize("version", _POST_V11_VERSIONS, ids=lambda v: v.value)
-    def test_duplicate_tool_response_rejected_post_v11(
+    @pytest.mark.parametrize("version", _POST_V13_VERSIONS, ids=lambda v: v.value)
+    def test_duplicate_tool_response_rejected_post_v13(
         self, version: TokenizerVersion, validator_agnostic: MistralRequestValidator
     ) -> None:
         messages = build_tool_call_messages(call_ids=("123456789",), result_ids=("123456789", "123456789"))
         with pytest.raises(
             InvalidMessageStructureException,
-            match=r"Duplicate tool call id 123456789 in tool results",
+            match=r"Duplicate tool call id in tool results",
         ):
             validator_agnostic.validate_messages(messages=messages)
 
@@ -1232,7 +1250,7 @@ class TestValidateTools:
     def test_tool_function_invalid_schema(self, version: TokenizerVersion) -> None:
         validator = get_validator(version, ValidationMode.test)
         with pytest.raises(
-            InvalidToolSchemaException, match=r"^Invalid tool schema: 32 is not valid under any of the given schemas"
+            InvalidToolSchemaException, match=r"^Invalid tool schema: must be a valid Draft 7 JSON Schema\.$"
         ):
             validator._validate_tools(tools=[Tool(function=Function(name="function_name", parameters={"type": 32}))])
 
@@ -1244,7 +1262,7 @@ class TestValidateTools:
         (TokenizerVersion.v2, MistralRequestValidator),
         (TokenizerVersion.v3, MistralRequestValidatorV3),
         (TokenizerVersion.v7, MistralRequestValidatorV5),
-        (TokenizerVersion.v11, MistralRequestValidatorV11),
+        (TokenizerVersion.v11, MistralRequestValidatorV5),
         (TokenizerVersion.v13, MistralRequestValidatorV13),
         (TokenizerVersion.v15, MistralRequestValidatorV15),
     ],
@@ -1259,3 +1277,88 @@ def test_get_validator_version_mapping(version: TokenizerVersion, expected_class
 def test_get_validator_mode_passed_correctly(mode: ValidationMode) -> None:
     validator = get_validator(TokenizerVersion.v2, mode)
     assert validator._mode == validator.mode == mode
+
+
+_PAIRING_TOOL_CALL = ToolCall(id="abcdef123", function=FunctionCall(name="get_weather", arguments='{"city": "Paris"}'))
+_PAIRING_TOOL_RESULT = ToolMessage(content="22", tool_call_id="abcdef123")
+_PAIRING_USER = UserMessage(content="Thanks")
+# Serving and test conversations end with a user message, finetuning and agnostic ones with an assistant answer.
+_PAIRING_NEXT_MESSAGE: dict[ValidationMode, ChatMessage] = {
+    ValidationMode.test: _PAIRING_USER,
+    ValidationMode.serving: _PAIRING_USER,
+    ValidationMode.finetuning: AssistantMessage(content="It is 22 degrees in Paris."),
+    ValidationMode.agnostic: AssistantMessage(content="It is 22 degrees in Paris."),
+}
+_PAIRING_PREFIXES = pytest.mark.parametrize(
+    "prefix", [[], [UserMessage(content="Hi")]], ids=["leading_assistant", "after_user"]
+)
+
+
+class TestToolCallPairingFromFirstMessage:
+    r"""Tool calls and results pair the same way in first position as after a user message."""
+
+    @_PAIRING_PREFIXES
+    @pytest.mark.parametrize("mode", list(_PAIRING_NEXT_MESSAGE))
+    def test_tool_call_followed_by_its_result_is_accepted(
+        self, version: TokenizerVersion, mode: ValidationMode, prefix: list[ChatMessage]
+    ) -> None:
+        messages = [
+            *prefix,
+            AssistantMessage(tool_calls=[_PAIRING_TOOL_CALL]),
+            _PAIRING_TOOL_RESULT,
+            _PAIRING_NEXT_MESSAGE[mode],
+        ]
+
+        get_validator(version, mode).validate_messages(messages)
+
+    @_PAIRING_PREFIXES
+    @pytest.mark.parametrize("mode", [ValidationMode.serving, ValidationMode.finetuning, ValidationMode.agnostic])
+    def test_tool_call_without_result_is_rejected(
+        self, version: TokenizerVersion, mode: ValidationMode, prefix: list[ChatMessage]
+    ) -> None:
+        messages = [*prefix, AssistantMessage(tool_calls=[_PAIRING_TOOL_CALL]), _PAIRING_NEXT_MESSAGE[mode]]
+
+        with pytest.raises(
+            InvalidMessageStructureException, match=r"Not the same number of function calls and responses"
+        ):
+            get_validator(version, mode).validate_messages(messages)
+
+    @pytest.mark.parametrize(
+        ("version", "mode"),
+        [
+            *[(version, ValidationMode.serving) for version in _ALL_VERSIONS],
+            *[(version, ValidationMode.test) for version in _POST_V13_VERSIONS],
+            *[
+                (version, mode)
+                for version in _ALL_VERSIONS
+                for mode in [ValidationMode.finetuning, ValidationMode.agnostic]
+            ],
+        ],
+        ids=lambda param: param.value,
+    )
+    def test_leading_tool_result_without_call_is_rejected(
+        self, version: TokenizerVersion, mode: ValidationMode
+    ) -> None:
+        # Only the exception type is checked: the exact message depends on which structure check runs first.
+        with pytest.raises(InvalidMessageStructureException):
+            get_validator(version, mode).validate_messages([_PAIRING_TOOL_RESULT, _PAIRING_NEXT_MESSAGE[mode]])
+
+    @pytest.mark.parametrize("tokenizer_file", ["tekken_240718.json", "tekken_240911.json"])
+    def test_leading_assistant_tool_call_encodes_in_serving(self, tokenizer_file: str) -> None:
+        tokenizer = MistralTokenizer.from_file(
+            MistralTokenizer._data_path() / tokenizer_file, mode=ValidationMode.serving
+        )
+        messages: list[ChatMessage] = [
+            AssistantMessage(tool_calls=[_PAIRING_TOOL_CALL]),
+            _PAIRING_TOOL_RESULT,
+            _PAIRING_USER,
+        ]
+        request = ChatCompletionRequest(messages=messages, model="test")
+
+        tokens = tokenizer.encode_chat_completion(request).tokens
+
+        assert tokenizer.decode(tokens, special_token_policy=SpecialTokenPolicy.KEEP) == (
+            "<s>[INST][/INST][TOOL_CALLS]"
+            '[{"name": "get_weather", "arguments": {"city": "Paris"}, "id": "abcdef123"}]</s>'
+            '[TOOL_RESULTS]{"content": 22, "call_id": "abcdef123"}[/TOOL_RESULTS][INST]Thanks[/INST]'
+        )

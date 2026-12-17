@@ -1,7 +1,9 @@
 from pathlib import Path
 from typing import Generic
 
+from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import (
+    InvalidRequestException,
     TokenizerException,
 )
 from mistral_common.protocol.fim.request import FIMRequest
@@ -142,10 +144,11 @@ class MistralTokenizer(
 
         Args:
             instruct_tokenizer: Versioned tokenizer that performs the actual tokenization.
-            validator: Validator applied to requests before normalization. Its mode
-                (serving/finetuning/test) controls which constraints are enforced.
-            request_normalizer: Normalizer converting validated ChatCompletionRequests
-                into InstructRequests ready for tokenization.
+            validator: Validator applied to normalized InstructRequests. Its
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                controls which constraints are enforced.
+            request_normalizer: Normalizer converting ChatCompletionRequests
+                into InstructRequests before validation and tokenization.
         """
         self._chat_completion_request_validator = validator
         self._instruct_request_normalizer = request_normalizer
@@ -156,7 +159,8 @@ class MistralTokenizer(
         r"""The validation mode of the tokenizer.
 
         Returns:
-            The ValidationMode (serving, finetuning, or test) used by this tokenizer's validator.
+            The [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+            used by this tokenizer's validator.
         """
         return self._chat_completion_request_validator.mode
 
@@ -252,7 +256,10 @@ class MistralTokenizer(
                 locally logged-in token. If `None`, uses no token.
             revision: Git branch, tag, or commit hash to download. If `None`, uses
                 the latest revision of the default branch.
-            mode: The validation mode to use for the loaded tokenizer.
+            mode: Validation mode applied when encoding chat completion requests.
+                Defaults to `ValidationMode.test`. See
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                for the rules enforced in each mode.
             force_download: If `True`, re-downloads the tokenizer even if it is
                 already present in the local Hugging Face cache.
             local_files_only: If `True`, only uses the local cache and never hits
@@ -285,7 +292,10 @@ class MistralTokenizer(
         Args:
             tokenizer_filename: Path to a tekken (.json containing "tekken" in the
                 name) or sentencepiece (.model) tokenizer file.
-            mode: The validation mode to use for the loaded tokenizer.
+            mode: Validation mode applied when encoding chat completion requests.
+                Defaults to `ValidationMode.test`. See
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
+                for the rules enforced in each mode.
 
         Returns:
             The loaded tokenizer, configured with the version-appropriate
@@ -376,13 +386,17 @@ class MistralTokenizer(
     ) -> TokenizedType:
         r"""Encode a chat completion request into tokens.
 
-        Validates the request, normalizes it into an InstructRequest, and tokenizes
-        it. This is the main entry point for chat tokenization.
+        Normalizes the chat request into an InstructRequest, validates it
+        according to `self.mode` (see
+        [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]),
+        and tokenizes it. This is the main entry point for chat tokenization.
 
         Args:
             request: The chat completion request to encode.
-            max_model_input_len: Maximum number of input tokens the model accepts.
-                Used only when `request.truncate_for_context_length` is `True` to
+            max_model_input_len: Deprecated and will be removed in 2.0.0: truncate the
+                conversation before encoding instead. Passing a value other than `None`
+                emits a `DeprecationWarning`. Maximum number of input tokens the model
+                accepts. Used only when `request.truncate_for_context_length` is `True` to
                 truncate the conversation from the start. If `None`, no truncation
                 is applied.
 
@@ -393,10 +407,20 @@ class MistralTokenizer(
         Raises:
             TokenizerException: If `request.truncate_for_context_length` is `True` but
                 `max_model_input_len` is `None`.
-            MistralCommonException: If request validation fails.
+            MistralCommonException: If request validation fails under `self.mode`
+                (see
+                [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]).
         """
-
-        validated_request = self._chat_completion_request_validator.validate_request(request)
+        if max_model_input_len is not None:
+            warn_once(
+                key="MistralTokenizer.encode_chat_completion.max_model_input_len",
+                message=(
+                    "`MistralTokenizer.encode_chat_completion(max_model_input_len=...)` is deprecated and will be "
+                    "removed in 2.0.0. Truncate the conversation before encoding instead."
+                ),
+                category=DeprecationWarning,
+                stacklevel=3,
+            )
 
         if max_model_input_len is None and request.truncate_for_context_length:
             # the max_model_input_len arg should not be optional ;
@@ -406,7 +430,11 @@ class MistralTokenizer(
                 "encoding a chat completion request with truncation, but no max model len was provided",
             )
 
-        instruct_request = self._instruct_request_normalizer.from_chat_completion_request(validated_request)
+        if self.mode == ValidationMode.serving and request.model is None:
+            raise InvalidRequestException("Model name parameter is required for serving mode")
+
+        normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
+        instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)
 
         if request.truncate_for_context_length:
             instruct_request.truncate_at_max_tokens = max_model_input_len

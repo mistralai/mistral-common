@@ -75,10 +75,19 @@ class TestTransformersMistralCommonParity:
             reasoning_effort_default=reasoning_effort_default,
         )
 
-        # Build HF tokenizer for Tekken-based token ID comparison
-        hf_tokenizer = None
-        if not config.spm:
-            hf_tokenizer = build_hf_tokenizer(tekken_path=tokenizer_path, chat_template=chat_template)
+        # Token ID comparison: apply_chat_template(tokenize=True) vs mistral-common.
+        # Skipped for image/audio configs because multimodal tokens are generated
+        # by encoders (not from text), so token IDs won't match.
+        # Skipped for SPM because building an HF tokenizer from SPM is a separate concern.
+        # Skipped for V1 because V1 emits control markers (e.g. [INST]) as literal
+        # text, but the HF tokenizer treats them as special tokens and encodes
+        # them as single IDs, making token-level parity impossible.
+        compare_hf_tokens = (
+            not config.image and not config.audio and not config.spm and config.version > TokenizerVersion.v1
+        )
+        hf_tokenizer = (
+            build_hf_tokenizer(tekken_path=tokenizer_path, chat_template=chat_template) if compare_hf_tokens else None
+        )
 
         if config.version <= TokenizerVersion.v2:
             for conv in conversations:
@@ -105,14 +114,7 @@ class TestTransformersMistralCommonParity:
                     openai_message["role"] = "developer"
             developer_encoded = encode_transformers_from_openai(chat_template, developer_request)
 
-            # Token ID comparison: apply_chat_template(tokenize=True) vs mistral-common
-            # Skipped for image/audio configs because multimodal tokens are generated
-            # by encoders (not from text), so token IDs won't match.
-            # Skipped for SPM because building an HF tokenizer from SPM is a separate concern.
-            # Skipped for V1 because V1 emits control markers (e.g. [INST]) as literal
-            # text, but the HF tokenizer treats them as special tokens and encodes
-            # them as single IDs, making token-level parity impossible.
-            if not config.image and not config.audio and not config.spm and config.version > TokenizerVersion.v1:
+            if compare_hf_tokens:
                 assert hf_tokenizer is not None
                 hf_tokens = encode_hf_tokens(hf_tokenizer, conversation.model_copy(deep=True), keep_name_for_tools=True)
                 mc_tokens = mistral_tokenizer.encode_chat_completion(conversation.model_copy(deep=True)).tokens
