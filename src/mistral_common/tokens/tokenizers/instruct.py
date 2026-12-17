@@ -839,7 +839,7 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             raise ValueError(f"Unknown chunk type: {type(chunk).__name__}.")
 
     @staticmethod
-    def _maybe_put_image_first(content: list[ContentChunk]) -> list[ContentChunk]:
+    def _maybe_put_image_first(content: Sequence[ContentChunk]) -> list[ContentChunk]:
         # Compatibility hack: this belongs in normalization and will be removed in an upcoming version.
         image_types = (ImageChunk, ImageURLChunk)
         if (
@@ -848,11 +848,14 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             and all(isinstance(chunk, TextChunk) for chunk in content[:-1])
         ):
             return [content[-1], *content[:-1]]
-        return content
+        return list(content)
 
     def _encode_content_chunks(
-        self, content: Sequence[ContentChunk]
+        self, content: Sequence[ContentChunk], force_img_first: bool
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
+        if force_img_first:
+            content = self._maybe_put_image_first(content=content)
+
         tokens: list[int] = []
         images: list[np.ndarray] = []
         audio: list[Audio] = []
@@ -1009,7 +1012,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         tokens = [self.BEGIN_SYSTEM]
         if isinstance(content := message.content, str):
             content = [TextChunk(text=content)]
-        content_tokens, images, audios = self._encode_content_chunks(content)
+        content_tokens, images, audios = self._encode_content_chunks(content=content, force_img_first=True)
         assert not images, f"System messages cannot contain images, got {len(images)}."
         tokens += content_tokens
         tokens.append(self.END_SYSTEM)
@@ -1038,10 +1041,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         if isinstance(content, str):
             return super().encode_user_content(content, is_last, system_prompt)
 
-        if force_img_first:
-            content = self._maybe_put_image_first(content)
-
-        tokens, images, audio = self._encode_content_chunks(content)
+        tokens, images, audio = self._encode_content_chunks(content=content, force_img_first=force_img_first)
         return tokens, images, audio
 
     def encode_user_message(
@@ -1277,7 +1277,9 @@ class InstructTokenizerV7(InstructTokenizerV3):
             if isinstance(message.content, str):
                 curr_tokens = self._encode_normal_content_assistant_message(message)
             elif isinstance(message.content, list):
-                content_tokens, images, audios = self._encode_content_chunks(message.content)
+                content_tokens, images, audios = self._encode_content_chunks(
+                    content=message.content, force_img_first=True
+                )
                 assert not images and not audios, (
                     f"Assistant messages cannot contain images or audios, got {len(images)} images "
                     f"and {len(audios)} audios."
@@ -1452,7 +1454,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
             images: list[np.ndarray] = []
             audios: list[Audio] = []
         else:
-            content_tokens, images, audios = self._encode_content_chunks(message.content)
+            content_tokens, images, audios = self._encode_content_chunks(content=message.content, force_img_first=True)
 
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,

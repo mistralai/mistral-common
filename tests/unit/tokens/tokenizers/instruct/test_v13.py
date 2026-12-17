@@ -7,10 +7,11 @@ import numpy as np
 import pytest
 
 from mistral_common.exceptions import TokenizerException
-from mistral_common.protocol.instruct.chunk import TextChunk, ThinkChunk
+from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
+    ToolMessage,
 )
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Tool
@@ -51,6 +52,7 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_open_think_text_and_call_request,
     build_prefixed_text_request,
     build_prefixed_tool_call_and_content_request,
+    build_red_image_chunk,
     build_system_and_user_words_request,
     build_system_audio_request,
     build_system_list_content_request,
@@ -1215,3 +1217,56 @@ def test_encode_assistant_list_content_keeps_trailing_spaces(
 
     expected_text = "[THINK]T1[/THINK]A1  " + ("" if prefix else "</s>")
     assert decode_keep(tokenizer=with_think_tokenizer, tokenized=Tokenized(tokens=tokens)) == expected_text
+
+
+_RED_IMG_TOKENS = "[IMG][IMG][IMG_BREAK][IMG][IMG][IMG_END]"
+
+
+@pytest.mark.parametrize(
+    argnames="content_factory, expected_text, expected_num_images",
+    argvalues=[
+        pytest.param(
+            lambda: [TextChunk(text="a"), build_red_image_chunk()],
+            f"[TOOL_RESULTS]{_RED_IMG_TOKENS}a[/TOOL_RESULTS]",
+            1,
+            id="text-then-image",
+        ),
+        pytest.param(
+            lambda: [TextChunk(text="a"), TextChunk(text="b"), build_red_image_chunk()],
+            f"[TOOL_RESULTS]{_RED_IMG_TOKENS}ab[/TOOL_RESULTS]",
+            1,
+            id="two-texts-then-image",
+        ),
+        pytest.param(
+            lambda: [build_red_image_chunk(), TextChunk(text="a")],
+            f"[TOOL_RESULTS]{_RED_IMG_TOKENS}a[/TOOL_RESULTS]",
+            1,
+            id="image-then-text",
+        ),
+        pytest.param(
+            lambda: [TextChunk(text="a"), build_red_image_chunk(), TextChunk(text="b")],
+            f"[TOOL_RESULTS]a{_RED_IMG_TOKENS}b[/TOOL_RESULTS]",
+            1,
+            id="text-image-text",
+        ),
+        pytest.param(
+            lambda: [TextChunk(text="a"), build_red_image_chunk(), build_red_image_chunk()],
+            f"[TOOL_RESULTS]a{_RED_IMG_TOKENS}{_RED_IMG_TOKENS}[/TOOL_RESULTS]",
+            2,
+            id="text-then-two-images",
+        ),
+    ],
+)
+def test_encode_tool_message_image_ordering(
+    image_tokenizer: InstructTokenizerV13,
+    content_factory: Callable[[], list[ContentChunk]],
+    expected_text: str,
+    expected_num_images: int,
+) -> None:
+    r"""Place a single trailing image before leading text chunks in tool messages."""
+    message = ToolMessage(content=content_factory(), tool_call_id="call12345")
+    tokens, images, audios = image_tokenizer.encode_tool_message(message=message, is_before_last_user_message=False)
+
+    assert len(images) == expected_num_images
+    assert audios == []
+    assert decode_keep(tokenizer=image_tokenizer, tokenized=Tokenized(tokens=tokens)) == expected_text

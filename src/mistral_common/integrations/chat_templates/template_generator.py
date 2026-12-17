@@ -632,11 +632,41 @@ def _generate_macros(config: TemplateConfig) -> str:
         "    {%- elif content -%}",
     ]
 
+    # Image-first reordering for callers that support images (user and v15+ tool).
+    if config.image_support:
+        lines.extend(
+            [
+                "        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}",
+                "        {%- if support_images -%}",
+                "            {#- When content has one trailing image preceded only by text blocks, put image first. #}",
+                "            {%- for block in content -%}",
+                "                {%- if block['type'] == 'text' -%}",
+                "                    {%- if block['text'] -%}",
+                "                        {%- if _ns_img.img is not none -%}",
+                "                            {%- set _ns_img.valid = false -%}",
+                "                        {%- else -%}",
+                "                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}",
+                "                        {%- endif -%}",
+                "                    {%- endif -%}",
+                "                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}",
+                "                    {%- set _ns_img.img = block -%}",
+                "                {%- else -%}",
+                "                    {%- set _ns_img.valid = false -%}",
+                "                {%- endif -%}",
+                "            {%- endfor -%}",
+                "            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}",
+                "                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}",
+                "            {%- endif -%}",
+                "        {%- endif -%}",
+            ]
+        )
+
     # SPM prev_img tracking: create local namespace
     if config.spm and config.image_support:
         lines.append("        {%- set _ns = namespace(prev_img=initial_prev_img) -%}")
 
-    lines.append("        {%- for block in content -%}")
+    loop_target = "_ns_img.blocks" if config.image_support else "content"
+    lines.append(f"        {{%- for block in {loop_target} -%}}")
 
     # SPM prev_img: add space before text if previous block was image
     if config.spm and config.image_support:
@@ -1370,48 +1400,26 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
         # =================================================================
         # v7+ path: self-contained, no tag/render_content duplication
         # =================================================================
-        needs_content_prep = config.image_support or (
-            config.version >= TokenizerVersion.v13 and not config.audio_support
+        needs_content_prep = (
+            config.version >= TokenizerVersion.v13 and not config.image_support and not config.audio_support
         )
 
         if needs_content_prep:
-            # --- Content preparation: sort/reorder list content ---
+            # --- Content preparation: v13+ non-multimodal sort blocks by type ---
             lines.append("        {%- if message['content'] is not string and message['content'] %}")
-
-            if config.image_support:
-                lines.append(
-                    "            {#- When content has exactly one image and one text block, put image first. #}"
-                )
-                lines.append(
-                    "            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}"  # noqa: E501
-                )
-                lines.append("                {%- set blocks = [message['content'][1], message['content'][0]] %}")
-                lines.append("            {%- else %}")
-                lines.append("                {%- set blocks = message['content'] %}")
-                lines.append("            {%- endif %}")
-                lines.append("            {%- set user_content = blocks %}")
-            else:
-                # v13+ non-audio: sort blocks by type
-                lines.append("            {%- set user_content = message['content'] | sort(attribute='type') %}")
-
-            if config.spm and config.image_support:
-                # SPM + prev_img: list content gets [INST] without space
-                lines.append("            {%- set inst_tag = '" + _BEGIN_INST + "' %}")
-
+            lines.append("            {%- set user_content = message['content'] | sort(attribute='type') %}")
             lines.append("        {%- else %}")
             lines.append("            {%- set user_content = message['content'] %}")
-
-            if config.spm and config.image_support:
-                # SPM + prev_img: string content gets [INST] with a space, unless it is empty
-                lines.append(
-                    "            {%- set inst_tag = '" + _BEGIN_INST + "' ~ (' ' if message['content'] else '') %}"
-                )
-
             lines.append("        {%- endif %}")
 
         # --- Emit [INST] tag ---
         if config.spm and config.image_support:
-            lines.append("        {{- inst_tag -}}")
+            # SPM + prev_img: string content gets [INST] with a space (unless empty); list content gets [INST]
+            lines.append(
+                "        {{- '"
+                + _BEGIN_INST
+                + "' ~ (' ' if message['content'] is string and message['content'] else '') -}}"  # noqa: E501
+            )
         elif config.spm:
             lines.append("        {{- '" + _BEGIN_INST + "' ~ (' ' if message['content'] else '') -}}")
         else:
@@ -1492,23 +1500,10 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
             lines.append("            {{- " + rc_str + " -}}")
             lines.append("        {%- elif message['content'] | length > 0 %}")
 
-        # Shared: image sorting + render_content for list case (pre-v7 only, call site 3)
-        if config.image_support:
-            lines.append("            {#- When content has exactly one image and one text block, put image first. #}")
-            lines.append(
-                "            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}"  # noqa: E501
-            )
-            lines.append("                {%- set blocks = [message['content'][1], message['content'][0]] %}")
-            lines.append("            {%- else %}")
-            lines.append("                {%- set blocks = message['content'] %}")
-            lines.append("            {%- endif %}")
-            block_var = "blocks"
-        else:
-            block_var = "message['content']"
-
+        # Shared: render_content for list case (pre-v7 only, call site 3)
         rc_list = _render_content_call(
             config=config,
-            content_expr=block_var,
+            content_expr="message['content']",
             context_name="user message content",
             supported_types_desc=user_types_desc,
             support_thinking=False,
