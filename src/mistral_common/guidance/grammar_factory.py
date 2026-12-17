@@ -98,7 +98,9 @@ JINJA_PATHS = {
 }
 
 
-_TOOL_CALL_GRAMMAR = "{tool_calls_token} SAFE_WS? {tool_name} {args_token} SAFE_WS? %json {args_json} SAFE_WS?"
+_TOOL_CALL_GRAMMAR = "{tool_calls_token} SAFE_WS? {tool_name} {call_id}{args_token} SAFE_WS? %json {args_json} SAFE_WS?"
+# Call IDs are 9 alphanumeric characters, see `_TOOL_CALL_ID_REGEX` in `protocol/instruct/validator.py`.
+_CALL_ID_GRAMMAR = "({call_id_token} /[a-zA-Z0-9]{{9}}/)? "
 
 
 @dataclass(frozen=True)
@@ -223,6 +225,7 @@ def _convert_tool_calls(
     parallel_tool_calls: bool,
     get_special_token_id: Callable[[str], str],
     force_tool_names: bool,
+    allow_call_id: bool,
 ) -> str:
     r"""Convert tool definitions into a lark grammar fragment.
 
@@ -239,6 +242,8 @@ def _convert_tool_calls(
             lark grammar syntax.
         force_tool_names: If `True`, pin non-strict tool calls to the names in
             `tools` rather than accepting any tool name.
+        allow_call_id: If `True`, accept an optional `[CALL_ID]` token and call
+            ID between the tool name and `[ARGS]`, as encoded by v11 tokenizers.
 
     Returns:
         The lark grammar string for tool calls, or an empty string when mode
@@ -249,6 +254,11 @@ def _convert_tool_calls(
 
     tool_calls_token = get_special_token_id(SpecialTokens.tool_calls.value)
     args_token = get_special_token_id(SpecialTokens.args.value)
+    call_id = (
+        _CALL_ID_GRAMMAR.format(call_id_token=get_special_token_id(SpecialTokens.call_id.value))
+        if allow_call_id
+        else ""
+    )
 
     any_strict_true = any(tool.function.strict for tool in tools) if tools else False
 
@@ -269,6 +279,7 @@ def _convert_tool_calls(
     grammar_parts = [
         _TOOL_CALL_GRAMMAR.format(
             tool_calls_token=tool_calls_token,
+            call_id=call_id,
             args_token=args_token,
             tool_name=name,
             args_json=args_json,
@@ -477,6 +488,8 @@ class GrammarFactory:
             parallel_tool_calls=parallel_tool_calls,
             get_special_token_id=self._special_token_lark,
             force_tool_names=force_tool_names,
+            # v11 is the only version that encodes call IDs in assistant tool calls
+            allow_call_id=self._tokenizer.version == TokenizerVersion.v11,
         )
         think_with_json = self._tokenizer.version.supports_model_settings
 
