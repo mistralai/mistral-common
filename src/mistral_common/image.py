@@ -12,6 +12,12 @@ from mistral_common.types import TimeoutType
 from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
 from mistral_common.utils.download import DOWNLOAD_TIMEOUT_ENV_KEY, resolve_download_timeout
 
+# Pillow writes these formats back without changing the decoded pixels. Saving any other source
+# format again (JPEG, WebP, ...) re-compresses the image with Pillow's defaults, or fails for
+# formats Pillow can only read, so those images are serialized as PNG instead.
+_LOSSLESS_SERIALIZATION_FORMATS = frozenset({"PNG", "GIF", "BMP", "TIFF"})
+_PNG_WRITABLE_MODES = frozenset({"1", "L", "LA", "I", "I;16", "I;16B", "P", "RGB", "RGBA"})
+
 
 def download_image(url: str, timeout: TimeoutType | None) -> Image.Image:
     r"""Download an image from a URL and return it as a PIL Image.
@@ -109,9 +115,12 @@ def serialize_image_to_byte_str(im: Image.Image, info: SerializationInfo) -> str
     `max_image_b64_len` truncates the base64 string for display, and
     `add_format_prefix` prepends a data:...;base64, prefix.
 
+    Images loaded from PNG, GIF, BMP or TIFF keep their format. Every other
+    image, including JPEG, WebP and images built in memory, is serialized as
+    PNG so that serialization never re-compresses it.
+
     Args:
-        im: The image to serialize. Its format is used, defaulting to PNG
-            when unset.
+        im: The image to serialize.
         info: The pydantic serialization info carrying optional context.
 
     Returns:
@@ -123,7 +132,9 @@ def serialize_image_to_byte_str(im: Image.Image, info: SerializationInfo) -> str
         context = {}
 
     stream = io.BytesIO()
-    im_format = im.format or "PNG"
+    im_format = im.format if im.format in _LOSSLESS_SERIALIZATION_FORMATS else "PNG"
+    if im_format == "PNG" and im.mode not in _PNG_WRITABLE_MODES:
+        im = im.convert("RGBA")
     im.save(stream, format=im_format)
     im_b64 = base64.b64encode(stream.getvalue()).decode("ascii")
     if context and (max_image_b64_len := context.get("max_image_b64_len")):
