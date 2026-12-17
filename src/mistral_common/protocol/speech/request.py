@@ -95,9 +95,9 @@ class SpeechRequest(BaseCompletionRequest):
     def from_openai(cls, openai_request: dict[str, Any], strict: bool = False) -> "SpeechRequest":
         r"""Create a SpeechRequest from an OpenAI-compatible request dictionary.
 
-        Reference audio can be a BytesIO, a file-like object with a .file
-        attribute, raw bytes (decoded via Audio), or an already base64-encoded
-        string (used as-is). A dict voice ({"id": ...}) is normalized to a string.
+        Reference audio can be a BytesIO, an open binary stream, an object with a
+        .file attribute, raw bytes, or a base64-encoded string. Binary streams
+        are read from their current position. A dict voice ({"id": ...}) is normalized to a string.
 
         Args:
             openai_request: Dictionary matching OpenAI's speech request schema.
@@ -125,6 +125,8 @@ class SpeechRequest(BaseCompletionRequest):
                 audio_bytes = ref_audio.getvalue()
             elif hasattr(ref_audio, "file"):
                 audio_bytes = ref_audio.file.read()
+            elif isinstance(ref_audio, (io.BufferedIOBase, io.RawIOBase)):
+                audio_bytes = ref_audio.read()
             else:
                 # Already a string (base64) or bytes
                 audio_bytes = ref_audio
