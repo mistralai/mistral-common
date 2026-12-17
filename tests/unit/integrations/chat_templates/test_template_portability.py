@@ -250,3 +250,40 @@ def test_tool_results_sorted_under_minijinja(version: TokenizerVersion) -> None:
                 eos_token="</s>",
                 add_generation_prompt=False,
             )
+
+
+def test_v15_tool_message_image_first_under_minijinja() -> None:
+    r"""V15 tool-message trailing image reordering works under minijinja (pycompat=False)."""
+    env = _minijinja_env()
+    config = TemplateConfig(
+        version=TokenizerVersion.v15,
+        image_support=True,
+        **_model_settings_kwargs(version=TokenizerVersion.v15),  # type: ignore[arg-type]
+    )
+    template = _rewrite_generation_blocks(build_chat_template(config=config))
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "Use tool"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "123456789", "type": "function", "function": {"name": "f", "arguments": "{}"}}],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "123456789",
+            "content": [
+                {"type": "text", "text": "part1"},
+                {"type": "text", "text": "part2"},
+                {"type": "image_url", "image_url": {"url": "http://example.com/img.png"}},
+            ],
+        },
+    ]
+    rendered = env.render_str(
+        template,
+        messages=messages,
+        tools=[{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}],
+        bos_token="<s>",
+        eos_token="</s>",
+        add_generation_prompt=False,
+    )
+    assert "[TOOL_RESULTS][IMG]part1part2[/TOOL_RESULTS]" in rendered

@@ -42,7 +42,29 @@
     {%- if content is string -%}
         {{- content -}}
     {%- elif content -%}
-        {%- for block in content -%}
+        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}
+        {%- if support_images -%}
+            {#- When content has one trailing image preceded only by text blocks, put image first. #}
+            {%- for block in content -%}
+                {%- if block['type'] == 'text' -%}
+                    {%- if block['text'] -%}
+                        {%- if _ns_img.img is not none -%}
+                            {%- set _ns_img.valid = false -%}
+                        {%- else -%}
+                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}
+                        {%- endif -%}
+                    {%- endif -%}
+                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}
+                    {%- set _ns_img.img = block -%}
+                {%- else -%}
+                    {%- set _ns_img.valid = false -%}
+                {%- endif -%}
+            {%- endfor -%}
+            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}
+                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}
+            {%- endif -%}
+        {%- endif -%}
+        {%- for block in _ns_img.blocks -%}
             {%- if block['type'] == 'text' -%}
                 {{- block['text'] -}}
             {%- elif support_thinking and block['type'] == 'thinking' -%}
@@ -197,19 +219,8 @@
             {{- available_tools }}
             {%- set ns.available_tools_emitted = true %}
         {%- endif %}
-        {%- if message['content'] is not string and message['content'] %}
-            {#- When content has exactly one image and one text block, put image first. #}
-            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}
-                {%- set blocks = [message['content'][1], message['content'][0]] %}
-            {%- else %}
-                {%- set blocks = message['content'] %}
-            {%- endif %}
-            {%- set user_content = blocks %}
-        {%- else %}
-            {%- set user_content = message['content'] %}
-        {%- endif %}
         {{- '[INST]' -}}
-        {{- render_content(content=user_content, context_name='user message content', supported_types_desc='text, image and image_url', support_thinking=false, support_images=true) -}}
+        {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_thinking=false, support_images=true) -}}
         {{- '[/INST]' }}
 
     {#- Assistant messages supports text and thinking content. #}

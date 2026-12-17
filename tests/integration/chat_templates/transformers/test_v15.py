@@ -5,6 +5,7 @@ import pytest
 from jinja2.exceptions import TemplateError
 
 from mistral_common.integrations.chat_templates.chat_templates import generate_chat_template
+from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import (
     ChatCompletionRequest,
@@ -16,6 +17,12 @@ from mistral_common.protocol.instruct.request import (
 from mistral_common.protocol.instruct.validator import ValidationMode
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+from tests.integration.chat_recipes import (
+    build_function_tool,
+    build_image_url_chunk,
+    build_red_image,
+    build_tool_call_request,
+)
 from tests.integration.chat_templates.transformers.hf_utils import (
     build_hf_tokenizer,
     encode_hf_tokens,
@@ -251,3 +258,78 @@ class TestV15ResponseFormat:
 
         with pytest.raises(TemplateError, match="Response format `json_schema` must define the schema"):
             encode_transformers_from_openai(chat_template=template, openai_request=openai_request)
+
+
+class TestV15ToolImageOrdering:
+    @pytest.mark.parametrize(
+        ("result_content", "expected_tool_result"),
+        [
+            pytest.param(
+                [TextChunk(text="result"), build_image_url_chunk(image=build_red_image())],
+                "[TOOL_RESULTS][IMG]result[/TOOL_RESULTS]",
+                id="text-then-image",
+            ),
+            pytest.param(
+                [TextChunk(text="part1"), TextChunk(text="part2"), build_image_url_chunk(image=build_red_image())],
+                "[TOOL_RESULTS][IMG]part1part2[/TOOL_RESULTS]",
+                id="two-texts-then-image",
+            ),
+            pytest.param(
+                [TextChunk(text="result"), build_image_url_chunk(image=build_red_image()), TextChunk(text="")],
+                "[TOOL_RESULTS][IMG]result[/TOOL_RESULTS]",
+                id="text-image-empty-text",
+            ),
+            pytest.param(
+                [TextChunk(text="First"), build_image_url_chunk(image=build_red_image()), TextChunk(text="Second")],
+                "[TOOL_RESULTS]First[IMG]Second[/TOOL_RESULTS]",
+                id="text-image-text",
+            ),
+            pytest.param(
+                [
+                    TextChunk(text="result"),
+                    build_image_url_chunk(image=build_red_image()),
+                    build_image_url_chunk(image=build_red_image()),
+                ],
+                "[TOOL_RESULTS]result[IMG][IMG][/TOOL_RESULTS]",
+                id="text-then-two-images",
+            ),
+        ],
+    )
+    def test_tool_image_ordering_parity(
+        self,
+        tmp_path: Path,
+        result_content: list[ContentChunk],
+        expected_tool_result: str,
+    ) -> None:
+        r"""Verify HF Transformers and mistral-common agree on v15 tool-message image ordering."""
+        tokenizer_path = build_tekken_json(
+            config=TestConfig(version=TokenizerVersion.v15, image=True),
+            output_dir=tmp_path,
+        )
+        mistral_tokenizer = MistralTokenizer.from_file(tokenizer_filename=str(tokenizer_path), mode=ValidationMode.test)
+        template = generate_chat_template(
+            spm=False,
+            tokenizer_version=TokenizerVersion.v15,
+            image_support=True,
+            audio_support=False,
+            thinking_support=False,
+            default_system_prompt=None,
+            plain_thinking_support=False,
+            use_special_token_variables=True,
+            model_settings_fields=frozenset({"reasoning_effort"}),
+            reasoning_effort_values=("none", "high"),
+            reasoning_effort_default="none",
+        )
+        request = build_tool_call_request(
+            tool_name="fn",
+            call_id="test12345",
+            arguments="{}",
+            result_content=result_content,
+            assistant_content="",
+            tools=[build_function_tool(name="fn", description="test", parameters={})],
+        )
+
+        hf_text = encode_transformers(chat_template=template, chat_request=request)
+        mc_text = encode_mistral_common(mistral_tokenizer=mistral_tokenizer, chat_request=request, spm=False)
+        assert hf_text == mc_text
+        assert expected_tool_result in hf_text

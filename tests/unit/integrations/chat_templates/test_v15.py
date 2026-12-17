@@ -536,9 +536,7 @@ class TestV15MultimodalContent:
         )
 
         output = render_template(template, **build_render_args(request))
-        assert "[TOOL_RESULTS]" in output
-        assert "[IMG]" in output
-        assert "result" in output
+        assert "[TOOL_RESULTS][IMG]result[/TOOL_RESULTS]" in output
 
     def test_v15_tool_message_with_audio_content(self) -> None:
         r"""V15 audio template renders tool message with audio content."""
