@@ -316,15 +316,32 @@ class SentencePieceTokenizer(Tokenizer):
 
         Returns:
             The decoded string.
+
+        Raises:
+            ValueError: If `special_token_policy` is invalid, RAISE is set and
+                special tokens are encountered, or any token ID is outside `[0, n_words)`.
         """
         special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
         if special_token_policy == SpecialTokenPolicy.IGNORE:
-            decoded = self._model.decode(tokens)
+            try:
+                decoded = self._model.decode(tokens)
+            except (IndexError, TypeError):
+                # Only scan the tokens on failure to keep the hot path free of a Python loop.
+                self._check_token_ids_in_range(tokens)
+                raise
             assert isinstance(decoded, str), f"Sentencepiece model decoded a {type(decoded)}, not a string."
             return decoded
 
+        self._check_token_ids_in_range(tokens)
         return self._decode_with_special_tokens(tokens, special_token_policy)
+
+    def _check_token_ids_in_range(self, tokens: list[int]) -> None:
+        # SentencePiece reports out-of-range IDs as IndexError or TypeError; raise the same ValueError as Tekkenizer.
+        n_words = self.n_words
+        bad_token = next((t for t in tokens if isinstance(t, (int, np.integer)) and not 0 <= t < n_words), None)
+        if bad_token is not None:
+            raise ValueError(f"Token ID must be in [0, {n_words}), got {bad_token}")
 
     def id_to_piece(self, token_id: int) -> str:
         r"""Convert the given token id to a token piece."""
