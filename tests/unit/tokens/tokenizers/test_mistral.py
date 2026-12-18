@@ -851,6 +851,7 @@ def test_encode_chat_completion_image_placeholder_skips_io_and_decoding(
         media_encoding_policy=policy,  # type: ignore[arg-type]
     )
 
+    assert tokenized.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER
     assert tokenized.images == []
     assert tokenized.audios == []
     text = decode_keep(tokenizer=tokenizer, tokenized=tokenized)
@@ -883,6 +884,7 @@ def test_encode_chat_completion_audio_placeholder_skips_io_and_decoding() -> Non
         media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
     )
 
+    assert tokenized.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER
     assert tokenized.images == []
     assert tokenized.audios == []
     text = decode_keep(tokenizer=tokenizer, tokenized=tokenized)

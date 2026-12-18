@@ -12,6 +12,7 @@ from mistral_common.tokens.tokenizers.base import (
     MediaEncodingPolicy,
     SpecialTokenPolicy,
     SpecialTokens,
+    Tokenized,
     Tokenizer,
     TokenizerVersion,
 )
@@ -235,3 +236,9 @@ class TestMediaEncodingPolicy:
             ValueError, match=r"^Invalid MediaEncodingPolicy\. Expected one of: 'tokenized', 'placeholder'\.$"
         ):
             MediaEncodingPolicy(policy)  # type: ignore[arg-type]
+
+    def test_tokenized_stores_media_encoding_policy(self) -> None:
+        r"""Default `Tokenized.media_encoding_policy` to `TOKENIZED` and preserve explicit values."""
+        assert Tokenized(tokens=[1, 2]).media_encoding_policy == MediaEncodingPolicy.TOKENIZED
+        placeholder = Tokenized(tokens=[1, 2], media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER)
+        assert placeholder.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER

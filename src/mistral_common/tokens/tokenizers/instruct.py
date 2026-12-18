@@ -297,6 +297,7 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
             prefix_ids=prefix_ids,
             images=images,
             audios=audios,
+            media_encoding_policy=media_encoding_policy,
         )
         return tokenized
 

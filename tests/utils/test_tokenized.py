@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from mistral_common.tokens.tokenizers.audio import Audio
-from mistral_common.tokens.tokenizers.base import Tokenized
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, Tokenized
 from tests.utils.tokenized import (
     TOKENIZED_ATOL,
     TOKENIZED_FIELDS,
@@ -42,6 +42,11 @@ def _build_reference() -> Tokenized:
 
 def _unchanged(tokenized: Tokenized) -> None:
     r"""Leave the reference as it is."""
+
+
+def _set_media_encoding_policy_to_placeholder(tokenized: Tokenized) -> None:
+    r"""Switch the media encoding policy to PLACEHOLDER."""
+    tokenized.media_encoding_policy = MediaEncodingPolicy.PLACEHOLDER
 
 
 def _change_second_token(tokenized: Tokenized) -> None:
@@ -298,6 +303,12 @@ def test_assert_tokenized_equal_accepts(actual_change: _Change, expected_change:
             _add_extra_attribute_to_first_audio,
             r"audios.*index 0.*extra",
             id="audios-attribute-only-in-expected",
+        ),
+        pytest.param(
+            _set_media_encoding_policy_to_placeholder,
+            _unchanged,
+            r"media_encoding_policy differs",
+            id="media-encoding-policy-differs",
         ),
     ],
 )

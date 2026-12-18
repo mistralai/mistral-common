@@ -356,7 +356,12 @@ def load_expected_success(
         for index, audio_entry in enumerate(manifest.audios)
     ]
     return ExpectedSuccess(
-        tokenized=Tokenized(tokens=manifest.token_ids, images=images, audios=audios),
+        tokenized=Tokenized(
+            tokens=manifest.token_ids,
+            images=images,
+            audios=audios,
+            media_encoding_policy=media_encoding_policy,
+        ),
         decoded_text=manifest.decoded_text,
     )
 

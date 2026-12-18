@@ -157,7 +157,10 @@ class MediaEncodingPolicy(StrEnum):
             and populate `images`/`audios` on the returned `Tokenized` object.
         PLACEHOLDER: Skip all media I/O and decoding, emit a single `[IMG]` or
             `[AUDIO]` placeholder token per media chunk, and return empty
-            `images` and `audios` lists.
+            `images` and `audios` lists. Each single placeholder replaces the
+            full expanded media block produced under `TOKENIZED`: one `[IMG]`
+            replaces the full `[IMG]`/`[IMG_BREAK]`/`[IMG_END]` grid, and one
+            `[AUDIO]` replaces `[BEGIN_AUDIO]` followed by `[AUDIO]` * N.
     """
 
     TOKENIZED = auto()
@@ -277,9 +280,16 @@ class Tokenized(MistralBase):
         prefix_ids: The token IDs of the prefix section, set for FIM requests.
             `None` for non-FIM requests.
         images: Loaded images referenced by the tokens, as arrays ready for
-            the model. Empty if the request has no images.
+            the model. Empty if the request has no images or was encoded with
+            `MediaEncodingPolicy.PLACEHOLDER`.
         audios: Loaded audio referenced by the tokens, as processed Audio
-            objects. Empty if the request has no audio.
+            objects. Empty if the request has no audio or was encoded with
+            `MediaEncodingPolicy.PLACEHOLDER`.
+        media_encoding_policy: The [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy]
+            used when encoding the request. Under `MediaEncodingPolicy.PLACEHOLDER`,
+            `images` and `audios` are intentionally empty; inspect this field
+            (or count `[IMG]` / `[AUDIO]` markers in `tokens`) to distinguish
+            placeholder outputs from text-only requests.
 
     Examples:
         >>> tokenized = Tokenized(tokens=[1, 2, 3], prefix_ids=[1], images=[], audios=[])
@@ -290,6 +300,7 @@ class Tokenized(MistralBase):
     prefix_ids: list[int] | None = None
     images: list[np.ndarray] = Field(default_factory=list)
     audios: list[Audio] = Field(default_factory=list)
+    media_encoding_policy: MediaEncodingPolicy = MediaEncodingPolicy.TOKENIZED
 
 
 class Tokenizer(ABC):
