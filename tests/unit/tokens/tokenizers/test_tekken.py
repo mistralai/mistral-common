@@ -559,6 +559,41 @@ def test_decode_accepts_policy_values_and_enums(
         assert tekkenizer.decode(tokens=tokens, special_token_policy=policy_arg) == expected[policy]  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("text", ["", "Hi 😀!", "مرحبا 👋", "café", "🇱🇧"])
+def test_decode_stream_round_trip(tekkenizer: Tekkenizer, text: str) -> None:
+    tokens = tekkenizer.encode(s=text, bos=False, eos=False)
+    fragments = list(tekkenizer.decode_stream(tokens=iter(tokens)))
+    assert all(fragments)
+    assert "".join(fragments) == text
+
+
+def test_decode_stream_yields_before_consuming_input(tekkenizer: Tekkenizer) -> None:
+    offset = tekkenizer.num_special_tokens
+    tokens = iter([offset + byte for byte in "😀!".encode()])
+    stream = tekkenizer.decode_stream(tokens=tokens)
+    assert next(stream) == "😀"
+    assert next(tokens) == offset + ord("!")
+
+
+@pytest.mark.parametrize("policy", [SpecialTokenPolicy.IGNORE, SpecialTokenPolicy.KEEP])
+def test_decode_stream_flushes_at_boundaries(tekkenizer: Tekkenizer, policy: SpecialTokenPolicy) -> None:
+    offset = tekkenizer.num_special_tokens
+    tokens = [offset + 0xC3, tekkenizer.bos_id, offset + 0xA9, offset + 0xF0]
+    fragments = tekkenizer.decode_stream(tokens=tokens, special_token_policy=policy)
+    assert "".join(fragments) == tekkenizer.decode(tokens=tokens, special_token_policy=policy)
+
+
+def test_decode_stream_rejects_forbidden_special_token(tekkenizer: Tekkenizer) -> None:
+    with pytest.raises(ValueError, match="special token"):
+        list(tekkenizer.decode_stream(tokens=[tekkenizer.bos_id], special_token_policy=SpecialTokenPolicy.RAISE))
+
+
+def test_decode_stream_rejects_invalid_ids(tekkenizer: Tekkenizer) -> None:
+    for token_id in (-1, tekkenizer.n_words):
+        with pytest.raises(ValueError, match="Token ID"):
+            list(tekkenizer.decode_stream(tokens=[token_id]))
+
+
 def test_decode_rejects_invalid_policy(tekkenizer: Tekkenizer) -> None:
     with pytest.raises(ValueError, match=r"Invalid `special_token_policy` 'keeep'"):
         tekkenizer.decode(tokens=[276], special_token_policy="keeep")  # type: ignore[arg-type]

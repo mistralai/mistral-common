@@ -1,6 +1,8 @@
 import base64
+import codecs
 import json
 import logging
+from collections.abc import Iterable, Iterator
 from functools import cached_property
 from itertools import groupby
 from pathlib import Path
@@ -608,6 +610,41 @@ class Tekkenizer(Tokenizer):
         special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
         return "".join(self._decode_all(tokens, special_token_policy=special_token_policy))
+
+    def decode_stream(
+        self, tokens: Iterable[int], special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE
+    ) -> Iterator[str]:
+        r"""Decode token IDs incrementally, buffering incomplete UTF-8 sequences.
+
+        Joining the fragments gives the same text as decoding the full sequence.
+        A token may produce no text or several characters.
+
+        Args:
+            tokens: Token IDs in generation order.
+            special_token_policy: How to handle special tokens, as in `decode`.
+
+        Yields:
+            Nonempty text fragments as they become available.
+
+        Raises:
+            ValueError: If a token ID or policy is invalid, or a special token is forbidden.
+
+        Examples:
+            Stream text with `for text in tokenizer.decode_stream(tokens=ids): print(text, end="", flush=True)`.
+        """
+        policy = SpecialTokenPolicy.validate(special_token_policy)
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        for token_id in tokens:
+            piece = self.id_to_byte_piece(token_id=token_id, special_token_policy=policy)
+            # Batch decoding ends each run of ordinary bytes even when a special token is ignored.
+            if token_id < self.num_special_tokens:
+                if tail := decoder.decode(b"", final=True):
+                    yield tail
+                decoder.reset()
+            if text := decoder.decode(piece):
+                yield text
+        if tail := decoder.decode(b"", final=True):
+            yield tail
 
     def id_to_piece(self, token_id: int) -> str:
         r"""Convert a token ID to its string representation.
