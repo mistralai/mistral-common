@@ -302,6 +302,9 @@ def load_expected_success(
     root = expected_root if expected_root is not None else _EXPECTED_ROOT
     case_dir = root / case_id
     placeholder_path = case_dir / EXPECTED_PLACEHOLDER_MANIFEST_FILENAME
+    # Only media-bearing cases have a sibling expected_placeholder.json; text-only cases share
+    # expected.json. The manifest.images/manifest.audios check below prevents a media case from
+    # silently falling back to expected.json.
     if media_encoding_policy is MediaEncodingPolicy.PLACEHOLDER and placeholder_path.is_file():
         manifest_path = placeholder_path
     else:
