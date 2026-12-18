@@ -226,7 +226,7 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
                 [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy].
             TokenizerException: If a message has an unknown type.
         """
-        media_encoding_policy = MediaEncodingPolicy.validate(media_encoding_policy)
+        media_encoding_policy = MediaEncodingPolicy(media_encoding_policy)
 
         # init at bos
         images: list[np.ndarray] = []

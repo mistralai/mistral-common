@@ -552,18 +552,11 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
     ]
 
 
+@pytest.mark.usefixtures("forbid_media_io")
 def test_tokenize_audio_placeholder_skips_io_and_emits_single_audio_token(
     tekkenizer: InstructTokenizerV7,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     r"""Emit one `[AUDIO]` token per audio chunk with zero I/O or decoding under `PLACEHOLDER`."""
-
-    def _forbid_audio_io(*args: object, **kwargs: object) -> None:
-        raise AssertionError("Audio decoding or I/O must not run under MediaEncodingPolicy.PLACEHOLDER")
-
-    monkeypatch.setattr(AudioEncoder, "__call__", _forbid_audio_io)
-    monkeypatch.setattr("mistral_common.tokens.tokenizers.audio._requests_lib.get", _forbid_audio_io)
-
     tokenized = tekkenizer.encode_instruct(
         InstructRequest(
             messages=[
@@ -599,8 +592,10 @@ def test_tokenize_audio_placeholder_skips_io_and_emits_single_audio_token(
     assert tokenized.images == []
 
 
-def test_tokenize_audio_placeholder_still_requires_audio_encoder() -> None:
-    r"""Still reject audio chunks in `PLACEHOLDER` mode when no `AudioEncoder` is configured."""
+@pytest.mark.parametrize(argnames="media_encoding_policy", argvalues=list(MediaEncodingPolicy))
+@pytest.mark.usefixtures("forbid_media_io")
+def test_tokenize_audio_requires_audio_encoder(media_encoding_policy: MediaEncodingPolicy) -> None:
+    r"""Reject audio chunks under both policies when no `AudioEncoder` is configured."""
     tokenizer = load_bundled_v7_no_audio_tokenizer()
     instruct_request: InstructRequest = InstructRequest(
         messages=[UserMessage(content=[AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/clip.wav"))])]
@@ -608,7 +603,7 @@ def test_tokenize_audio_placeholder_still_requires_audio_encoder() -> None:
     with pytest.raises(expected_exception=AssertionError, match="audio encoder"):
         tokenizer.instruct_tokenizer.encode_instruct(
             instruct_request,
-            media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+            media_encoding_policy=media_encoding_policy,
         )
 
 

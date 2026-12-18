@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from enum import StrEnum, auto
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Generic, NoReturn, TypeVar
 
 import numpy as np
 from pydantic import ConfigDict, Field
@@ -164,24 +164,9 @@ class MediaEncodingPolicy(StrEnum):
     PLACEHOLDER = auto()
 
     @classmethod
-    def validate(cls, policy: "MediaEncodingPolicy | str") -> "MediaEncodingPolicy":
-        r"""Validate and coerce a media encoding policy to a `MediaEncodingPolicy`.
-
-        Args:
-            policy: The policy to validate, either a `MediaEncodingPolicy` or one
-                of its string values ("tokenized", "placeholder").
-
-        Returns:
-            The validated `MediaEncodingPolicy`.
-
-        Raises:
-            ValueError: If `policy` is not a valid media encoding policy.
-        """
-        try:
-            return cls(policy)
-        except ValueError as e:
-            valid = ", ".join(repr(p.value) for p in cls)
-            raise ValueError(f"Invalid `media_encoding_policy` {policy!r}. Expected one of: {valid}.") from e
+    def _missing_(cls, value: object) -> NoReturn:
+        valid = ", ".join(repr(p.value) for p in cls)
+        raise ValueError(f"Invalid `media_encoding_policy` {value!r}. Expected one of: {valid}.")
 
 
 class TokenizerVersion(StrEnum):

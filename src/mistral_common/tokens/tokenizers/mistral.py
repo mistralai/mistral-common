@@ -421,7 +421,7 @@ class MistralTokenizer(
                 (see
                 [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]).
         """
-        media_encoding_policy = MediaEncodingPolicy.validate(media_encoding_policy)
+        media_encoding_policy = MediaEncodingPolicy(media_encoding_policy)
 
         if max_model_input_len is not None:
             warn_once(

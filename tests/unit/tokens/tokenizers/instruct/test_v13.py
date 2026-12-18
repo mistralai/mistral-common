@@ -1292,11 +1292,32 @@ def test_encode_tool_message_image_ordering(
     assert decode_keep(tokenizer=image_tokenizer, tokenized=Tokenized(tokens=tokens)) == expected_text
 
 
-def test_v13_tool_message_image_placeholder_skips_encoder(
-    image_tokenizer: InstructTokenizerV13,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    argnames="tokenizer_fixture, media_chunk, expected_text",
+    argvalues=[
+        pytest.param(
+            "image_tokenizer",
+            ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/tool.png")),
+            "<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS][IMG]b[/TOOL_RESULTS]",
+            id="image",
+        ),
+        pytest.param(
+            "audio_tokenizer",
+            AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/tool.wav")),
+            "<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS]b[AUDIO][/TOOL_RESULTS]",
+            id="audio",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("forbid_media_io")
+def test_v13_tool_message_media_placeholder_skips_io(
+    request: pytest.FixtureRequest,
+    tokenizer_fixture: str,
+    media_chunk: ContentChunk,
+    expected_text: str,
 ) -> None:
-    r"""Emit a single `[IMG]` token in a v13 tool result without invoking `ImageEncoder`."""
+    r"""Emit a single placeholder token for image or audio tool results with zero media I/O."""
+    tokenizer: InstructTokenizerV13 = request.getfixturevalue(argname=tokenizer_fixture)
     instruct_request = InstructRequest[ChatMessage, Tool](
         messages=[
             UserMessage(content="a"),
@@ -1304,63 +1325,16 @@ def test_v13_tool_message_image_placeholder_skips_encoder(
             ToolMessage(
                 name="f",
                 tool_call_id="123456789",
-                content=[
-                    TextChunk(text="b"),
-                    ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/tool.png")),
-                ],
+                content=[TextChunk(text="b"), media_chunk],
             ),
         ]
     )
 
-    def _forbid_image_encode(*args: object, **kwargs: object) -> None:
-        raise AssertionError("ImageEncoder must not be invoked under MediaEncodingPolicy.PLACEHOLDER")
-
-    monkeypatch.setattr(ImageEncoder, "__call__", _forbid_image_encode)
-
-    tokenized = image_tokenizer.encode_instruct(
+    tokenized = tokenizer.encode_instruct(
         request=instruct_request,
         media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
     )
 
     assert tokenized.images == []
     assert tokenized.audios == []
-    assert decode_keep(tokenizer=image_tokenizer, tokenized=tokenized) == (
-        "<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS][IMG]b[/TOOL_RESULTS]"
-    )
-
-
-def test_v13_tool_message_audio_placeholder_skips_encoder(
-    audio_tokenizer: InstructTokenizerV13,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    r"""Emit a single `[AUDIO]` token in a v13 tool result without invoking `AudioEncoder`."""
-    instruct_request = InstructRequest[ChatMessage, Tool](
-        messages=[
-            UserMessage(content="a"),
-            AssistantMessage(tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="f", arguments="{}"))]),
-            ToolMessage(
-                name="f",
-                tool_call_id="123456789",
-                content=[
-                    TextChunk(text="b"),
-                    AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/tool.wav")),
-                ],
-            ),
-        ]
-    )
-
-    def _forbid_audio_encode(*args: object, **kwargs: object) -> None:
-        raise AssertionError("AudioEncoder must not be invoked under MediaEncodingPolicy.PLACEHOLDER")
-
-    monkeypatch.setattr(AudioEncoder, "__call__", _forbid_audio_encode)
-
-    tokenized = audio_tokenizer.encode_instruct(
-        request=instruct_request,
-        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
-    )
-
-    assert tokenized.images == []
-    assert tokenized.audios == []
-    assert decode_keep(tokenizer=audio_tokenizer, tokenized=tokenized) == (
-        "<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{}</s>[TOOL_RESULTS]b[AUDIO][/TOOL_RESULTS]"
-    )
+    assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text

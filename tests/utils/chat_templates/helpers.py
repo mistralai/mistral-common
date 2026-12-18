@@ -261,15 +261,9 @@ def encode_mistral_common(mistral_tokenizer: MistralTokenizer, chat_request: Cha
     """
     encoded = mistral_tokenizer.encode_chat_completion(
         request=chat_request,
-        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
     )
     mistral_encoded = decode_keep(mistral_tokenizer, encoded)
-    # Collapse each image token sequence ([IMG]...[IMG_BREAK]...[IMG_END]) into a single [IMG].
-    # Each sequence has exactly one [IMG_END], so replacing inner tokens and converting [IMG_END]
-    # preserves one [IMG] per image (important for multi-image inputs).
-    mistral_encoded = mistral_encoded.replace("[IMG]", "").replace("[IMG_BREAK]", "").replace("[IMG_END]", "[IMG]")
-    # Remove audio tokens except one per audio
-    mistral_encoded = mistral_encoded.replace("[AUDIO]", "").replace("[BEGIN_AUDIO]", "[AUDIO]")
     if spm:
         mistral_encoded = mistral_encoded.replace(SPM_WHITESPACE, " ").replace("<0x0A>", "\n")
     return mistral_encoded

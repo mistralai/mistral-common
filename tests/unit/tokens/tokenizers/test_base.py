@@ -198,7 +198,7 @@ class TestSpecialTokenPolicyValidate:
             SpecialTokenPolicy.validate(policy)  # type: ignore[arg-type]
 
 
-class TestMediaEncodingPolicyValidate:
+class TestMediaEncodingPolicy:
     def test_enum_members_and_values(self) -> None:
         r"""Pin the exact public enum member names and lowercase string values."""
         assert list(MediaEncodingPolicy) == [MediaEncodingPolicy.TOKENIZED, MediaEncodingPolicy.PLACEHOLDER]
@@ -214,11 +214,11 @@ class TestMediaEncodingPolicyValidate:
             pytest.param("placeholder", MediaEncodingPolicy.PLACEHOLDER, id="string-placeholder"),
         ],
     )
-    def test_validate_accepts_enum_and_string_values(
+    def test_coerces_enum_and_string_values(
         self, policy: MediaEncodingPolicy | str, expected: MediaEncodingPolicy
     ) -> None:
         r"""Coerce each enum member and its string value to the same policy."""
-        assert MediaEncodingPolicy.validate(policy) is expected
+        assert MediaEncodingPolicy(policy) is expected
 
     @pytest.mark.parametrize(
         "policy",
@@ -229,7 +229,7 @@ class TestMediaEncodingPolicyValidate:
             pytest.param(None, id="none"),
         ],
     )
-    def test_validate_rejects_invalid_values_with_project_message(self, policy: object) -> None:
-        r"""Reject values outside the enum with the project-owned diagnostic, not a bare Enum error."""
+    def test_rejects_invalid_values_with_project_message(self, policy: object) -> None:
+        r"""Reject values outside the enum via `_missing_` with the project-owned diagnostic."""
         with pytest.raises(ValueError, match=r"Invalid `media_encoding_policy`"):
-            MediaEncodingPolicy.validate(policy)  # type: ignore[arg-type]
+            MediaEncodingPolicy(policy)  # type: ignore[arg-type]

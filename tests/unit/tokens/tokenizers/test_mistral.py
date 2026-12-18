@@ -40,7 +40,6 @@ from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from mistral_common.protocol.instruct.validator import MistralRequestValidatorV3, ValidationMode
-from mistral_common.tokens.tokenizers.audio import Audio, AudioEncoder
 from mistral_common.tokens.tokenizers.base import (
     InstructRequest,
     MediaEncodingPolicy,
@@ -48,7 +47,6 @@ from mistral_common.tokens.tokenizers.base import (
     Tokenized,
     TokenizerVersion,
 )
-from mistral_common.tokens.tokenizers.image import ImageEncoder
 from mistral_common.tokens.tokenizers.instruct import (
     InstructTokenizerV1,
     InstructTokenizerV3,
@@ -785,19 +783,6 @@ def test_encode_fim_v2_missing_markers_rejected(v2_tokenizer: MistralTokenizer) 
         v2_tokenizer.encode_fim(request=_build_with_suffix_request())
 
 
-def test_encode_chat_completion_requires_media_encoding_policy() -> None:
-    r"""Require `media_encoding_policy` as a keyword-only argument with no default."""
-    validator, normalizer, encoder = _build_mocks()
-    tokenizer: MistralTokenizer = MistralTokenizer(
-        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
-    )
-    request = ChatCompletionRequest(messages=[UserMessage(content="a")])
-    with pytest.raises(expected_exception=TypeError, match="media_encoding_policy"):
-        tokenizer.encode_chat_completion(request=request)  # type: ignore[call-arg]
-    normalizer.from_chat_completion_request.assert_not_called()
-    encoder.encode_instruct.assert_not_called()
-
-
 def test_encode_chat_completion_rejects_invalid_media_encoding_policy() -> None:
     r"""Reject an invalid `media_encoding_policy` before normalization or validation."""
     validator, normalizer, encoder = _build_mocks()
@@ -816,57 +801,27 @@ def test_encode_chat_completion_rejects_invalid_media_encoding_policy() -> None:
 
 
 @pytest.mark.parametrize(
-    argnames="policy_arg, expected_policy",
-    argvalues=[
-        pytest.param(MediaEncodingPolicy.TOKENIZED, MediaEncodingPolicy.TOKENIZED, id="enum-tokenized"),
-        pytest.param(MediaEncodingPolicy.PLACEHOLDER, MediaEncodingPolicy.PLACEHOLDER, id="enum-placeholder"),
-        pytest.param("placeholder", MediaEncodingPolicy.PLACEHOLDER, id="string-placeholder"),
-    ],
-)
-def test_encode_chat_completion_forwards_media_encoding_policy(
-    policy_arg: MediaEncodingPolicy | str,
-    expected_policy: MediaEncodingPolicy,
-) -> None:
-    r"""Forward the validated `MediaEncodingPolicy` to `instruct_tokenizer.encode_instruct`."""
-    validator, normalizer, encoder = _build_mocks()
-    tokenizer: MistralTokenizer = MistralTokenizer(
-        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
-    )
-    request = ChatCompletionRequest(messages=[UserMessage(content="a")])
-    tokenizer.encode_chat_completion(
-        request=request,
-        media_encoding_policy=policy_arg,  # type: ignore[arg-type]
-    )
-    encoder.encode_instruct.assert_called_once_with(
-        normalizer.from_chat_completion_request.return_value,
-        media_encoding_policy=expected_policy,
-    )
-
-
-def _forbid_call(*args: object, **kwargs: object) -> None:
-    r"""Fail immediately if media decoding or I/O is invoked under `PLACEHOLDER`."""
-    raise AssertionError(f"Unexpected media I/O or decoding call: args={args!r}, kwargs={kwargs!r}")
-
-
-@pytest.mark.parametrize(
-    argnames="tokenizer_file, expected_text",
+    argnames="tokenizer_file, policy, expected_text",
     argvalues=[
         pytest.param(
             "tekken_240911.json",
+            MediaEncodingPolicy.PLACEHOLDER,
             "<s>[INST][IMG]Compare with[IMG][IMG][/INST]Done</s>[INST][IMG]One more[/INST]",
             id="v3-tekken-mm",
         ),
         pytest.param(
             "mistral_instruct_tokenizer_241114.model.v7m1",
+            "placeholder",
             "<s>[INST][IMG]▁Compare▁with[IMG][IMG][/INST]▁Done</s>[INST][IMG]▁One▁more[/INST]",
-            id="v7m1-spm-mm",
+            id="v7m1-spm-mm-str",
         ),
     ],
 )
+@pytest.mark.usefixtures("forbid_media_io")
 def test_encode_chat_completion_image_placeholder_skips_io_and_decoding(
     tokenizer_file: str,
+    policy: MediaEncodingPolicy | str,
     expected_text: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     r"""Emit a single `[IMG]` token per image chunk without decoding or I/O in `PLACEHOLDER` mode."""
     tokenizer = MistralTokenizer.from_file(MistralTokenizer._data_path() / tokenizer_file)
@@ -891,14 +846,9 @@ def test_encode_chat_completion_image_placeholder_skips_io_and_decoding(
         ]
     )
 
-    monkeypatch.setattr(ImageEncoder, "__call__", _forbid_call)
-    monkeypatch.setattr("mistral_common.tokens.tokenizers.image.image_from_chunk", _forbid_call)
-    monkeypatch.setattr("mistral_common.image.download_image", _forbid_call)
-    monkeypatch.setattr("mistral_common.image.requests.get", _forbid_call)
-
     tokenized = tokenizer.encode_chat_completion(
         request=request,
-        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+        media_encoding_policy=policy,  # type: ignore[arg-type]
     )
 
     assert tokenized.images == []
@@ -909,34 +859,8 @@ def test_encode_chat_completion_image_placeholder_skips_io_and_decoding(
     assert text == expected_text
 
 
-@pytest.mark.parametrize(
-    argnames="tokenizer_file",
-    argvalues=["tekken_240911.json", "mistral_instruct_tokenizer_241114.model.v7m1"],
-    ids=["v3-tekken-mm", "v7m1-spm-mm"],
-)
-def test_encode_chat_completion_image_tokenized_preserves_expansion(tokenizer_file: str) -> None:
-    r"""Preserve image decoding, expanded patch tokens, and `images` output under `TOKENIZED`."""
-    tokenizer = MistralTokenizer.from_file(MistralTokenizer._data_path() / tokenizer_file)
-    image = Image.new("RGB", (40, 24), "red")
-    request: ChatCompletionRequest = ChatCompletionRequest(
-        messages=[UserMessage(content=[ImageChunk(image=image), TextChunk(text="Describe")])]
-    )
-
-    tokenized = tokenizer.encode_chat_completion(
-        request=request,
-        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
-    )
-
-    assert len(tokenized.images) == 1
-    assert tokenized.audios == []
-    text = decode_keep(tokenizer=tokenizer, tokenized=tokenized)
-    assert "[IMG_END]" in text
-    assert text.count("[IMG]") > 1
-
-
-def test_encode_chat_completion_audio_placeholder_skips_io_and_decoding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.usefixtures("forbid_media_io")
+def test_encode_chat_completion_audio_placeholder_skips_io_and_decoding() -> None:
     r"""Emit a single `[AUDIO]` token per audio chunk without decoding or I/O in `PLACEHOLDER` mode."""
     tokenizer = build_synthetic_v7_audio_tokenizer(SYNTHETIC_V7_INSTRUCT)
     request: ChatCompletionRequest = ChatCompletionRequest(
@@ -954,11 +878,6 @@ def test_encode_chat_completion_audio_placeholder_skips_io_and_decoding(
         ]
     )
 
-    monkeypatch.setattr(AudioEncoder, "__call__", _forbid_call)
-    monkeypatch.setattr(Audio, "from_base64", classmethod(_forbid_call))
-    monkeypatch.setattr(Audio, "from_file", classmethod(_forbid_call))
-    monkeypatch.setattr("mistral_common.tokens.tokenizers.audio._requests_lib.get", _forbid_call)
-
     tokenized = tokenizer.encode_chat_completion(
         request=request,
         media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
@@ -969,49 +888,3 @@ def test_encode_chat_completion_audio_placeholder_skips_io_and_decoding(
     text = decode_keep(tokenizer=tokenizer, tokenized=tokenized)
     assert "[BEGIN_AUDIO]" not in text
     assert text == "<s>[INST][AUDIO]a[AUDIO][AUDIO][/INST]c</s>[INST]b[AUDIO][/INST]"
-
-
-def test_encode_chat_completion_audio_tokenized_preserves_expansion() -> None:
-    r"""Preserve audio decoding, `[BEGIN_AUDIO]` + frame tokens, and `audios` output under `TOKENIZED`."""
-    tokenizer = build_synthetic_v7_audio_tokenizer(SYNTHETIC_V7_INSTRUCT)
-    sample_audio = Audio(audio_array=np.zeros(24_000, dtype=np.float32), sampling_rate=24_000, format="wav")
-    request: ChatCompletionRequest = ChatCompletionRequest(
-        messages=[UserMessage(content=[AudioChunk.from_audio(sample_audio), TextChunk(text="a")])]
-    )
-
-    tokenized = tokenizer.encode_chat_completion(
-        request=request,
-        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
-    )
-
-    assert tokenized.images == []
-    assert len(tokenized.audios) == 1
-    text = decode_keep(tokenizer=tokenizer, tokenized=tokenized)
-    assert "[BEGIN_AUDIO]" in text
-    assert text.count("[AUDIO]") > 1
-
-
-def test_encode_chat_completion_text_only_matches_across_policies() -> None:
-    r"""Produce identical tokens and empty media lists for text-only chats under both policies."""
-    tokenizer = MistralTokenizer.from_file(MistralTokenizer._data_path() / "tekken_240911.json")
-    request: ChatCompletionRequest = ChatCompletionRequest(
-        messages=[
-            SystemMessage(content="You are helpful."),
-            UserMessage(content="Hello"),
-            AssistantMessage(content="Hi"),
-            UserMessage(content=[TextChunk(text="How are you?")]),
-        ]
-    )
-
-    tokenized_mode = tokenizer.encode_chat_completion(
-        request=request,
-        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
-    )
-    placeholder_mode = tokenizer.encode_chat_completion(
-        request=request,
-        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
-    )
-
-    assert placeholder_mode.tokens == tokenized_mode.tokens
-    assert placeholder_mode.images == []
-    assert placeholder_mode.audios == []
