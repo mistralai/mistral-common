@@ -91,6 +91,16 @@ def test_image_from_chunk_data_url_decodes_image() -> None:
     assert image.size == (8, 8)
 
 
+@pytest.mark.parametrize("prefix", ["DATA:image/png;BASE64,", "data:image/png;base64,"])
+def test_image_from_chunk_data_url_ignores_case_and_decodes_percent_escapes(prefix: str) -> None:
+    payload = base64.b64encode(_png_bytes(_create_test_image((8, 8)))).decode("ascii")
+    escaped_payload = payload.replace("=", "%3D").replace("+", "%2B").replace("/", "%2F")
+
+    image = image_from_chunk(chunk=ImageURLChunk(image_url=prefix + escaped_payload))
+
+    assert image.size == (8, 8)
+
+
 def test_image_download_timeout_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(DOWNLOAD_TIMEOUT_ENV_KEY, raising=False)
     assert resolve_env_download_timeout() == 10.0

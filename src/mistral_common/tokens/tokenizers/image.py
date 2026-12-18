@@ -83,7 +83,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
     if isinstance(chunk, ImageChunk):
         return chunk.image
     url = chunk.get_url()
-    if url.startswith("data:"):
+    if url[:5].lower() == "data:":
         data = maybe_strip_base64_data_url_prefix(url)
         try:
             image_data = base64.b64decode(data)
