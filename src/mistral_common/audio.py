@@ -71,18 +71,14 @@ def _create_triangular_filter_bank(fft_freqs: np.ndarray, filter_freqs: np.ndarr
 
 
 @cache
-def mel_filter_bank(
+def _cached_mel_filter_bank(
     num_frequency_bins: int,
     num_mel_bins: int,
     min_frequency: float,
     max_frequency: float,
     sampling_rate: int,
 ) -> np.ndarray:
-    r"""Create a Mel filter bank matrix for converting frequency bins to the Mel scale.
-
-    This function generates a filter bank matrix that can be used to transform a
-    spectrum represented in frequency bins to the Mel scale. The Mel scale is a
-    perceptual scale of pitches judged by listeners to be equal in distance from one another.
+    r"""Build the Mel filter bank matrix that all calls of `mel_filter_bank` with the same arguments share.
 
     Args:
         num_frequency_bins: The number of frequency bins in the input spectrum.
@@ -92,8 +88,7 @@ def mel_filter_bank(
         sampling_rate: The sampling rate of the audio signal.
 
     Returns:
-        A filter bank matrix of shape (`num_mel_bins`, `num_frequency_bins`)
-        that can be used to project frequency bin energies onto Mel bins.
+        A read-only filter bank matrix, because every caller with the same arguments shares it.
 
     Raises:
         ValueError: If `num_frequency_bins` < 2, `min_frequency` > `max_frequency`,
@@ -129,4 +124,47 @@ def mel_filter_bank(
             "Or, the value for `num_frequency_bins` "
             f"({num_frequency_bins}) may be set too low."
         )
+    # The matrix is shared through the cache, so it must not be writable.
+    mel_filters.flags.writeable = False
     return mel_filters
+
+
+def mel_filter_bank(
+    num_frequency_bins: int,
+    num_mel_bins: int,
+    min_frequency: float,
+    max_frequency: float,
+    sampling_rate: int,
+) -> np.ndarray:
+    r"""Create a Mel filter bank matrix for converting frequency bins to the Mel scale.
+
+    This function generates a filter bank matrix that can be used to transform a
+    spectrum represented in frequency bins to the Mel scale. The Mel scale is a
+    perceptual scale of pitches judged by listeners to be equal in distance from one another.
+
+    The matrix is computed once per set of arguments, but each call returns its own copy, so changing the
+    result in place (for example to normalize it) does not affect other callers.
+
+    Args:
+        num_frequency_bins: The number of frequency bins in the input spectrum.
+        num_mel_bins: The number of desired Mel bins in the output.
+        min_frequency: The minimum frequency (in Hz) to consider.
+        max_frequency: The maximum frequency (in Hz) to consider.
+        sampling_rate: The sampling rate of the audio signal.
+
+    Returns:
+        A filter bank matrix of shape (`num_frequency_bins`, `num_mel_bins`)
+        that can be used to project frequency bin energies onto Mel bins.
+
+    Raises:
+        ValueError: If `num_frequency_bins` < 2, `min_frequency` > `max_frequency`,
+            or at least one mel filter ends up all zero (`num_mel_bins` too
+            high or `num_frequency_bins` too low).
+    """
+    return _cached_mel_filter_bank(
+        num_frequency_bins=num_frequency_bins,
+        num_mel_bins=num_mel_bins,
+        min_frequency=min_frequency,
+        max_frequency=max_frequency,
+        sampling_rate=sampling_rate,
+    ).copy()

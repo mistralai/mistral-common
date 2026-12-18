@@ -104,3 +104,22 @@ def test_mel_filter_bank() -> None:
     )
     diff = np.abs(mel_filters.sum(0) - expected_array)
     assert (diff < 1e-5).all()
+
+
+def test_mel_filter_bank_returns_a_copy() -> None:
+    arguments = {
+        "num_frequency_bins": 256,
+        "num_mel_bins": 20,
+        "min_frequency": 0,
+        "max_frequency": 8000,
+        "sampling_rate": 16000,
+    }
+    first = mel_filter_bank(**arguments)
+    expected = first.copy()
+
+    first *= 2
+
+    second = mel_filter_bank(**arguments)
+    assert second is not first
+    assert second.flags.writeable
+    np.testing.assert_array_equal(second, expected)
