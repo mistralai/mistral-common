@@ -1202,7 +1202,7 @@ def test_encode_instruct_rejected(
 def test_encode_instruct_rejects_invalid_media_encoding_policy(spm_tokenizer: InstructTokenizer) -> None:
     r"""Reject invalid `media_encoding_policy` values on `encode_instruct`."""
     instruct_request = InstructRequest[ChatMessage, Tool](messages=[UserMessage(content="a")])
-    with pytest.raises(expected_exception=ValueError, match=r"Invalid `media_encoding_policy`"):
+    with pytest.raises(expected_exception=ValueError, match=r"Invalid MediaEncodingPolicy"):
         spm_tokenizer.encode_instruct(
             request=instruct_request,
             media_encoding_policy="invalid",  # type: ignore[arg-type]

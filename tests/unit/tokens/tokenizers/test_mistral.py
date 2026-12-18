@@ -790,7 +790,7 @@ def test_encode_chat_completion_rejects_invalid_media_encoding_policy() -> None:
         instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
     )
     request = ChatCompletionRequest(messages=[UserMessage(content="a")])
-    with pytest.raises(expected_exception=ValueError, match=r"Invalid `media_encoding_policy`"):
+    with pytest.raises(expected_exception=ValueError, match=r"Invalid MediaEncodingPolicy"):
         tokenizer.encode_chat_completion(
             request=request,
             media_encoding_policy="bogus",  # type: ignore[arg-type]

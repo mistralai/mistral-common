@@ -19,8 +19,13 @@ from tests.integration.utils import encode_and_verify
 
 def test_public_chat_v7_system_tools_image(
     public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+    media_encoding_policy: MediaEncodingPolicy,
 ) -> None:
-    encode_and_verify(case=V7_SYSTEM_TOOLS_IMAGE_CASE, public_tokenizer=public_tokenizer)
+    encode_and_verify(
+        case=V7_SYSTEM_TOOLS_IMAGE_CASE,
+        public_tokenizer=public_tokenizer,
+        media_encoding_policy=media_encoding_policy,
+    )
 
 
 @pytest.mark.parametrize(
@@ -31,11 +36,16 @@ def test_public_chat_v7_system_tools_image(
 def test_public_chat_v7_direct_equality(
     direct_case: V7DirectEqualityCase,
     public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+    media_encoding_policy: MediaEncodingPolicy,
 ) -> None:
-    tokenizer, tokenized = encode_and_verify(case=direct_case.case, public_tokenizer=public_tokenizer)
+    tokenizer, tokenized = encode_and_verify(
+        case=direct_case.case,
+        public_tokenizer=public_tokenizer,
+        media_encoding_policy=media_encoding_policy,
+    )
     direct = tokenizer.instruct_tokenizer.encode_instruct(
         request=direct_case.build_direct_request(),
-        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        media_encoding_policy=media_encoding_policy,
     )
 
     assert tokenized.tokens == direct.tokens
@@ -43,8 +53,13 @@ def test_public_chat_v7_direct_equality(
 
 def test_public_chat_v7_prefixed_final(
     public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+    media_encoding_policy: MediaEncodingPolicy,
 ) -> None:
-    tokenizer, tokenized = encode_and_verify(case=V7_PREFIXED_FINAL_CASE, public_tokenizer=public_tokenizer)
+    tokenizer, tokenized = encode_and_verify(
+        case=V7_PREFIXED_FINAL_CASE,
+        public_tokenizer=public_tokenizer,
+        media_encoding_policy=media_encoding_policy,
+    )
     eos_id = tokenizer.instruct_tokenizer.tokenizer.eos_id
 
     assert tokenized.prefix_ids is not None
@@ -53,5 +68,10 @@ def test_public_chat_v7_prefixed_final(
 
 def test_public_chat_v7_reversed_results(
     public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+    media_encoding_policy: MediaEncodingPolicy,
 ) -> None:
-    encode_and_verify(case=V7_REVERSED_RESULTS_CASE, public_tokenizer=public_tokenizer)
+    encode_and_verify(
+        case=V7_REVERSED_RESULTS_CASE,
+        public_tokenizer=public_tokenizer,
+        media_encoding_policy=media_encoding_policy,
+    )

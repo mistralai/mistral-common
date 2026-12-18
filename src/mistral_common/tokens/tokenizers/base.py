@@ -166,7 +166,7 @@ class MediaEncodingPolicy(StrEnum):
     @classmethod
     def _missing_(cls, value: object) -> NoReturn:
         valid = ", ".join(repr(p.value) for p in cls)
-        raise ValueError(f"Invalid `media_encoding_policy` {value!r}. Expected one of: {valid}.")
+        raise ValueError(f"Invalid {cls.__name__}. Expected one of: {valid}.")
 
 
 class TokenizerVersion(StrEnum):

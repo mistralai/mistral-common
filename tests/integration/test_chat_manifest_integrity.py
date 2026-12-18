@@ -22,7 +22,7 @@ from mistral_common.exceptions import InvalidMessageStructureException, Tokenize
 from mistral_common.protocol.instruct.chunk import AudioURLType
 from mistral_common.protocol.instruct.messages import ChatMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import Tokenized
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.fixtures.audio import get_dummy_audio_url_chunk
 from tests.integration.chat_cases import (
@@ -35,6 +35,7 @@ from tests.integration.chat_released_cases import RELEASED_USER_AUDIO_URL_CASE
 from tests.integration.chat_v15_cases import V15_USER_IMAGE_URL_CASE
 from tests.integration.expected_results import (
     _EXPECTED_ROOT,
+    EXPECTED_PLACEHOLDER_MANIFEST_FILENAME,
     ExpectedSuccess,
     assert_public_success,
     load_expected_success,
@@ -601,3 +602,60 @@ def test_construction_failure_fails_expected_error_case(
     with pytest.raises(expected_exception=case.expected_exception, match=case.message_pattern) as error_info:
         encode_and_expect_error(case=sabotaged_case, public_tokenizer=public_tokenizer)
     assert str(error_info.value).startswith("request construction:")
+
+
+@pytest.mark.parametrize(
+    argnames="remove_placeholder",
+    argvalues=[
+        pytest.param(False, id="placeholder-declares-media"),
+        pytest.param(True, id="missing-placeholder-falls-back-to-media-manifest"),
+    ],
+)
+def test_placeholder_manifest_rejects_declared_media(
+    remove_placeholder: bool,
+    tmp_path: Path,
+) -> None:
+    case = V15_USER_IMAGE_URL_CASE
+    case_dir = tmp_path / case.case_id
+    copytree(src=_EXPECTED_ROOT / case.case_id, dst=case_dir)
+    placeholder_path = case_dir / EXPECTED_PLACEHOLDER_MANIFEST_FILENAME
+    if remove_placeholder:
+        placeholder_path.unlink()
+    else:
+        base_manifest = json.loads((case_dir / "expected.json").read_text())
+        placeholder_manifest = json.loads(placeholder_path.read_text())
+        placeholder_manifest["images"] = base_manifest["images"]
+        placeholder_path.write_text(json.dumps(obj=placeholder_manifest, ensure_ascii=False))
+
+    with pytest.raises(
+        expected_exception=ValueError,
+        match=r"Placeholder manifest for case .* must not declare images or audios",
+    ):
+        load_expected_success(
+            case_id=case.case_id,
+            tokenizer_configuration_id=case.configuration.configuration_id,
+            expected_root=tmp_path,
+            media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+        )
+
+
+def test_encode_and_verify_placeholder_rejects_changed_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+) -> None:
+    case = V15_USER_IMAGE_URL_CASE
+    case_dir = tmp_path / case.case_id
+    copytree(src=_EXPECTED_ROOT / case.case_id, dst=case_dir)
+    placeholder_path = case_dir / EXPECTED_PLACEHOLDER_MANIFEST_FILENAME
+    manifest = json.loads(placeholder_path.read_text())
+    manifest["token_ids"][-1] += 1
+    placeholder_path.write_text(json.dumps(obj=manifest, ensure_ascii=False))
+    monkeypatch.setattr(expected_results, "_EXPECTED_ROOT", tmp_path)
+
+    with pytest.raises(expected_exception=AssertionError, match=r"tokens differ"):
+        encode_and_verify(
+            case=case,
+            public_tokenizer=public_tokenizer,
+            media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+        )

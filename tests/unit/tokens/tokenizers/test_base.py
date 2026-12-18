@@ -230,6 +230,8 @@ class TestMediaEncodingPolicy:
         ],
     )
     def test_rejects_invalid_values_with_project_message(self, policy: object) -> None:
-        r"""Reject values outside the enum via `_missing_` with the project-owned diagnostic."""
-        with pytest.raises(ValueError, match=r"Invalid `media_encoding_policy`"):
+        r"""Reject values outside the enum via `_missing_` with an anonymized diagnostic."""
+        with pytest.raises(
+            ValueError, match=r"^Invalid MediaEncodingPolicy\. Expected one of: 'tokenized', 'placeholder'\.$"
+        ):
             MediaEncodingPolicy(policy)  # type: ignore[arg-type]
