@@ -273,6 +273,14 @@ def download_tokenizer_from_hf_hub(
     except ValueError:
         raise ValueError("No valid tokenizer file found in the repo.")
 
+    if local_files_only:
+        # `hf_hub_download` can contact the Hub to build its user agent, even with `local_files_only=True`.
+        cached_path = huggingface_hub.try_to_load_from_cache(
+            repo_id=repo_id, filename=tokenizer_file, cache_dir=cache_dir, revision=revision
+        )
+        if isinstance(cached_path, str):
+            return cached_path
+
     try:
         tokenizer_path = huggingface_hub.hf_hub_download(
             repo_id=repo_id,
