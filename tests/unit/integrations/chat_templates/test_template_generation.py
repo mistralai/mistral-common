@@ -107,6 +107,34 @@ class TestGenerateChatTemplateAPI:
         assert outputs["developer"] == outputs["system"]
         assert "Default prompt." not in outputs["developer"]
 
+    @pytest.mark.parametrize("version", [TokenizerVersion.v7, TokenizerVersion.v13])
+    def test_system_message_after_tool_result_renders_as_user_message(self, version: TokenizerVersion) -> None:
+        # From v7, the normalizer reads a system message after an assistant or tool message as a user message.
+        template = generate_chat_template(
+            spm=False,
+            tokenizer_version=version,
+            image_support=False,
+            audio_support=False,
+            thinking_support=False,
+            default_system_prompt=None,
+            plain_thinking_support=False,
+            use_special_token_variables=True,
+            model_settings_fields=None,
+            reasoning_effort_values=None,
+            reasoning_effort_default=None,
+        )
+        tool_call = {"id": "123456789", "type": "function", "function": {"name": "tool1", "arguments": "{}"}}
+        tool_turn = [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+            {"role": "tool", "tool_call_id": "123456789", "name": "tool1", "content": "32"},
+        ]
+        outputs = {
+            role: render_template(template, [*tool_turn, {"role": role, "content": "Still running."}])
+            for role in ["system", "developer", "user"]
+        }
+        assert outputs["system"] == outputs["developer"] == outputs["user"]
+
     @pytest.mark.parametrize(
         "version", [TokenizerVersion.v1, TokenizerVersion.v3, TokenizerVersion.v7, TokenizerVersion.v13]
     )

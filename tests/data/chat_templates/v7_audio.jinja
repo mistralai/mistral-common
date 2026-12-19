@@ -21,10 +21,13 @@
     {{- '[SYSTEM_PROMPT]' ~ default_system_message ~ '[/SYSTEM_PROMPT]' }}
 {%- endif %}
 {#- Look for a system message anywhere in the conversation, as the tokenizer does. #}
-{%- set ns_sp = namespace(has_sp=default_system_message != '') %}
+{#- One whose last non-system predecessor is an assistant or tool message is read as a user message. #}
+{%- set ns_sp = namespace(has_sp=default_system_message != '', after_turn=false) %}
 {%- for message in messages %}
     {%- if message['role'] in ['system', 'developer'] %}
-        {%- set ns_sp.has_sp = true %}
+        {%- set ns_sp.has_sp = ns_sp.has_sp or not ns_sp.after_turn %}
+    {%- else %}
+        {%- set ns_sp.after_turn = message['role'] in ['assistant', 'tool'] %}
     {%- endif %}
 {%- endfor %}
 {%- set has_sp = ns_sp.has_sp %}
@@ -70,10 +73,16 @@
 {#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1) %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, after_turn=false, max_idx_user=-1) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
     {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
+    {#- Read a system message whose last non-system predecessor is an assistant or tool message as a user message, as the normalizer does. #}
+    {%- if message['role'] == 'system' and ns_agg.after_turn %}
+        {%- set message = {'role': 'user', 'content': message['content']} %}
+    {%- elif message['role'] != 'system' %}
+        {%- set ns_agg.after_turn = message['role'] in ['assistant', 'tool'] %}
+    {%- endif %}
     {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
         {%- if ns_agg.current_role == 'tool' %}
             {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}

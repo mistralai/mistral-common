@@ -81,10 +81,16 @@
 {#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1) %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, after_turn=false, max_idx_user=-1) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
     {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
+    {#- Read a system message whose last non-system predecessor is an assistant or tool message as a user message, as the normalizer does. #}
+    {%- if message['role'] == 'system' and ns_agg.after_turn %}
+        {%- set message = {'role': 'user', 'content': message['content']} %}
+    {%- elif message['role'] != 'system' %}
+        {%- set ns_agg.after_turn = message['role'] in ['assistant', 'tool'] %}
+    {%- endif %}
     {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
         {%- if ns_agg.current_role == 'tool' %}
             {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}

@@ -1122,6 +1122,70 @@ REQUEST_MID_CONV_SYSTEM_WITH_CONSECUTIVE_USERS_TRAIN = ChatCompletionRequest(  #
     ]
 )
 
+# -- System messages after an assistant or tool message, read as user messages (v7+) --
+
+REQUEST_SYSTEM_AFTER_TOOL_TEST = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content="User says hello"),
+        AssistantMessage(
+            content=None,
+            tool_calls=[
+                build_tool_call(tool_call_id="123456789", name="tool1", arguments={"location": "San Francisco, CA"}),
+            ],
+        ),
+        build_tool_message(content="32", tool_call_id="123456789"),
+        SystemMessage(content="The tool is still running."),
+    ],
+    tools=_build_tools(),
+)
+
+REQUEST_SYSTEM_AFTER_TOOL_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content="User says hello"),
+        AssistantMessage(
+            content=None,
+            tool_calls=[
+                build_tool_call(tool_call_id="123456789", name="tool1", arguments={"location": "San Francisco, CA"}),
+            ],
+        ),
+        build_tool_message(content="32", tool_call_id="123456789"),
+        SystemMessage(content="The tool is still running."),
+        AssistantMessage(content="It is 32 degrees."),
+    ],
+    tools=_build_tools(),
+)
+
+REQUEST_SYSTEMS_AFTER_ASSISTANT_TEST = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content="Hello"),
+        AssistantMessage(content="Hi"),
+        SystemMessage(content="New instruction."),
+        SystemMessage(content="Be concise."),
+        UserMessage(content="World"),
+    ]
+)
+
+REQUEST_SYSTEMS_AFTER_ASSISTANT_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content="Hello"),
+        AssistantMessage(content="Hi"),
+        SystemMessage(content="New instruction."),
+        SystemMessage(content="Be concise."),
+        UserMessage(content="World"),
+        AssistantMessage(content="Got it"),
+    ]
+)
+
+# Before v13, a system prompt rules out audio; a system message read as a user message is not one.
+REQUEST_AUDIO_THEN_SYSTEM_AFTER_ASSISTANT_TEST = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content=[TextChunk(text="Users asks what is this audio ?"), get_dummy_audio_chunk()]),
+        AssistantMessage(content="Assistant answers it is a music."),
+        SystemMessage(content="Be concise."),
+        UserMessage(content="User says thanks."),
+    ]
+)
+
 # -- Multimodal content in non-user messages (v15+) --
 
 REQUEST_TOOL_IMAGE_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
@@ -1355,6 +1419,16 @@ def get_conversations(
                 REQUEST_CONSECUTIVE_ASSISTANTS_TOOL_CALLS_TRAIN,
             ]
         )
+
+    # v7+ only: system messages after an assistant or tool message are read as user messages
+    if tokenizer_version >= TokenizerVersion.v7:
+        conversations.extend(
+            [REQUEST_SYSTEM_AFTER_TOOL_TEST, REQUEST_SYSTEMS_AFTER_ASSISTANT_TEST]
+            if validation_mode == ValidationMode.test
+            else [REQUEST_SYSTEM_AFTER_TOOL_TRAIN, REQUEST_SYSTEMS_AFTER_ASSISTANT_TRAIN]
+        )
+        if audio and validation_mode == ValidationMode.test:
+            conversations.append(REQUEST_AUDIO_THEN_SYSTEM_AFTER_ASSISTANT_TEST)
 
     # v15+ only: multimodal content in non-user messages (finetuning only)
     if tokenizer_version >= TokenizerVersion.v15 and validation_mode == ValidationMode.finetuning:

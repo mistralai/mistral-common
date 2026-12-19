@@ -220,21 +220,23 @@ class TestTransformersMistralCommonParity:
             with pytest.raises(TemplateError, match=r"Unexpected role 'tool' after role 'user'"):
                 encode_transformers_from_openai(chat_template, invalid_tool_after_user)
 
-        # System after assistant is rejected, also when sent as the OpenAI developer role
-        for system_role in ["system", "developer"]:
-            invalid_system_after_assistant = {
-                "messages": [
-                    {"role": "user", "content": "Hello"},
-                    {"role": "assistant", "content": "Hi"},
-                    {"role": system_role, "content": "New system prompt"},
-                    {"role": "user", "content": "World"},
-                ]
-            }
-            with pytest.raises(TemplateError, match=r"Unexpected role 'system' after role 'assistant'"):
-                encode_transformers_from_openai(chat_template, invalid_system_after_assistant)
+        # Before v7, system after assistant is rejected, also when sent as the OpenAI developer role.
+        # From v7, it is read as a user message (see `REQUEST_SYSTEMS_AFTER_ASSISTANT_TEST`).
+        if config.version < TokenizerVersion.v7:
+            for system_role in ["system", "developer"]:
+                invalid_system_after_assistant = {
+                    "messages": [
+                        {"role": "user", "content": "Hello"},
+                        {"role": "assistant", "content": "Hi"},
+                        {"role": system_role, "content": "New system prompt"},
+                        {"role": "user", "content": "World"},
+                    ]
+                }
+                with pytest.raises(TemplateError, match=r"Unexpected role 'system' after role 'assistant'"):
+                    encode_transformers_from_openai(chat_template, invalid_system_after_assistant)
 
-        # System after tool is rejected
-        if config.version >= TokenizerVersion.v2:
+        # Before v7, system after tool is rejected. From v7, see `REQUEST_SYSTEM_AFTER_TOOL_TEST`.
+        if TokenizerVersion.v2 <= config.version < TokenizerVersion.v7:
             invalid_system_after_tool = {
                 "messages": [
                     {"role": "user", "content": "Hello"},
@@ -295,19 +297,21 @@ class TestTransformersMistralCommonParity:
     )
     def test_empty_messages_keep_system_order_check(self, config: TestConfig) -> None:
         # Skipping empty content must not hide a misplaced system message, nor flag a well-placed one.
+        # From v7, a system message after an assistant message is read as a user message, so it is not misplaced.
         chat_template = build_chat_template(config=build_template_config(config))
 
-        for empty_content in ["", [{"type": "text", "text": ""}]]:
-            invalid_empty_system_after_assistant = {
-                "messages": [
-                    {"role": "user", "content": "Hello"},
-                    {"role": "assistant", "content": "Hi"},
-                    {"role": "system", "content": empty_content},
-                    {"role": "user", "content": "World"},
-                ]
-            }
-            with pytest.raises(TemplateError, match=r"Unexpected role 'system' after role 'assistant'"):
-                encode_transformers_from_openai(chat_template, invalid_empty_system_after_assistant)
+        if config.version < TokenizerVersion.v7:
+            for empty_content in ["", [{"type": "text", "text": ""}]]:
+                invalid_empty_system_after_assistant = {
+                    "messages": [
+                        {"role": "user", "content": "Hello"},
+                        {"role": "assistant", "content": "Hi"},
+                        {"role": "system", "content": empty_content},
+                        {"role": "user", "content": "World"},
+                    ]
+                }
+                with pytest.raises(TemplateError, match=r"Unexpected role 'system' after role 'assistant'"):
+                    encode_transformers_from_openai(chat_template, invalid_empty_system_after_assistant)
 
         system_after_empty_user = {
             "messages": [

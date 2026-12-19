@@ -442,10 +442,13 @@ def _generate_system_prompt_handling_v7_plus(config: TemplateConfig) -> list[str
         lines.extend(
             [
                 "{#- Look for a system message anywhere in the conversation, as the tokenizer does. #}",
-                "{%- set ns_sp = namespace(has_sp=default_system_message != '') %}",
+                "{#- One whose last non-system predecessor is an assistant or tool message is read as a user message. #}",  # noqa: E501
+                "{%- set ns_sp = namespace(has_sp=default_system_message != '', after_turn=false) %}",
                 "{%- for message in messages %}",
                 "    {%- if message['role'] in ['system', 'developer'] %}",
-                "        {%- set ns_sp.has_sp = true %}",
+                "        {%- set ns_sp.has_sp = ns_sp.has_sp or not ns_sp.after_turn %}",
+                "    {%- else %}",
+                "        {%- set ns_sp.after_turn = message['role'] in ['assistant', 'tool'] %}",
                 "    {%- endif %}",
                 "{%- endfor %}",
                 "{%- set has_sp = ns_sp.has_sp %}",
@@ -920,6 +923,9 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
       unexpected or duplicate ID raises an exception.
     - **Developer messages**: read as system messages with the same content, as
       `ChatCompletionRequest.from_openai` does.
+    - **System messages after a turn**: from v7, a system message whose last non-system
+      predecessor is an assistant or tool message is read as a user message, as the
+      normalizer does.
 
     Non-text chunk type validation is deferred to the message rendering loop.
 
@@ -950,6 +956,8 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
         else "{#- Aggregate consecutive user and assistant messages. #}"
     )
     ns_agg_fields = ["messages=[]", "current_group=[]", "current_role=none"]
+    if inline_order_validation:
+        ns_agg_fields.append("after_turn=false")
     if track_max_idx_user:
         ns_agg_fields.append("max_idx_user=-1")
     if config.version >= TokenizerVersion.v13:
@@ -973,10 +981,21 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
             "{%- for message in loop_messages + [{'role': '__sentinel__'}] %}",
             "    {#- Read the developer role as system. #}",
             "    {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}",  # noqa: E501
-            "    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system'"
-            + tool_breaks_group
-            + " %}",  # noqa: E501
         ]
+    )
+    if inline_order_validation:
+        lines.extend(
+            [
+                "    {#- Read a system message whose last non-system predecessor is an assistant or tool message as a user message, as the normalizer does. #}",  # noqa: E501
+                "    {%- if message['role'] == 'system' and ns_agg.after_turn %}",
+                "        {%- set message = {'role': 'user', 'content': message['content']} %}",
+                "    {%- elif message['role'] != 'system' %}",
+                "        {%- set ns_agg.after_turn = message['role'] in ['assistant', 'tool'] %}",
+                "    {%- endif %}",
+            ]
+        )
+    lines.append(
+        "    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system'" + tool_breaks_group + " %}"
     )
 
     lines.extend(_generate_flush_logic(config))

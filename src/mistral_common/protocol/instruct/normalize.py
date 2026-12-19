@@ -525,6 +525,31 @@ class InstructRequestNormalizerV7(
     def _aggregate_system_prompts(self, messages: list[UATS]) -> str | None:
         raise NotImplementedError("We should not aggregate system prompts")
 
+    def _aggregate_messages(self, messages: list[UATS]) -> list[UATS]:
+        r"""Aggregate messages, reading system messages that follow a turn as user messages.
+
+        From v7, system messages stay in place, and the validator accepts them only at the start of the
+        conversation or after a user message. Clients send OpenAI `developer` messages, read as system
+        messages, after a tool result or an assistant message too. A system message whose last non-system
+        predecessor is an assistant or tool message is therefore read as a user message with the same content.
+
+        Args:
+            messages: The messages to aggregate.
+
+        Returns:
+            The aggregated messages.
+        """
+        lowered: list[UATS] = []
+        after_turn = False
+        for message in messages:
+            if isinstance(message, self._system_message_class):
+                if after_turn:
+                    message = self._user_message_class(content=message.content)
+            else:
+                after_turn = message.role in {Roles.assistant, Roles.tool}
+            lowered.append(message)
+        return super()._aggregate_messages(messages=lowered)
+
     def from_chat_completion_request(self, request: ChatCompletionRequest[UATS]) -> InstructRequestType:
         r"""Converts a chat completion request to an instruct request.
 

@@ -539,7 +539,7 @@ class TestV7Normalization:
             chat_completion_request
         )
         assert parsed_request == InstructRequest[ChatMessage, Tool](
-            messages=[AssistantMessage(content="A"), SystemMessage(content="S")],
+            messages=[AssistantMessage(content="A"), UserMessage(content="S")],
         )
 
     def test_assistant_content_with_tool_calls(self, normalizer_v7: InstructRequestNormalizerV7) -> None:
@@ -1775,6 +1775,50 @@ class TestCrossVersionNormalization:
                 messages=[SystemMessage(content="S"), UserMessage(content="U")], settings=_expected_settings(version)
             )
         assert _normalizer_for(version).from_chat_completion_request(request) == expected
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_system_messages_after_assistant_folded_or_read_as_user(self, version: TokenizerVersion) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="U"),
+                AssistantMessage(content="A"),
+                SystemMessage(content="S1"),
+                SystemMessage(content="S2"),
+                UserMessage(content="V"),
+            ]
+        )
+        if version < TokenizerVersion.v7:
+            expected = InstructRequest[ChatMessage, Tool](
+                messages=[UserMessage(content="U"), AssistantMessage(content="A"), UserMessage(content="V")],
+                system_prompt="S1\n\nS2",
+                settings=_expected_settings(version),
+            )
+        else:
+            # v7+ accept system messages only first or after a user message.
+            expected = InstructRequest[ChatMessage, Tool](
+                messages=[
+                    UserMessage(content="U"),
+                    AssistantMessage(content="A"),
+                    UserMessage(content="S1\n\nS2\n\nV"),
+                ],
+                settings=_expected_settings(version),
+            )
+        assert _normalizer_for(version).from_chat_completion_request(request) == expected
+
+    @pytest.mark.parametrize("version", _V7_PLUS_VERSIONS, ids=lambda v: v.name)
+    def test_system_message_after_tool_result_read_as_user(self, version: TokenizerVersion) -> None:
+        tool_call = ToolCall(id="123456789", function=FunctionCall(name="tool1", arguments='{"input": "11"}'))
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="U"),
+                AssistantMessage(tool_calls=[tool_call]),
+                ToolMessage(content="R", tool_call_id="123456789"),
+                SystemMessage(content="S"),
+            ]
+        )
+        messages = _normalizer_for(version).from_chat_completion_request(request).messages
+        assert [message.role for message in messages] == [Roles.user, Roles.assistant, Roles.tool, Roles.user]
+        assert messages[-1] == UserMessage(content="S")
 
     @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
     def test_intra_message_text_join(self, version: TokenizerVersion) -> None:
