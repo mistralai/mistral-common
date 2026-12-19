@@ -341,3 +341,26 @@ def test_transform_image_uses_inter_area_interpolation() -> None:
 
     np.testing.assert_array_equal(transformed, expected_area)
     assert not np.allclose(transformed, cubic)
+
+
+def _png_with_color_key(key: Any) -> Image.Image:
+    image = Image.new("RGB", (2, 2), (255, 0, 0))
+    image.putpixel((1, 1), (0, 0, 255))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG", transparency=key)
+    return Image.open(BytesIO(buffer.getvalue()))
+
+
+def test_transform_image_composites_rgb_color_key_over_white() -> None:
+    loaded = _png_with_color_key((255, 0, 0))
+    assert loaded.mode == "RGB"
+    keyed = transform_image(loaded, (2, 2))
+    assert np.array_equal(keyed, transform_image(loaded.convert("RGBA"), (2, 2)))
+    assert not np.array_equal(keyed, transform_image(Image.new("RGB", (2, 2), (255, 0, 0)), (2, 2)))
+
+
+@pytest.mark.parametrize("key", ["text chunk", (65535, 0, 0)])  # a PNG text chunk, a 16-bit color key
+def test_transform_image_ignores_non_color_key_transparency(key: Any) -> None:
+    loaded = _png_with_color_key((255, 0, 0))
+    loaded.info["transparency"] = key
+    assert np.array_equal(transform_image(loaded, (2, 2)), transform_image(loaded.convert("RGB"), (2, 2)))
