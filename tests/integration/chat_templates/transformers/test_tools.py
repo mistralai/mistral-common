@@ -141,6 +141,50 @@ class TestToolCallValidation:
         with pytest.raises(TemplateError, match="Assistant message cannot have both content and tool calls."):
             encode_transformers_from_openai(chat_template, invalid_message_conv)
 
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize(
+        "messages",
+        [
+            pytest.param(
+                [
+                    {"role": "user", "content": "Add"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"id": "call0001a", "function": {"name": "add", "arguments": "{}"}},
+                            {"id": "call0002a", "function": {"name": "add", "arguments": "{}"}},
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "call0001a", "content": "4"},
+                    {"role": "assistant", "content": "Done"},
+                ],
+                id="partial_results",
+            ),
+            pytest.param(
+                [
+                    {"role": "user", "content": "Add"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{"id": "call0001a", "function": {"name": "add", "arguments": "{}"}}],
+                    },
+                    {"role": "user", "content": "Skip"},
+                    {"role": "assistant", "content": "Ok"},
+                ],
+                id="zero_results",
+            ),
+        ],
+    )
+    def test_v13_plus_missing_tool_results_rejected(
+        self,
+        version: TokenizerVersion,
+        messages: list[dict[str, object]],
+    ) -> None:
+        chat_template = build_chat_template(config=build_template_config(TestConfig(version=version)))
+        with pytest.raises(TemplateError, match="Not the same number of function calls and responses"):
+            encode_transformers_from_openai(chat_template, {"messages": messages})
+
 
 class TestToolDefinitionParity:
     @pytest.mark.parametrize("config", _TOOLS_CONFIGS, ids=[format_config_id(c) for c in _TOOLS_CONFIGS])
