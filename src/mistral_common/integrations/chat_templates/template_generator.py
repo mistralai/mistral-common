@@ -916,8 +916,9 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
       they are dropped after the aggregation, since the system prompt holds their content,
       and an empty user message is added before a system-only or assistant-first conversation.
     - **Tool messages**: passed through as-is. From v13, each run of tool messages is sorted
-      by the order of the preceding assistant message's tool calls, and a result with an
-      unexpected or duplicate ID raises an exception.
+      by the order of the preceding assistant message's tool calls. A result with an
+      unexpected or duplicate ID raises an exception, and so does an incomplete result set
+      once the next assistant message starts; trailing unanswered calls remain valid.
     - **Developer messages**: read as system messages with the same content, as
       `ChatCompletionRequest.from_openai` does.
 
@@ -954,6 +955,7 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
         ns_agg_fields.append("max_idx_user=-1")
     if config.version >= TokenizerVersion.v13:
         ns_agg_fields.append("pending_calls=[]")
+        ns_agg_fields.append("unanswered_calls=0")
 
     lines = [
         "",
@@ -991,6 +993,14 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
                 "                {%- endif %}",
                 "            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}",
                 "                {{- raise_exception('Unexpected role \\'' ~ message['role'] ~ '\\' after role \\'' ~ ns_agg.current_role ~ '\\'') }}",  # noqa: E501
+                "            {%- endif %}",
+            ]
+        )
+    if config.version >= TokenizerVersion.v13:
+        lines.extend(
+            [
+                "            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls > 0 %}",
+                "                {{- raise_exception('Not the same number of function calls and responses') }}",
                 "            {%- endif %}",
             ]
         )
@@ -1044,8 +1054,9 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     are effectively coalesced individually. Tool messages pass through as-is to
     preserve extra fields like `tool_call_id` and `name`. From v13, a run of tool
     messages that follows an assistant message is first sorted by the order of its tool
-    calls, and a result whose ID matches none of these calls, or repeats the ID of another
-    result, raises an exception.
+    calls. A result whose ID matches none of these calls, or repeats the ID of another
+    result, raises an exception. Calls left unanswered are counted and rejected when the
+    next assistant message starts, while unresolved trailing calls remain accepted.
 
     Args:
         config: The template configuration.
@@ -1093,6 +1104,7 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "                {%- endif %}",
             "            {%- endfor %}",
             "            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}",  # noqa: E501
+            "            {%- set ns_agg.unanswered_calls = ns_agg.unanswered_calls + (ns_agg.pending_calls | length) - (ns_t.matched | length) %}",  # noqa: E501
             "            {%- set ns_agg.pending_calls = [] %}",
         ]
         pending_calls_lines = [

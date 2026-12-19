@@ -613,6 +613,61 @@ class TestV13PlusToolCalls:
         with pytest.raises(ValueError, match=error):
             render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
 
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize("intervening_user", [False, True], ids=["next_assistant", "user_then_assistant"])
+    def test_missing_tool_result_raises_when_assistant_starts(
+        self, version: TokenizerVersion, intervening_user: bool
+    ) -> None:
+        # A missing result leaves the next assistant message unpaired by position, so it must raise, like the validator.
+        messages = [
+            UserMessage(content="Add 2+2 and 3+3"),
+            AssistantMessage(
+                content=None,
+                tool_calls=[
+                    ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                    for call_id in ("call0001a", "call0002a")
+                ],
+            ),
+            ToolMessage(content="6", tool_call_id="call0002a"),
+        ]
+        if intervening_user:
+            messages.append(UserMessage(content="And the other one?"))
+        messages.append(AssistantMessage(content="The answer is 6."))
+        messages.append(UserMessage(content="Thanks"))
+        request = build_conversation_request(
+            messages=messages,
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        with pytest.raises(
+            InvalidMessageStructureException, match="Not the same number of function calls and responses"
+        ):
+            get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        with pytest.raises(ValueError, match="Not the same number of function calls and responses"):
+            render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_trailing_missing_tool_result_allowed(self, version: TokenizerVersion) -> None:
+        # Default test-mode validation accepts unanswered calls left at the end of the conversation.
+        request = build_conversation_request(
+            messages=[
+                UserMessage(content="Add 2+2 and 3+3"),
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                        for call_id in ("call0001a", "call0002a")
+                    ],
+                ),
+                ToolMessage(content="6", tool_call_id="call0002a"),
+            ],
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+        assert "6[/TOOL_RESULTS]" in output
+
     @staticmethod
     def _render_raw_tool_results(version: TokenizerVersion, results: list[dict[str, Any]]) -> str:
         # Raw dicts, as the request model has no `call_id` alias and no tool message without an ID.
