@@ -108,7 +108,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
                 raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
             raise ValueError("Invalid image file URI: cannot load file.") from None
         return image
-    if url.startswith("http"):
+    if url.startswith(("http://", "https://")):
         return download_image(url=url, timeout=None)
 
     raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
