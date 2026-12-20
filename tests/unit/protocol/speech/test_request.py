@@ -182,3 +182,46 @@ def test_speech_request_openai_round_trip(
     assert SpeechRequest.from_openai(exported) == SpeechRequest(
         input="Round trip test", ref_audio=canonical_audio, voice=voice, model="tts-1", random_seed=seed
     )
+
+
+@pytest.mark.parametrize(
+    "seed_value",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(42, id="positive"),
+    ],
+)
+def test_speech_request_from_openai_preserves_random_seed(seed_value: int) -> None:
+    request = SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": "female", "random_seed": seed_value})
+
+    assert request.random_seed == seed_value
+
+
+@pytest.mark.parametrize(
+    ("seed", "random_seed"),
+    [
+        pytest.param(1, 2, id="both-ints"),
+        pytest.param(None, 42, id="seed-none-random-seed-int"),
+        pytest.param(42, None, id="seed-int-random-seed-none"),
+    ],
+)
+def test_speech_request_from_openai_rejects_both_seed_and_random_seed(
+    seed: int | None, random_seed: int | None
+) -> None:
+    with pytest.raises(ValueError, match="Cannot specify both `seed` and `random_seed`"):
+        SpeechRequest.from_openai(
+            openai_request={"input": "Hello", "voice": "female", "seed": seed, "random_seed": random_seed}
+        )
+
+
+@pytest.mark.parametrize(
+    "voice_payload",
+    [
+        pytest.param({}, id="empty-dict"),
+        pytest.param({"name": "secret-voice-name"}, id="missing-id-key"),
+    ],
+)
+def test_speech_request_from_openai_rejects_voice_dict_without_id(voice_payload: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="Voice object must contain an 'id' key") as exc_info:
+        SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": voice_payload})
+    assert "secret-voice-name" not in str(exc_info.value)

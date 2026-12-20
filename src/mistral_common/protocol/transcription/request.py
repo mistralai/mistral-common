@@ -195,9 +195,12 @@ class TranscriptionRequest(BaseCompletionRequest):
 
         Raises:
             AssertionError: If no "file" entry is present.
+            ValueError: If both "seed" and `random_seed` are specified.
         """
+        if "seed" in openai_request and "random_seed" in openai_request:
+            raise ValueError("Cannot specify both `seed` and `random_seed`.")
+
         file = openai_request.get("file")
-        seed = openai_request.get("seed")
         converted_dict = {
             k: v
             for k, v in openai_request.items()
@@ -215,5 +218,6 @@ class TranscriptionRequest(BaseCompletionRequest):
         audio_str = audio.to_base64(audio.format)
 
         converted_dict["audio"] = audio_str
-        converted_dict["random_seed"] = seed
+        if "seed" in openai_request:
+            converted_dict["random_seed"] = openai_request["seed"]
         return cls(**converted_dict)

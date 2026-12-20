@@ -112,8 +112,12 @@ class SpeechRequest(BaseCompletionRequest):
             AudioDecodeException: If the reference audio bytes cannot be decoded,
                 or the audio is multi-channel and `strict` is `True`.
             ValidationError: If neither ref_audio nor voice is provided.
+            ValueError: If both "seed" and `random_seed` are specified, or if a
+                dict `voice` does not contain an "id" key.
         """
-        seed = openai_request.get("seed")
+        if "seed" in openai_request and "random_seed" in openai_request:
+            raise ValueError("Cannot specify both `seed` and `random_seed`.")
+
         converted_dict: dict[str, Any] = {
             k: v
             for k, v in openai_request.items()
@@ -139,8 +143,11 @@ class SpeechRequest(BaseCompletionRequest):
         # OAI uses "voice" as a string or object with "id"; normalize to string
         voice = openai_request.get("voice")
         if isinstance(voice, dict):
+            if "id" not in voice:
+                raise ValueError("Voice object must contain an 'id' key.")
             converted_dict["voice"] = voice["id"]
 
-        converted_dict["random_seed"] = seed
+        if "seed" in openai_request:
+            converted_dict["random_seed"] = openai_request["seed"]
 
         return cls(**converted_dict)
