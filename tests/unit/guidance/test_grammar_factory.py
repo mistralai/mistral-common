@@ -610,6 +610,21 @@ def _generate_strict_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> lis
         outcomes={"auto": None, "required": forced_outcome},
         tools=strict_date,
     )
+
+    # With `parallel_tool_calls=False`, every strict tool alternative must stay reachable
+    # after a text prefix, not only the first one in the alternation.
+    for tool in strict_both:
+        for prefix in ("Hello!", None):
+            content: list[Any] = [TextChunk(text=prefix)] if prefix is not None else []
+            content.append(_tool_call(name=tool.function.name, arguments=_TRANSACTION_ARGS))
+            cases += _mode_cases(
+                tokenizer=instruct_tokenizer.tokenizer,
+                case_name=f"{'text_then_' if prefix is not None else ''}{tool.function.name}_no_parallel",
+                tokens=_encode_content(instruct_tokenizer=instruct_tokenizer, content=content),
+                outcomes={"auto": None, "required": forced_outcome if prefix is not None else None},
+                tools=strict_both,
+                parallel_tool_calls=False,
+            )
     return cases
 
 
@@ -1039,7 +1054,9 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             "",
             id="none_with_tools",
         ),
-        pytest.param(None, _GrammarMode.auto, False, False, _expected_fcall(name="/.+/"), id="auto_no_tools"),
+        pytest.param(
+            None, _GrammarMode.auto, False, False, "(" + _expected_fcall(name="/.+/") + ")", id="auto_no_tools"
+        ),
         pytest.param(
             None, _GrammarMode.auto, True, False, "(" + _expected_fcall(name="/.+/") + ")+", id="auto_parallel"
         ),
@@ -1048,7 +1065,7 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.auto,
             False,
             False,
-            _expected_fcall(name="/.+/"),
+            "(" + _expected_fcall(name="/.+/") + ")",
             id="auto_non_strict",
         ),
         pytest.param(
@@ -1056,7 +1073,7 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.auto,
             False,
             False,
-            _expected_fcall(name='"retrieve_payment_date"', schema=_STRICT_PAYMENT_SCHEMA),
+            "(" + _expected_fcall(name='"retrieve_payment_date"', schema=_STRICT_PAYMENT_SCHEMA) + ")",
             id="auto_single_strict",
         ),
         pytest.param(
@@ -1064,20 +1081,37 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.auto,
             False,
             False,
-            " | ".join(
+            "("
+            + " | ".join(
                 "(" + _expected_fcall(name=f'"{name}"', schema=_STRICT_PAYMENT_SCHEMA) + ")"
                 for name in ("retrieve_payment_date", "retrieve_payment_status")
-            ),
+            )
+            + ")",
             id="auto_strict",
+        ),
+        pytest.param(
+            ToolProvider.payments(strict=True),
+            _GrammarMode.auto,
+            True,
+            False,
+            "("
+            + " | ".join(
+                "(" + _expected_fcall(name=f'"{name}"', schema=_STRICT_PAYMENT_SCHEMA) + ")"
+                for name in ("retrieve_payment_date", "retrieve_payment_status")
+            )
+            + ")+",
+            id="auto_strict_parallel",
         ),
         pytest.param(
             [Tool(function=Function(name="empty_fn", parameters={}, strict=True))],
             _GrammarMode.auto,
             False,
             False,
-            _expected_fcall(
+            "("
+            + _expected_fcall(
                 name='"empty_fn"', schema='{"type": "object", "properties": {}, "additionalProperties": false}'
-            ),
+            )
+            + ")",
             id="auto_strict_empty_params",
         ),
         pytest.param(
@@ -1085,7 +1119,7 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.required,
             False,
             False,
-            _expected_fcall(name="/.+/"),
+            "(" + _expected_fcall(name="/.+/") + ")",
             id="required_unforced",
         ),
         pytest.param(
@@ -1093,7 +1127,7 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.required,
             False,
             True,
-            _expected_fcall(name='("get_weather" | "get_time")'),
+            "(" + _expected_fcall(name='("get_weather" | "get_time")') + ")",
             id="required_forced",
         ),
         pytest.param(
@@ -1101,7 +1135,7 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.required,
             False,
             True,
-            _expected_fcall(name='"get_weather"'),
+            "(" + _expected_fcall(name='"get_weather"') + ")",
             id="required_forced_single",
         ),
     ],

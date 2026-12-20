@@ -280,7 +280,9 @@ def _convert_tool_calls(
         " | ".join(f"({part})" for part in grammar_parts) if len(grammar_parts) > 1 else grammar_parts[0]
     )
 
-    return f"({grammar_tool_call})+" if parallel_tool_calls else grammar_tool_call
+    # Callers can prepend a text prefix (`fcalls: content? {{ fcall }}`), so the
+    # alternatives must be grouped as a single expression.
+    return f"({grammar_tool_call})+" if parallel_tool_calls else f"({grammar_tool_call})"
 
 
 class GrammarFactory:
