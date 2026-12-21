@@ -250,6 +250,24 @@ def test_tool_results_sorted_under_minijinja(version: TokenizerVersion) -> None:
                 eos_token="</s>",
                 add_generation_prompt=False,
             )
+        # Missing tool results (partial or zero) before a subsequent assistant turn raise under minijinja too,
+        # while trailing unanswered tool calls at conversation end are preserved.
+        for missing_messages in (
+            [*messages[:3], {"role": "assistant", "content": "done"}],
+            [*messages[:2], {"role": "user", "content": "skip"}, {"role": "assistant", "content": "done"}],
+        ):
+            with pytest.raises(minijinja.TemplateError, match="Not the same number of function calls and responses"):
+                env.render_str(
+                    template,
+                    messages=missing_messages,
+                    bos_token="<s>",
+                    eos_token="</s>",
+                    add_generation_prompt=False,
+                )
+        trailing_rendered = env.render_str(
+            template, messages=messages[:3], bos_token="<s>", eos_token="</s>", add_generation_prompt=False
+        )
+        assert "second[/TOOL_RESULTS]" in trailing_rendered
 
 
 def test_v15_tool_message_image_first_under_minijinja() -> None:

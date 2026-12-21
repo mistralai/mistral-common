@@ -953,7 +953,7 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
     if track_max_idx_user:
         ns_agg_fields.append("max_idx_user=-1")
     if config.version >= TokenizerVersion.v13:
-        ns_agg_fields.append("pending_calls=[]")
+        ns_agg_fields.extend(["pending_calls=[]", "unanswered_calls=0"])
 
     lines = [
         "",
@@ -991,6 +991,14 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
                 "                {%- endif %}",
                 "            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}",
                 "                {{- raise_exception('Unexpected role \\'' ~ message['role'] ~ '\\' after role \\'' ~ ns_agg.current_role ~ '\\'') }}",  # noqa: E501
+                "            {%- endif %}",
+            ]
+        )
+    if config.version >= TokenizerVersion.v13:
+        lines.extend(
+            [
+                "            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls != 0 %}",
+                "                {{- raise_exception('Not the same number of function calls and responses') }}",
                 "            {%- endif %}",
             ]
         )
@@ -1044,8 +1052,9 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     are effectively coalesced individually. Tool messages pass through as-is to
     preserve extra fields like `tool_call_id` and `name`. From v13, a run of tool
     messages that follows an assistant message is first sorted by the order of its tool
-    calls, and a result whose ID matches none of these calls, or repeats the ID of another
-    result, raises an exception.
+    calls, a result whose ID matches none of these calls or repeats the ID of another
+    result raises an exception, and `unanswered_calls` tracks calls still awaiting
+    responses so any subsequent assistant turn rejects missing results.
 
     Args:
         config: The template configuration.
@@ -1093,16 +1102,20 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "                {%- endif %}",
             "            {%- endfor %}",
             "            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}",  # noqa: E501
+            "            {%- set ns_agg.unanswered_calls = ns_agg.unanswered_calls - (ns_t.matched | length) %}",
             "            {%- set ns_agg.pending_calls = [] %}",
         ]
         pending_calls_lines = [
-            "            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}",
-            "                {%- set ns_agg.pending_calls = [] %}",
-            "                {%- for tool_call in ns_c.tool_calls %}",
-            "                    {%- if tool_call['id'] is defined and tool_call['id'] %}",
-            "                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}",  # noqa: E501
-            "                    {%- endif %}",
-            "                {%- endfor %}",
+            "            {%- if ns_agg.current_role == 'assistant' %}",
+            "                {%- set ns_agg.unanswered_calls = ns_c.tool_calls | length %}",
+            "                {%- if message['role'] == 'tool' %}",
+            "                    {%- set ns_agg.pending_calls = [] %}",
+            "                    {%- for tool_call in ns_c.tool_calls %}",
+            "                        {%- if tool_call['id'] is defined and tool_call['id'] %}",
+            "                            {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}",  # noqa: E501
+            "                        {%- endif %}",
+            "                    {%- endfor %}",
+            "                {%- endif %}",
             "            {%- endif %}",
         ]
     else:
