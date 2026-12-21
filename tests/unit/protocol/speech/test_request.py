@@ -1,6 +1,7 @@
 import base64
 import io
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -11,6 +12,19 @@ from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
+
+
+@pytest.mark.parametrize("buffering", [-1, 0])
+def test_speech_request_from_openai_reads_open_binary_file(
+    audio_samples: np.ndarray, tmp_path: Path, buffering: int
+) -> None:
+    raw_audio = audio_bytes(samples=audio_samples, fmt="wav")
+    path = tmp_path / "reference.wav"
+    path.write_bytes(raw_audio)
+    expected = SpeechRequest.from_openai({"input": "Hello", "ref_audio": io.BytesIO(raw_audio)})
+
+    with path.open("rb", buffering=buffering) as ref_audio:
+        assert SpeechRequest.from_openai({"input": "Hello", "ref_audio": ref_audio}) == expected
 
 
 def test_speech_request_from_openai_filters_instructions_and_decodes_reference_audio(audio_samples: np.ndarray) -> None:
