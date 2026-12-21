@@ -332,6 +332,10 @@ class AssistantMessage(BaseMessage):
                 when using `reasoning`/`reasoning_content` formats.
             ValueError: If `reasoning_field_format` is not supported.
         """
+        if reasoning_field_format is not None:
+            # Validate and normalize plain strings to enum members up front.
+            reasoning_field_format = ReasoningFieldFormat(reasoning_field_format)
+
         out_dict: dict[str, Any] = {
             "role": self.role,
         }
@@ -370,10 +374,7 @@ class AssistantMessage(BaseMessage):
                 if not _are_think_chunks(think_chunks) or not _are_text_chunks(content_chunks):
                     raise RuntimeError("Impossible, only think or content chunks should have been present.")
                 if len(think_chunks) > 0:
-                    # Enum members expose `.value`; plain strings are used as the key directly.
-                    out_dict[getattr(reasoning_field_format, "value", reasoning_field_format)] = "\n".join(
-                        tc.thinking for tc in think_chunks
-                    )
+                    out_dict[reasoning_field_format] = "\n".join(tc.thinking for tc in think_chunks)
 
                 if len(content_chunks) == 1:
                     out_dict["content"] = content_chunks[0].text
