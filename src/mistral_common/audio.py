@@ -1,4 +1,5 @@
 import logging
+import math
 from functools import cache
 
 import numpy as np
@@ -21,7 +22,7 @@ def hertz_to_mel(freq: float | np.ndarray) -> float | np.ndarray:
     mels = 3.0 * freq / 200.0
 
     if isinstance(freq, np.ndarray):
-        assert isinstance(mels, np.ndarray), type(mels)
+        mels = np.asarray(mels)  # a 0-d `freq` gives a numpy scalar
         log_region = freq >= min_log_hertz
         mels[log_region] = min_log_mel + np.log(freq[log_region] / min_log_hertz) * logstep
     elif freq >= min_log_hertz:
@@ -42,7 +43,7 @@ def mel_to_hertz(mels: np.ndarray) -> np.ndarray:
     min_log_hertz = 1000.0
     min_log_mel = 15.0
     logstep = np.log(6.4) / 27.0
-    freq = 200.0 * mels / 3.0
+    freq = np.asarray(200.0 * mels / 3.0)  # a 0-d `mels` gives a numpy scalar
 
     log_region = mels >= min_log_mel
     freq[log_region] = min_log_hertz * np.exp(logstep * (mels[log_region] - min_log_mel))
@@ -70,7 +71,6 @@ def _create_triangular_filter_bank(fft_freqs: np.ndarray, filter_freqs: np.ndarr
     return filter_bank
 
 
-@cache
 def mel_filter_bank(
     num_frequency_bins: int,
     num_mel_bins: int,
@@ -92,19 +92,39 @@ def mel_filter_bank(
         sampling_rate: The sampling rate of the audio signal.
 
     Returns:
-        A filter bank matrix of shape (`num_mel_bins`, `num_frequency_bins`)
+        A new filter bank matrix of shape (`num_frequency_bins`, `num_mel_bins`)
         that can be used to project frequency bin energies onto Mel bins.
 
     Raises:
-        ValueError: If `num_frequency_bins` < 2, `min_frequency` > `max_frequency`,
+        ValueError: If `num_frequency_bins` < 2, `num_mel_bins` < 1, `sampling_rate` <= 0,
+            `min_frequency` or `max_frequency` is not finite, `min_frequency` >= `max_frequency`,
             or at least one mel filter ends up all zero (`num_mel_bins` too
-            high or `num_frequency_bins` too low).
+            high, `num_frequency_bins` too low, or the frequency range beyond
+            [0, `sampling_rate` / 2]).
     """
+    # The bank is cached, so hand out a copy that callers can modify freely.
+    return _mel_filter_bank(num_frequency_bins, num_mel_bins, min_frequency, max_frequency, sampling_rate).copy()
+
+
+@cache
+def _mel_filter_bank(
+    num_frequency_bins: int,
+    num_mel_bins: int,
+    min_frequency: float,
+    max_frequency: float,
+    sampling_rate: int,
+) -> np.ndarray:
     if num_frequency_bins < 2:
         raise ValueError(f"Require num_frequency_bins: {num_frequency_bins} >= 2")
 
-    if min_frequency > max_frequency:
-        raise ValueError(f"Require min_frequency: {min_frequency} <= max_frequency: {max_frequency}")
+    if num_mel_bins < 1:
+        raise ValueError(f"Require num_mel_bins: {num_mel_bins} >= 1")
+
+    if sampling_rate <= 0:
+        raise ValueError(f"Require sampling_rate: {sampling_rate} > 0")
+
+    if not (math.isfinite(min_frequency) and math.isfinite(max_frequency) and min_frequency < max_frequency):
+        raise ValueError(f"Require finite min_frequency: {min_frequency} < max_frequency: {max_frequency}")
 
     # center points of the triangular mel filters
     mel_min = hertz_to_mel(min_frequency)
@@ -122,11 +142,14 @@ def mel_filter_bank(
     mel_filters *= np.expand_dims(enorm, 0)
 
     if (mel_filters.max(axis=0) == 0.0).any():
+        hint = ""
+        if min_frequency < 0 or max_frequency > sampling_rate / 2:
+            hint = f" Or, [{min_frequency}, {max_frequency}] Hz goes beyond [0, {sampling_rate / 2}] Hz."
         raise ValueError(
             "At least one mel filter has all zero values. "
             f"The value for `num_mel_filters` ({num_mel_bins}) "
             "may be set too high. "
             "Or, the value for `num_frequency_bins` "
-            f"({num_frequency_bins}) may be set too low."
+            f"({num_frequency_bins}) may be set too low.{hint}"
         )
     return mel_filters
