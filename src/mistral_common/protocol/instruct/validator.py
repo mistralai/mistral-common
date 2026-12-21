@@ -51,6 +51,12 @@ _TOOL_CALL_ID_REGEX = re.compile(r"^[a-zA-Z0-9]{9}$")
 _INVALID_TOOL_CALL_ID_MESSAGE = (
     f"Tool call id must be a non-empty string other than '{_NULL_TOOL_CALL_ID}' for tokenizer version 13 or newer."
 )
+TOOL_NAME_REGEX = r"^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$"
+_TOOL_NAME_PATTERN = re.compile(TOOL_NAME_REGEX)
+_INVALID_TOOL_NAME_MESSAGE = (
+    "Function name must be a-z, A-Z, 0-9, or contain underscores, dashes, and non consecutive dots "
+    "with a maximum length of 256."
+)
 
 
 def _validate_content_chunk_types(
@@ -240,7 +246,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         r"""Check that the function schema and name are valid.
 
         The schema must be a valid JSON Schema (Draft 7) and the name must
-        match `^[a-zA-Z0-9_-]{1,64}$`.
+        match `TOOL_NAME_REGEX` (`^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$`).
 
         Raises:
             InvalidToolSchemaException: If the parameters schema is not valid JSON Schema.
@@ -251,10 +257,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         except ValueError:
             raise InvalidToolSchemaException("Invalid tool schema: must be a valid Draft 7 JSON Schema.") from None
 
-        if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function.name):
-            raise InvalidToolException(
-                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
-            )
+        if not _TOOL_NAME_PATTERN.match(function.name):
+            raise InvalidToolException(_INVALID_TOOL_NAME_MESSAGE)
 
     def _validate_tools(self, tools: list[Tool]) -> None:
         r"""Check that every tool's function schema and name are valid.
@@ -287,21 +291,26 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         r"""Pre-v15 tool messages accept text content only."""
         _validate_content_chunk_types(content, (TextChunk,), "tool", InvalidToolMessageException)
 
+    def _validate_tool_message_name(self, message: ToolMessageType) -> None:
+        r"""Check that a tool message's optional name is valid.
+
+        Raises:
+            InvalidToolMessageException: If the optional tool name is set but
+                does not match `TOOL_NAME_REGEX`
+                (`^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$`).
+        """
+        if message.name is not None and not _TOOL_NAME_PATTERN.match(message.name):
+            raise InvalidToolMessageException(_INVALID_TOOL_NAME_MESSAGE)
+
     def _validate_tool_message(self, message: ToolMessageType) -> None:
         r"""Check that a tool message's name, content chunks, and ID are valid.
 
         Raises:
             InvalidToolMessageException: If the optional tool name is set but
-                does not match `^[a-zA-Z0-9_-]{1,64}$`, or content chunks are
-                not text.
+                does not match `TOOL_NAME_REGEX`, or content chunks are not text.
         """
         self._validate_tool_content_chunks(message.content)
-        if message.name is not None:
-            if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", message.name):
-                raise InvalidToolMessageException(
-                    "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, "
-                    "with a maximum length of 64."
-                )
+        self._validate_tool_message_name(message)
         self._validate_tool_message_id(message)
 
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
@@ -323,12 +332,10 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
 
         Raises:
             InvalidFunctionCallException: If the name does not match
-                `^[a-zA-Z0-9_-]{1,64}$`.
+                `TOOL_NAME_REGEX` (`^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$`).
         """
-        if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function_call.name):
-            raise InvalidFunctionCallException(
-                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
-            )
+        if not _TOOL_NAME_PATTERN.match(function_call.name):
+            raise InvalidFunctionCallException(_INVALID_TOOL_NAME_MESSAGE)
 
     def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
         r"""Check that a tool call has a valid function call.
@@ -691,6 +698,8 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
     - Allowing system prompts with audio chunks.
     - Adding ID-based tool call/result pairing validation.
     - Requiring non-empty tool call IDs other than `'null'`.
+    - Skipping tool message name validation and validating function call names
+      only in finetuning mode.
     """
 
     def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
@@ -753,6 +762,10 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
         }:
             raise InvalidMessageStructureException("More tool responses than tool calls")
 
+    def _validate_tool_message_name(self, message: ToolMessageType) -> None:
+        r"""Skip tool message name validation for v13+."""
+        pass
+
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
         if not message.tool_call_id or message.tool_call_id == _NULL_TOOL_CALL_ID:
             raise InvalidToolMessageException(_INVALID_TOOL_CALL_ID_MESSAGE)
@@ -760,6 +773,12 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
     def _validate_tool_call_id(self, tool_call: ToolCall, is_last_message: bool) -> None:
         if not tool_call.id or tool_call.id == _NULL_TOOL_CALL_ID:
             raise InvalidFunctionCallException(_INVALID_TOOL_CALL_ID_MESSAGE)
+
+    def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
+        r"""Validate tool call ID, and validate function call name only in finetuning mode."""
+        self._validate_tool_call_id(tool_call, is_last_message=is_last_message)
+        if self._mode == ValidationMode.finetuning:
+            self._validate_function_call(tool_call.function)
 
 
 class MistralRequestValidatorV15(MistralRequestValidatorV13):
