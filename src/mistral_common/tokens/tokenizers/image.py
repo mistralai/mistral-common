@@ -170,13 +170,18 @@ class ImageConfig:
 def _convert_to_rgb(image: Image.Image) -> Image.Image:
     r"""Convert a PIL image to RGB.
 
-    Transparent areas become white: RGBA images are composited over a white
-    background before the final RGB conversion.
+    Transparent areas become white: RGBA images, and RGB images with a color-key
+    transparency (a PNG `tRNS` chunk), are composited over a white background
+    before the final RGB conversion.
 
     Returns:
         The image in RGB mode, or the input unchanged if already RGB.
     """
-    if image.mode == "RGB":
+    key = image.info.get("transparency")
+    # Pillow reports a PNG `tRNS` color key for RGB images as an int triple. Ignore other values: a text chunk
+    # named `transparency` is a str, and the key of a 16-bit PNG is not in the 8-bit range of the converted pixels.
+    has_color_key = isinstance(key, tuple) and len(key) == 3 and all(isinstance(c, int) and 0 <= c <= 255 for c in key)
+    if image.mode == "RGB" and not has_color_key:
         return image
     if image.mode != "RGBA":
         image = image.convert("RGBA")
