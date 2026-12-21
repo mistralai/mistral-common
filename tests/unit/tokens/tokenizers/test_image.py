@@ -155,6 +155,46 @@ def test_image_from_chunk_file_uri_os_error_without_errno_does_not_leak_path(tmp
     _assert_anonymized_file_uri_error(e.value, url=url, path=path)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("httpfoo://example.com/image.png", id="http-prefix-scheme"),
+        pytest.param("http:/example.com/image.png", id="http-single-slash"),
+        pytest.param("https:example.com/image.png", id="https-no-slashes"),
+        pytest.param("http_image.png", id="http-prefixed-filename"),
+        pytest.param("ftp://example.com/image.png", id="ftp-scheme"),
+    ],
+)
+def test_image_from_chunk_unsupported_scheme_raises_value_error(url: str) -> None:
+    with (
+        patch("mistral_common.tokens.tokenizers.image.download_image") as mock_download,
+        pytest.raises(
+            ValueError,
+            match=r"^Unsupported image URL scheme: expected data:, file://, http://, or https://\.$",
+        ),
+    ):
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    mock_download.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://example.com/image.png", id="http"),
+        pytest.param("https://example.com/image.png", id="https"),
+    ],
+)
+def test_image_from_chunk_http_and_https_download_image(url: str) -> None:
+    expected = _create_test_image(size=(8, 8))
+
+    with patch("mistral_common.tokens.tokenizers.image.download_image", return_value=expected) as mock_download:
+        image = image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    assert image is expected
+    mock_download.assert_called_once_with(url=url, timeout=None)
+
+
 @pytest.mark.parametrize("spatial_merge_size", [1, 2])
 @pytest.mark.parametrize(
     ("size", "expected"),
