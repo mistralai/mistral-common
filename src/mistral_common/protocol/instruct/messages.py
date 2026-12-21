@@ -370,8 +370,8 @@ class AssistantMessage(BaseMessage):
                 if not _are_think_chunks(think_chunks) or not _are_text_chunks(content_chunks):
                     raise RuntimeError("Impossible, only think or content chunks should have been present.")
                 if len(think_chunks) > 0:
-                    # Plain strings match the `str` enum cases above but have no `.value`.
-                    out_dict[ReasoningFieldFormat(reasoning_field_format).value] = "\n".join(
+                    # Enum members expose `.value`; plain strings are used as the key directly.
+                    out_dict[getattr(reasoning_field_format, "value", reasoning_field_format)] = "\n".join(
                         tc.thinking for tc in think_chunks
                     )
 
