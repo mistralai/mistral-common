@@ -127,7 +127,11 @@ def test_manifest_configuration_mismatch_is_rejected(manifest_dir: Path) -> None
 def test_manifest_escaping_sidecar_is_rejected(manifest_dir: Path) -> None:
     (manifest_dir.parent / "outside.npy").write_bytes(b"outside the case")
     _write_image_entry(manifest_dir=manifest_dir, path="../outside.npy", shape=[1, 2], dtype="float32")
-    tokenized = Tokenized(tokens=[1, 2, 3], images=[np.zeros(shape=(1, 2), dtype=np.float32)])
+    tokenized = Tokenized(
+        tokens=[1, 2, 3],
+        images=[np.zeros(shape=(1, 2), dtype=np.float32)],
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
 
     with pytest.raises(
         expected_exception=ValueError, match="Case 'integrity-case' image entry 0:.*escapes the case directory"
@@ -137,7 +141,11 @@ def test_manifest_escaping_sidecar_is_rejected(manifest_dir: Path) -> None:
 
 def test_manifest_missing_sidecar_is_rejected(manifest_dir: Path) -> None:
     _write_image_entry(manifest_dir=manifest_dir, path="images/missing.npy", shape=[1, 2], dtype="float32")
-    tokenized = Tokenized(tokens=[1, 2, 3], images=[np.zeros(shape=(1, 2), dtype=np.float32)])
+    tokenized = Tokenized(
+        tokens=[1, 2, 3],
+        images=[np.zeros(shape=(1, 2), dtype=np.float32)],
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
 
     with pytest.raises(
         expected_exception=ValueError, match="Case 'integrity-case' image entry 0 references missing sidecar"
@@ -169,7 +177,11 @@ def test_npz_archive_renamed_as_npy_is_rejected(manifest_dir: Path) -> None:
     np.savez(file=archive_path, p=np.array(object=["p"], dtype="<U1"))
     archive_path.rename(images_dir / "0.npy")
     _write_image_entry(manifest_dir=manifest_dir, path="images/0.npy", shape=[1], dtype="<U1")
-    tokenized = Tokenized(tokens=[1, 2, 3], images=[np.array(object=["p"], dtype="<U1")])
+    tokenized = Tokenized(
+        tokens=[1, 2, 3],
+        images=[np.array(object=["p"], dtype="<U1")],
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
 
     with pytest.raises(
         expected_exception=ValueError,
@@ -379,7 +391,10 @@ def test_manifest_rejects_invalid_payload(manifest_dir: Path, payload: dict[str,
     _write_manifest(manifest_dir=manifest_dir, manifest=manifest)
 
     with pytest.raises(expected_exception=ValueError, match=message):
-        _assert_full_path(manifest_dir=manifest_dir, tokenized=Tokenized(tokens=[1, 2, 3]))
+        _assert_full_path(
+            manifest_dir=manifest_dir,
+            tokenized=Tokenized(tokens=[1, 2, 3], media_encoding_policy=MediaEncodingPolicy.TOKENIZED),
+        )
 
 
 @pytest.mark.parametrize(
@@ -394,14 +409,20 @@ def test_manifest_requires_all_top_level_fields(manifest_dir: Path, field: str) 
     with pytest.raises(
         expected_exception=ValueError, match=rf"Case 'integrity-case'.*missing required field '{field}'"
     ):
-        _assert_full_path(manifest_dir=manifest_dir, tokenized=Tokenized(tokens=[1, 2, 3]))
+        _assert_full_path(
+            manifest_dir=manifest_dir,
+            tokenized=Tokenized(tokens=[1, 2, 3], media_encoding_policy=MediaEncodingPolicy.TOKENIZED),
+        )
 
 
 def test_manifest_root_must_be_an_object(manifest_dir: Path) -> None:
     _write_manifest(manifest_dir=manifest_dir, manifest=["not", "an", "object"])
 
     with pytest.raises(expected_exception=ValueError, match=r"Case 'integrity-case'.*manifest.*must be an object"):
-        _assert_full_path(manifest_dir=manifest_dir, tokenized=Tokenized(tokens=[1, 2, 3]))
+        _assert_full_path(
+            manifest_dir=manifest_dir,
+            tokenized=Tokenized(tokens=[1, 2, 3], media_encoding_policy=MediaEncodingPolicy.TOKENIZED),
+        )
 
 
 @pytest.mark.parametrize(
@@ -416,7 +437,7 @@ def test_changed_public_result_fails_the_comparison(
     manifest_dir: Path, token_ids: list[int], decoded_text: str, message: str
 ) -> None:
     expected = _load(manifest_dir)
-    tokenized = Tokenized(tokens=token_ids)
+    tokenized = Tokenized(tokens=token_ids, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
     with pytest.raises(expected_exception=AssertionError, match=message):
         assert_public_success(expected=expected, tokenized=tokenized, decoded_text=decoded_text)
@@ -448,7 +469,11 @@ def test_sidecar_metadata_mismatch_is_rejected_before_values(
     (manifest_dir / "images").mkdir()
     np.save(file=manifest_dir / "images" / "0.npy", arr=np.zeros(shape=sidecar_shape, dtype=sidecar_dtype))
     _write_image_entry(manifest_dir=manifest_dir, path="images/0.npy", shape=[1, 2], dtype=declared_dtype)
-    tokenized = Tokenized(tokens=[1, 2, 3], images=[np.zeros(shape=(1, 2), dtype=np.float32)])
+    tokenized = Tokenized(
+        tokens=[1, 2, 3],
+        images=[np.zeros(shape=(1, 2), dtype=np.float32)],
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
 
     with pytest.raises(expected_exception=ValueError, match=message):
         _assert_full_path(manifest_dir=manifest_dir, tokenized=tokenized)

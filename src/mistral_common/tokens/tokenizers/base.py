@@ -292,7 +292,13 @@ class Tokenized(MistralBase):
             placeholder outputs from text-only requests.
 
     Examples:
-        >>> tokenized = Tokenized(tokens=[1, 2, 3], prefix_ids=[1], images=[], audios=[])
+        >>> tokenized = Tokenized(
+        ...     tokens=[1, 2, 3],
+        ...     prefix_ids=[1],
+        ...     images=[],
+        ...     audios=[],
+        ...     media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        ... )
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -300,7 +306,7 @@ class Tokenized(MistralBase):
     prefix_ids: list[int] | None = None
     images: list[np.ndarray] = Field(default_factory=list)
     audios: list[Audio] = Field(default_factory=list)
-    media_encoding_policy: MediaEncodingPolicy = MediaEncodingPolicy.TOKENIZED
+    media_encoding_policy: MediaEncodingPolicy
 
 
 class Tokenizer(ABC):

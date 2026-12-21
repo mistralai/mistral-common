@@ -206,11 +206,19 @@ _V3_TEKKEN_WITH_SUFFIX_TOKENS = [1, 16, 3004, 1261, 1867, 1289, 14, 3149, 1284, 
 _V3_SPM_WITHOUT_SUFFIX_TOKENS = [1, 13, 11, 1569, 1053, 29500]
 # fmt: on
 
-_V1_SPM_TEST_EXPECTED = Tokenized(tokens=_V1_SPM_TEST_TOKENS)
-_V3_TEKKEN_FINETUNING_EXPECTED = Tokenized(tokens=_V3_TEKKEN_FINETUNING_TOKENS)
-_V3_SPM_WITH_SUFFIX_EXPECTED = Tokenized(tokens=_V3_SPM_WITH_SUFFIX_TOKENS)
-_V3_TEKKEN_WITH_SUFFIX_EXPECTED = Tokenized(tokens=_V3_TEKKEN_WITH_SUFFIX_TOKENS)
-_V3_SPM_WITHOUT_SUFFIX_EXPECTED = Tokenized(tokens=_V3_SPM_WITHOUT_SUFFIX_TOKENS)
+_V1_SPM_TEST_EXPECTED = Tokenized(tokens=_V1_SPM_TEST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_V3_TEKKEN_FINETUNING_EXPECTED = Tokenized(
+    tokens=_V3_TEKKEN_FINETUNING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_V3_SPM_WITH_SUFFIX_EXPECTED = Tokenized(
+    tokens=_V3_SPM_WITH_SUFFIX_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_V3_TEKKEN_WITH_SUFFIX_EXPECTED = Tokenized(
+    tokens=_V3_TEKKEN_WITH_SUFFIX_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_V3_SPM_WITHOUT_SUFFIX_EXPECTED = Tokenized(
+    tokens=_V3_SPM_WITHOUT_SUFFIX_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _DECODE_PROMPT = "This is a complicated te$t, ain't it?"
 _DECODED_PROMPT_TEXT = "This is a complicated te$t, ain't it?"

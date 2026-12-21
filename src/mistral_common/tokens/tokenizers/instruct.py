@@ -786,7 +786,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             self.PREFIX,
             *prefix_tokens,
         ]
-        tokenized = Tokenized(tokens=tokens)
+        tokenized = Tokenized(tokens=tokens, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
         return tokenized
 
 
@@ -1304,6 +1304,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         tokenized = Tokenized(
             tokens=tokens,
             audios=audio,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
         return tokenized
 
@@ -1318,6 +1319,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         return Tokenized(
             tokens=audio_enc.tokens,
             audios=audios,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
 
     def _encode_streaming_transcription(self, request: TranscriptionRequest) -> Tokenized:
@@ -1357,6 +1359,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         tokenized = Tokenized(
             tokens=tokens,
             audios=audios,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
         return tokenized
 
@@ -1475,6 +1478,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         return Tokenized(
             tokens=audio_enc.tokens,
             audios=[audio_enc.audio] if audio_enc.audio is not None else [],
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
 
     def encode_speech_request(self, request: SpeechRequest) -> Tokenized:
@@ -1493,7 +1497,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
                 f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for speech."
             )
         init_tokens = self.start()
-        tokenized = Tokenized(tokens=init_tokens)
+        tokenized = Tokenized(tokens=init_tokens, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
         tokenized_audio = self._encode_audio_for_speech_request(request.ref_audio, request.voice)
         tokenized.tokens.extend(tokenized_audio.tokens)
         tokenized.audios.extend(tokenized_audio.audios)

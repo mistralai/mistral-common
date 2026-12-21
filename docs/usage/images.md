@@ -65,7 +65,7 @@ tokenizer.encode_chat_completion(
     ),
     media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-# Tokenized(tokens=[1, 3, 10, 10, ...], prefix_ids=None, images=[array[[(0.95238595, 0.95238795, 0.95224484, ...,)]]], audios=[])
+# Tokenized(tokens=[1, 3, 10, 10, ...], prefix_ids=None, images=[array[[(0.95238595, 0.95238795, 0.95224484, ...,)]]], audios=[], media_encoding_policy=<MediaEncodingPolicy.TOKENIZED: 'tokenized'>)
 ```
 
 The output contains:

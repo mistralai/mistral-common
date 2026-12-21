@@ -37,6 +37,7 @@ def _build_reference() -> Tokenized:
             )
             for _ in range(2)
         ],
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
 

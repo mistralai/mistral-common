@@ -588,6 +588,7 @@ def test_tokenize_audio_placeholder_skips_io_and_emits_single_audio_token(
         EOS,
     ]
     assert decode_keep(tekkenizer, tokenized) == "<s>[INST]a[AUDIO][AUDIO][AUDIO][/INST]c</s>"
+    assert tokenized.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER
     assert tokenized.audios == []
     assert tokenized.images == []
 

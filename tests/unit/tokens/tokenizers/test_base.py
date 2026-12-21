@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 import pytest
+from pydantic import ValidationError
 
 import mistral_common
 from mistral_common.tokens.tokenizers.base import (
@@ -237,8 +238,11 @@ class TestMediaEncodingPolicy:
         ):
             MediaEncodingPolicy(policy)  # type: ignore[arg-type]
 
-    def test_tokenized_stores_media_encoding_policy(self) -> None:
-        r"""Default `Tokenized.media_encoding_policy` to `TOKENIZED` and preserve explicit values."""
-        assert Tokenized(tokens=[1, 2]).media_encoding_policy == MediaEncodingPolicy.TOKENIZED
+    def test_tokenized_requires_and_stores_media_encoding_policy(self) -> None:
+        r"""Require `Tokenized.media_encoding_policy` with no default and preserve explicit values."""
+        with pytest.raises(ValidationError, match=r"media_encoding_policy"):
+            Tokenized(tokens=[1, 2])  # type: ignore[call-arg]
+        tokenized = Tokenized(tokens=[1, 2], media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+        assert tokenized.media_encoding_policy == MediaEncodingPolicy.TOKENIZED
         placeholder = Tokenized(tokens=[1, 2], media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER)
         assert placeholder.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER

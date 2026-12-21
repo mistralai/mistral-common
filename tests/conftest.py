@@ -33,7 +33,7 @@ def forbid_media_io(monkeypatch: pytest.MonkeyPatch) -> None:
         _forbid_media_call("image.download_image"),
     )
     monkeypatch.setattr(AudioEncoder, "__call__", _forbid_media_call("AudioEncoder.__call__"))
-    for audio_loader in ("from_url", "from_base64", "from_file", "from_bytes", "from_audio_chunk"):
-        monkeypatch.setattr(Audio, audio_loader, staticmethod(_forbid_media_call(f"Audio.{audio_loader}")))
+    for audio_io_method in ("from_url", "from_base64", "from_file", "from_bytes", "from_audio_chunk"):
+        monkeypatch.setattr(Audio, audio_io_method, staticmethod(_forbid_media_call(f"Audio.{audio_io_method}")))
     monkeypatch.setattr("requests.get", _forbid_media_call("requests.get"))
     monkeypatch.setattr("requests.Session.request", _forbid_media_call("requests.Session.request"))

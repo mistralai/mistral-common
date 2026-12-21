@@ -281,6 +281,7 @@ def test_expected_manifest_directories_match_success_cases() -> None:
 
 
 def test_expected_placeholder_manifests_match_media_cases() -> None:
+    r"""Verify every media-bearing chat case (and only those) has a sibling `expected_placeholder.json` manifest."""
     placeholder_case_ids = {
         path.parent.name for path in _EXPECTED_ROOT.glob(f"*/{EXPECTED_PLACEHOLDER_MANIFEST_FILENAME}")
     }
