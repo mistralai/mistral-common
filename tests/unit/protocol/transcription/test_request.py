@@ -1,4 +1,5 @@
 import base64
+import io
 
 import numpy as np
 import pytest
@@ -143,3 +144,37 @@ def test_transcription_request_accepts_non_negative_target_streaming_delay_ms(
         target_streaming_delay_ms=target_streaming_delay_ms,
     )
     assert request.target_streaming_delay_ms == target_streaming_delay_ms
+
+
+@pytest.mark.parametrize(
+    "seed_value",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(42, id="positive"),
+    ],
+)
+def test_transcription_request_from_openai_preserves_random_seed(audio_samples: np.ndarray, seed_value: int) -> None:
+    raw_audio = audio_bytes(samples=audio_samples, fmt="wav")
+    request = TranscriptionRequest.from_openai(
+        openai_request={"file": io.BytesIO(raw_audio), "random_seed": seed_value}
+    )
+
+    assert request.random_seed == seed_value
+
+
+@pytest.mark.parametrize(
+    ("seed", "random_seed"),
+    [
+        pytest.param(1, 2, id="both-ints"),
+        pytest.param(None, 42, id="seed-none-random-seed-int"),
+        pytest.param(42, None, id="seed-int-random-seed-none"),
+    ],
+)
+def test_transcription_request_from_openai_rejects_both_seed_and_random_seed(
+    audio_samples: np.ndarray, seed: int | None, random_seed: int | None
+) -> None:
+    raw_audio = audio_bytes(samples=audio_samples, fmt="wav")
+    with pytest.raises(ValueError, match="Cannot specify both `seed` and `random_seed`"):
+        TranscriptionRequest.from_openai(
+            openai_request={"file": io.BytesIO(raw_audio), "seed": seed, "random_seed": random_seed}
+        )
