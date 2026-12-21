@@ -1,6 +1,8 @@
 import io
 from typing import Any
 
+from pydantic import model_validator
+
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.chunk import _detect_audio_format
@@ -21,7 +23,8 @@ class SpeechRequest(BaseCompletionRequest):
             serving side default speech model is used.
         input: Text to convert to speech.
         voice: Optional preset voice identifier (e.g., 'Neutral Male', 'Neutral
-            Female'). Ignored when `ref_audio` is provided.
+            Female'). Ignored when `ref_audio` is provided. At least one of
+            `voice` and `ref_audio` is required.
         ref_audio: Optional reference audio for voice cloning, provided as a
             base64-encoded string or raw bytes. Takes precedence over voice when
             both are provided.
@@ -33,11 +36,26 @@ class SpeechRequest(BaseCompletionRequest):
     voice: str | None = None
     ref_audio: str | bytes | None = None
 
+    @model_validator(mode="after")
+    def _validate_source(self) -> "SpeechRequest":
+        r"""Require a voice or reference audio source.
+
+        Returns:
+            The validated speech request.
+
+        Raises:
+            ValueError: If neither `ref_audio` nor `voice` is provided.
+        """
+        if self.ref_audio is None and self.voice is None:
+            raise ValueError("Either ref_audio or voice must be defined.")
+        return self
+
     def to_openai(self, **kwargs: Any) -> dict[str, Any]:
         r"""Convert this SpeechRequest to an OpenAI-compatible request dictionary.
 
         Reference audio is converted into an in-memory file buffer with the
-        correct format extension, and `random_seed` is renamed to "seed".
+        correct format extension, `random_seed` is renamed to "seed", and the
+        mistral-specific fields "id" and `max_tokens` are dropped.
 
         Args:
             **kwargs: Additional key-value pairs merged into the output.
@@ -48,11 +66,11 @@ class SpeechRequest(BaseCompletionRequest):
         Raises:
             ImportError: If soundfile is not installed and `ref_audio` is provided.
         """
-        openai_request: dict[str, Any] = self.model_dump(exclude={"ref_audio"})
-
-        assert_soundfile_installed()
+        openai_request: dict[str, Any] = self.model_dump(exclude={"ref_audio", "id", "max_tokens"})
 
         if self.ref_audio is not None:
+            assert_soundfile_installed()
+
             if isinstance(self.ref_audio, bytes):
                 buffer = io.BytesIO(self.ref_audio)
                 fmt = _detect_audio_format(self.ref_audio)
@@ -91,9 +109,20 @@ class SpeechRequest(BaseCompletionRequest):
 
         Raises:
             AssertionError: If decoded reference audio has no detectable format.
+            AudioDecodeException: If the reference audio bytes cannot be decoded,
+                or the audio is multi-channel and `strict` is `True`.
+            ValidationError: If neither ref_audio nor voice is provided.
+            ValueError: If both "seed" and `random_seed` are specified, or if a
+                dict `voice` does not contain an "id" key.
         """
-        seed = openai_request.get("seed")
-        converted_dict: dict[str, Any] = {k: v for k, v in openai_request.items() if k in cls.model_fields}
+        if "seed" in openai_request and "random_seed" in openai_request:
+            raise ValueError("Cannot specify both `seed` and `random_seed`.")
+
+        converted_dict: dict[str, Any] = {
+            k: v
+            for k, v in openai_request.items()
+            if (k in cls.model_fields and not (v is None and k in ["temperature", "top_p"]))
+        }
 
         if (ref_audio := openai_request.get("ref_audio")) is not None:
             if isinstance(ref_audio, io.BytesIO):
@@ -114,8 +143,11 @@ class SpeechRequest(BaseCompletionRequest):
         # OAI uses "voice" as a string or object with "id"; normalize to string
         voice = openai_request.get("voice")
         if isinstance(voice, dict):
+            if "id" not in voice:
+                raise ValueError("Voice object must contain an 'id' key.")
             converted_dict["voice"] = voice["id"]
 
-        converted_dict["random_seed"] = seed
+        if "seed" in openai_request:
+            converted_dict["random_seed"] = openai_request["seed"]
 
         return cls(**converted_dict)

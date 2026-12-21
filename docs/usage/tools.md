@@ -1,6 +1,6 @@
 # Tools
 
-To execute external tools, like searching the web, LLMs need to be given the ability to call such tools whenever they see fit. This is usually achieved by adding all available tools that the LLM can call into the context of the [ChatCompletionRequest][mistral_common.protocol.instruct.request.ChatCompletionRequest] and representing tool calls as well as tool message as its own objects.
+To execute external tools, like searching the web, LLMs need to be given the ability to call such tools whenever they see fit. This is usually achieved by adding all available tools that the LLM can call into the context of the [ChatCompletionRequest][mistral_common.protocol.instruct.request.ChatCompletionRequest] and representing tool calls as well as tool messages as their own objects.
 
 ## Define tools
 
@@ -102,6 +102,7 @@ from mistral_common.protocol.instruct.tool_calls import (
     Tool,
     ToolCall,
 )
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 request = ChatCompletionRequest(
@@ -148,7 +149,7 @@ request = ChatCompletionRequest(
 )
 
 tokenizer = MistralTokenizer.v3()
-tokens = tokenizer.encode_chat_completion(request).tokens
+tokens = tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED).tokens
 ```
 
 Now the model can use the tool result to answer the user's question.

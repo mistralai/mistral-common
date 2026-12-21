@@ -2,17 +2,18 @@ import base64
 import io
 import logging
 import math
-import re
-import warnings
 from dataclasses import dataclass
-from enum import Enum
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from enum import Enum, StrEnum, auto
+from typing import TYPE_CHECKING
 
 import numpy as np
 import requests as _requests_lib
 
-from mistral_common.deprecation import warn_once
+from mistral_common.exceptions import (
+    AudioDecodeException,
+    InvalidRequestException,
+    UnsupportedTokenizerFeatureException,
+)
 from mistral_common.imports import (
     assert_soundfile_installed,
     assert_soxr_installed,
@@ -20,6 +21,9 @@ from mistral_common.imports import (
     is_soxr_installed,
 )
 from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURLChunk, AudioURLType
+from mistral_common.types import TimeoutType
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.download import resolve_download_timeout
 
 if is_soxr_installed():
     import soxr
@@ -28,7 +32,6 @@ if is_soundfile_installed():
     import soundfile as sf
 
 if TYPE_CHECKING:
-    from mistral_common.protocol.instruct.chunk import RawAudio
 
     class AudioFormat(Enum):
         r"""Dynamic enum whose members depend on soundfile availability at runtime."""
@@ -94,7 +97,7 @@ class Audio:
         return duration
 
     @staticmethod
-    def from_url(url: str, strict: bool = True) -> "Audio":
+    def from_url(url: str, strict: bool, timeout: TimeoutType | None) -> "Audio":
         r"""Create an Audio instance from a URL.
 
         Downloads the audio file and decodes it into samples.
@@ -103,21 +106,32 @@ class Audio:
             url: The URL of the audio file (http or https).
             strict: If `True`, strictly enforce mono audio; multi-channel audio
                 raises an error. If `False`, extra channels are dropped.
+            timeout: Seconds to wait for the download, converted to float. If
+                None, uses the `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` environment
+                variable.
 
         Returns:
             An instance of the Audio class.
 
         Raises:
-            ValueError: If the download or decoding fails.
+            AudioDecodeException: If the download or decoding fails, or the
+                audio is multi-channel and `strict` is `True`.
+            ImportError: If `soundfile` is not installed.
+            ValueError: If `timeout`, or the environment variable it falls back
+                to, is not a positive finite number.
         """
+        assert_soundfile_installed()
+        timeout = resolve_download_timeout(timeout)
         try:
-            response = _requests_lib.get(url)
+            response = _requests_lib.get(url, timeout=timeout)
             response.raise_for_status()
             return Audio.from_bytes(response.content, strict=strict)
-        except _requests_lib.RequestException as e:  # Something went wrong with the request.
-            raise ValueError(f"Failed to download audio from URL: {url}") from e
-        except Exception as e:  # Something went wrong with the audio file.
-            raise ValueError(f"Failed to create Audio instance from URL: {url} .") from e
+        except _requests_lib.RequestException:  # Something went wrong with the request.
+            raise AudioDecodeException("Could not download the audio from the provided URL.") from None
+        except AudioDecodeException:
+            raise
+        except Exception:  # Something went wrong with the audio file.
+            raise AudioDecodeException("Could not decode the audio from the provided URL.") from None
 
     @staticmethod
     def from_base64(audio_base64: str, strict: bool = True) -> "Audio":
@@ -134,19 +148,26 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            ValueError: If the string is not valid base64 or decoding fails.
+            AudioDecodeException: If the input is not valid base64, the payload
+                cannot be decoded as audio, or the audio is multi-channel and
+                `strict` is `True`.
+            ValueError: If the input is a malformed data URL.
         """
         assert_soundfile_installed()
 
-        if re.match(r"^data:audio/\w+;base64,", audio_base64):
-            audio_base64 = audio_base64.split(",")[1]
+        audio_base64 = maybe_strip_base64_data_url_prefix(audio_base64)
 
         try:
             audio_bytes = base64.b64decode(audio_base64)
         except Exception as e:
-            raise ValueError("base64 decoding failed. Please check the input string is a valid base64.") from e
+            raise AudioDecodeException("Could not decode the audio: invalid base64 payload.") from e
 
-        return Audio.from_bytes(audio_bytes, strict=strict)
+        try:
+            return Audio.from_bytes(audio_bytes, strict=strict)
+        except AudioDecodeException:
+            raise
+        except Exception as e:
+            raise AudioDecodeException("Could not decode the audio.") from e
 
     @staticmethod
     def from_file(file: str, strict: bool = True) -> "Audio":
@@ -162,18 +183,20 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            FileNotFoundError: If the file does not exist.
+            AudioDecodeException: If the file does not exist, cannot be read,
+                cannot be decoded as audio, or the audio is multi-channel and
+                `strict` is `True`.
         """
         assert_soundfile_installed()
 
         if isinstance(file, str) and file.startswith("file://"):
             file = file[7:]
 
-        if not Path(file).exists():
-            raise FileNotFoundError(f"{file=} does not exist")
-
-        with open(file, "rb") as f:
-            audio_bytes = f.read()
+        try:
+            with open(file, "rb") as f:
+                audio_bytes = f.read()
+        except OSError:
+            raise AudioDecodeException("Audio file does not exist or could not be read.") from None
 
         return Audio.from_bytes(audio_bytes, strict=strict)
 
@@ -192,23 +215,26 @@ class Audio:
             An instance of the Audio class.
 
         Raises:
-            ValueError: If the audio is multi-channel and strict is `True`, or
-                the bytes cannot be decoded.
+            AudioDecodeException: If the bytes cannot be decoded, or the audio
+                is multi-channel and `strict` is `True`.
         """
         assert_soundfile_installed()
 
-        with io.BytesIO(audio_bytes) as audio_file:
-            with sf.SoundFile(audio_file) as f:
-                audio_array = f.read(dtype="float32")
-                sampling_rate = f.samplerate
-                audio_format = f.format
+        try:
+            with io.BytesIO(audio_bytes) as audio_file:
+                with sf.SoundFile(audio_file) as f:
+                    audio_array = f.read(dtype="float32")
+                    sampling_rate = f.samplerate
+                    audio_format = f.format
+        except Exception as e:
+            raise AudioDecodeException("Could not decode the audio.") from e
 
         format_enum = AudioFormat(audio_format)
         format = format_enum.value.lower()
 
         if audio_array.ndim != 1:
             if strict:
-                raise ValueError(f"{audio_array.ndim=}")
+                raise AudioDecodeException(f"Could not decode the audio: {audio_array.ndim=} channels, expected mono.")
             else:
                 audio_array = audio_array.mean(axis=1)
 
@@ -240,34 +266,6 @@ class Audio:
         if prefix:
             base64_str = f"data:audio/{format.lower()};base64,{base64_str}"
         return base64_str
-
-    @staticmethod
-    def from_raw_audio(audio: "RawAudio") -> "Audio":
-        r"""Create an Audio instance from a RawAudio object.
-
-        Deprecated: Use `from_base64()` or `from_bytes()` instead. Will be removed in 1.13.0.
-
-        Args:
-            audio: The RawAudio object containing audio data.
-
-        Returns:
-            An instance of the Audio class.
-        """
-
-        warn_once(
-            "Audio.from_raw_audio",
-            "Audio.from_raw_audio() is deprecated. "
-            "Use Audio.from_base64() or Audio.from_bytes() instead. "
-            "Will be removed in 1.13.0.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if isinstance(audio.data, bytes):
-            return Audio.from_bytes(audio.data)
-        elif isinstance(audio.data, str):
-            return Audio.from_base64(audio.data)
-        else:
-            raise ValueError(f"Unsupported audio data type: {type(audio.data)}")
 
     @staticmethod
     def from_audio_chunk(chunk: "AudioChunk") -> "Audio":
@@ -317,7 +315,7 @@ def _check_mult_of(num_samples: int, mult_of: int) -> None:
     assert num_samples % mult_of == 0, f"{num_samples=} must be a multiple of {mult_of=}"
 
 
-class TranscriptionFormat(str, Enum):
+class TranscriptionFormat(StrEnum):
     r"""Transcription format.
 
     Should be set by the tokenizer for correct encoding.
@@ -327,8 +325,8 @@ class TranscriptionFormat(str, Enum):
         STREAMING: Encode audio incrementally with left and right padding.
     """
 
-    INSTRUCT = "instruct"
-    STREAMING = "streaming"
+    INSTRUCT = auto()
+    STREAMING = auto()
 
 
 @dataclass
@@ -462,18 +460,6 @@ class AudioConfig:
 
         return math.ceil(audio_len / self.audio_length_per_tok)
 
-    @property
-    def num_delay_tokens(self) -> int:
-        r"""Deprecated in favor of `get_num_delay_tokens`. Will be removed in 1.13.0.
-
-        Returns:
-            The number of delay tokens for this config's `transcription_delay_ms`.
-        """
-        # TODO(Patrick) - delete in 1.13.0
-        # only used in vLLM in voxtral_realtime.py
-        warnings.warn("Use get_num_delay_tokens instead of num_delay_tokens", DeprecationWarning)
-        return self.get_num_delay_tokens()
-
     def get_num_delay_tokens(self, transcription_delay_ms: float | None = None) -> int:
         r"""Compute the number of tokens covering the streaming transcription delay.
 
@@ -487,6 +473,7 @@ class AudioConfig:
         Raises:
             AssertionError: If not streaming, or no delay is set on either the
                 argument or the config.
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
         assert self.is_streaming, f"Can't call get_num_delay_tokens if {self.is_streaming=}."
         if transcription_delay_ms is None:
@@ -499,11 +486,19 @@ class AudioConfig:
         r"""Convert a transcription delay into an audio length in samples.
 
         Args:
-            transcription_delay_ms: The delay in milliseconds.
+            transcription_delay_ms: The delay in milliseconds. Must be finite and
+                non-negative.
 
         Returns:
             The corresponding number of audio samples at this config's sampling rate.
+
+        Raises:
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
+        if not math.isfinite(transcription_delay_ms) or transcription_delay_ms < 0:
+            raise ValueError(
+                f"transcription_delay_ms must be a non-negative finite number, got {transcription_delay_ms}."
+            )
         return int(transcription_delay_ms / 1000.0 * self.sampling_rate)
 
     @property
@@ -553,6 +548,7 @@ class AudioConfig:
         Raises:
             AssertionError: If not streaming, or no delay is set on either the
                 argument or the config.
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
         assert self.is_streaming, f"Can't call n_right_pad_tokens if {self.is_streaming=}."
         # we need to pad on the right to ensure the models transcribes
@@ -566,7 +562,7 @@ class AudioConfig:
     def n_left_pad_tokens(self) -> int:
         r"""Number of left padding tokens to add before the audio.
 
-        Left padding has shown to improve performance by giving the model more
+        Left padding has been shown to improve performance by giving the model more
         compute. Requires `streaming_n_left_pad_tokens` to be set.
 
         Returns:
@@ -605,7 +601,7 @@ class SpecialAudioIDs:
     Attributes:
         audio: Token representing audio.
         begin_audio: Token representing the beginning of audio.
-        streaming_pad: Token representing streaming pad of audio. Only relevant for steaming models.
+        streaming_pad: Token representing streaming pad of audio. Only relevant for streaming models.
         text_to_audio: Token representing intent to convert text to audio.
         audio_to_text: Token representing intent to convert audio to text.
     """
@@ -636,7 +632,6 @@ class AudioEncoder:
         audio_array: np.ndarray,
         sampling_rate: int,
         transcription_delay_ms: float | None = None,
-        **kwargs: Any,
     ) -> np.ndarray:
         r"""Pad the audio array to the desired length.
 
@@ -651,8 +646,6 @@ class AudioEncoder:
                 and text streams for streaming transcription. Controls how much
                 right padding is added so the model transcribes the induced delay.
                 If `None`, falls back to the audio config's `transcription_delay_ms`.
-            **kwargs: Ignored. Only present to swallow deprecated keyword arguments
-                from callers; will be removed in 1.13.0.
 
         Returns:
             The padded audio array.
@@ -660,10 +653,9 @@ class AudioEncoder:
         Raises:
             AssertionError: If streaming and no delay is set on either the argument
                 or the audio config.
+            ValueError: If streaming and `transcription_delay_ms` is negative or
+                not finite.
         """
-        # TODO(Patrick) - remove **kwargs as it's just there to swallow deprecated
-        # keyword args from voxtral_realtime in vLLM. It was
-        # relevant for the release. Remove in mistral_common version 1.13.0
         if self.audio_config.chunk_length_s:
             next_multiple_of_chunk_frames = self.next_multiple_of_chunk_frames(audio_array.shape[-1], sampling_rate)
             audio_array = np.pad(audio_array, (0, next_multiple_of_chunk_frames - audio_array.shape[-1]))
@@ -695,6 +687,7 @@ class AudioEncoder:
         Raises:
             AssertionError: If no delay is set on either the argument or the
                 audio config.
+            ValueError: If `transcription_delay_ms` is negative or not finite.
         """
 
         left_pad, right_pad = self._get_streaming_pad(0, transcription_delay_ms)
@@ -832,21 +825,30 @@ class AudioEncoder:
         Returns:
             AudioEncoding containing the token sequence and optional audio data.
         """
-        assert audio is not None or voice is not None, (
-            f"Either audio or voice must be defined to encode audio, got {audio=} and {voice=}"
-        )
+        if audio is None and voice is None:
+            raise InvalidRequestException("Either audio or voice must be defined to encode speech.")
 
         if audio is not None:
             audio.resample(self.audio_config.sampling_rate)
             num_audio_tokens = self._get_num_audio_token_for_speech_request(len(audio.audio_array))
         else:
-            assert self.audio_config.voice_num_audio_tokens is not None, (
-                "voice_num_audio_tokens must be set in audio config to use voice-based speech requests"
-            )
-            assert voice is not None and voice in self.audio_config.voice_num_audio_tokens, (
-                f"Unknown voice {voice!r}, expected one of {list(self.audio_config.voice_num_audio_tokens)}"
-            )
+            if self.audio_config.voice_num_audio_tokens is None:
+                raise UnsupportedTokenizerFeatureException(
+                    "Preset voices are not configured for this audio configuration."
+                )
+            if voice not in self.audio_config.voice_num_audio_tokens:
+                raise InvalidRequestException(
+                    f"Unknown voice, expected one of {list(self.audio_config.voice_num_audio_tokens)}."
+                )
             num_audio_tokens = self.audio_config.voice_num_audio_tokens[voice]
+        if self.special_ids.begin_audio is None:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the begin_audio marker required for speech."
+            )
+        if self.special_ids.audio is None:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the audio marker required for speech."
+            )
         tokens = self._encode_audio_tokens_for_speech_request(num_audio_tokens)
 
         return AudioEncoding(
@@ -864,7 +866,7 @@ class AudioEncoder:
         if url_type in {AudioURLType.file, AudioURLType.file_uri}:
             audio = Audio.from_file(content.url)
         elif url_type == AudioURLType.url:
-            audio = Audio.from_url(content.url)
+            audio = Audio.from_url(content.url, strict=True, timeout=None)
         else:
             audio = Audio.from_base64(content.url)
 

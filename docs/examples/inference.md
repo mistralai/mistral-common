@@ -21,7 +21,7 @@ from mistral_common.protocol.instruct.messages import (
     UserMessage,
 )
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 repo_id = "mistralai/Mistral-Large-Instruct-2411"
@@ -35,7 +35,7 @@ messages = [
 ]
 
 request = ChatCompletionRequest(messages=messages)
-tokenized = tokenizer.encode_chat_completion(request)
+tokenized = tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 # pass tokenized.tokens to your favorite model
 print(tokenized.tokens)
@@ -58,7 +58,7 @@ from mistral_common.protocol.instruct.messages import (
     UserMessage,
 )
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 repo_id = "mistralai/Mistral-Small-3.2-24B-Instruct-2506"
@@ -83,7 +83,7 @@ messages = [
     ),
 ]
 request = ChatCompletionRequest(messages=messages)
-tokenized = tokenizer.encode_chat_completion(request)
+tokenized = tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 # pass tokenized.tokens to your favorite image model
 print(tokenized.tokens)
@@ -102,7 +102,7 @@ from mistral_common.protocol.instruct.messages import (
     UserMessage,
 )
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.protocol.instruct.tool_calls import Function, Tool
 
@@ -135,7 +135,7 @@ tool = Tool(
 )
 
 request = ChatCompletionRequest(messages=messages, tools=[tool])
-tokenized = tokenizer.encode_chat_completion(request)
+tokenized = tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 # pass tokenized.tokens to your favorite agent model
 print(tokenized.tokens)
@@ -150,7 +150,7 @@ print(tokenizer.decode(tokens=tokenized.tokens, special_token_policy=SpecialToke
 from mistral_common.protocol.instruct.chunk import TextChunk, AudioChunk
 from mistral_common.protocol.instruct.messages import UserMessage, AssistantMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.audio import Audio
 from huggingface_hub import hf_hub_download
@@ -170,7 +170,7 @@ user_msg = UserMessage(content=[file_to_chunk(obama_file), file_to_chunk(bcn_fil
 
 
 request = ChatCompletionRequest(messages=[user_msg])
-tokenized = tokenizer.encode_chat_completion(request)
+tokenized = tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 # pass tokenized.tokens to your favorite audio model
 print(tokenized.tokens)

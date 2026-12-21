@@ -1,11 +1,10 @@
 import io
-from enum import Enum
+from enum import StrEnum, auto
 from typing import Any
 
 from pydantic import Field, model_validator
 from pydantic_extra_types.language_code import LanguageAlpha2
 
-from mistral_common.base import MistralBase
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.chunk import _detect_audio_format
@@ -15,7 +14,7 @@ if is_soundfile_installed():
     import soundfile as sf
 
 
-class StreamingMode(str, Enum):
+class StreamingMode(StrEnum):
     r"""Streaming behavior for a transcription request.
 
     Attributes:
@@ -25,9 +24,21 @@ class StreamingMode(str, Enum):
         OFFLINE: Audio is sent in one go and the transcription is streamed back.
     """
 
-    DISABLED = "disabled"
-    ONLINE = "online"
-    OFFLINE = "offline"
+    DISABLED = auto()
+    ONLINE = auto()
+    OFFLINE = auto()
+
+
+# Fields of `TranscriptionRequest` that are specific to mistral-common / Mistral's
+# transcription API and are not part of the OpenAI transcription API. They are dropped
+# by `TranscriptionRequest.to_openai`.
+_MISTRAL_TRANSCRIPTION_ONLY_FIELDS: tuple[str, ...] = (
+    "id",
+    "max_tokens",
+    "strict_audio_validation",
+    "streaming",
+    "target_streaming_delay_ms",
+)
 
 
 class TranscriptionRequest(BaseCompletionRequest):
@@ -38,7 +49,8 @@ class TranscriptionRequest(BaseCompletionRequest):
         model: The model to use for transcription. If `None`, the serving side
             default transcription model is used.
         audio: Audio data to transcribe. Either raw audio bytes or a base64-encoded
-            string (decoded automatically).
+            string (decoded automatically). With `ONLINE` streaming, nonempty
+            audio must be base64 text; nonempty bytes are rejected.
         language: Language of the input audio in ISO-639-1 format (e.g., "en").
             If provided, improves language adherence of the transcript.
         strict_audio_validation: If `True` (default), audio data is validated against
@@ -46,8 +58,9 @@ class TranscriptionRequest(BaseCompletionRequest):
             decoding is attempted.
         streaming: The streaming mode for the request. See StreamingMode.
         target_streaming_delay_ms: When streaming is enabled, the target delay in
-            milliseconds between hearing a word and producing its transcript. This
-            is a request, not a guarantee; unsupported models ignore it.
+            milliseconds between hearing a word and producing its transcript. Must be
+            non-negative when provided. This is a request, not a guarantee;
+            unsupported models ignore it.
     """
 
     id: str | None = None
@@ -70,7 +83,8 @@ class TranscriptionRequest(BaseCompletionRequest):
         ),
     )
     target_streaming_delay_ms: int | None = Field(
-        None,
+        default=None,
+        ge=0,
         description=(
             "When streaming is enabled, the target streaming delay (in milli-seconds). "
             "This controls how much latency will the model be requested to target after "
@@ -82,10 +96,10 @@ class TranscriptionRequest(BaseCompletionRequest):
     @model_validator(mode="before")
     @classmethod
     def _flatten_audio_dict(cls, values: dict[str, Any]) -> dict[str, Any]:
-        r"""Extract audio data from a nested dict or legacy RawAudio payload.
+        r"""Extract audio data from a nested dict.
 
-        Accepts audio provided as {"audio": {"data": ...}} or a legacy RawAudio
-        model and flattens it to a plain audio value.
+        Accepts audio provided as {"audio": {"data": ...}} and flattens it to a
+        plain audio value.
 
         Args:
             values: The raw input values being validated.
@@ -97,27 +111,36 @@ class TranscriptionRequest(BaseCompletionRequest):
         if not isinstance(values, dict):
             return values
         raw = values.get("audio")
-        if isinstance(raw, MistralBase):
-            raw = raw.model_dump()
         if isinstance(raw, dict) and "data" in raw:
-            values["audio"] = raw["data"]
+            return {**values, "audio": raw["data"]}
         return values
 
-    def to_openai(self, exclude: tuple = (), **kwargs: Any) -> dict[str, list[dict[str, Any]]]:
+    @model_validator(mode="after")
+    def _validate_online_audio(self) -> "TranscriptionRequest":
+        r"""Reject nonempty byte audio for online streaming.
+
+        Returns:
+            The validated transcription request.
+
+        Raises:
+            ValueError: If online streaming receives nonempty byte audio.
+        """
+        if self.streaming == StreamingMode.ONLINE and isinstance(self.audio, bytes) and self.audio:
+            raise ValueError("ONLINE streaming audio must be a base64 text value or empty prefill; received bytes.")
+        return self
+
+    def to_openai(self, **kwargs: Any) -> dict[str, list[dict[str, Any]]]:
         r"""Convert the transcription request into the OpenAI format.
 
         Audio is converted into an in-memory file buffer with the correct format
         extension, and mistral-specific fields are dropped.
 
         Args:
-            exclude: Extra field names to exclude from the output, in addition to
-                the mistral-specific defaults ("id", `max_tokens`,
-                `strict_audio_validation`, "streaming").
             kwargs: Additional OpenAI parameters merged into the output.
 
         Returns:
-            The request in the OpenAI format, with the audio under the "file" key
-            and `random_seed` renamed to "seed".
+            The request in the OpenAI-compatible format, with the audio under the "file"
+            key and `random_seed` renamed to "seed".
 
         Raises:
             ImportError: If soundfile is not installed.
@@ -148,11 +171,9 @@ class TranscriptionRequest(BaseCompletionRequest):
         openai_request["seed"] = openai_request.pop("random_seed")
         openai_request.update(kwargs)
 
-        # remove mistral-specific
-        # TODO: revisit which fields to expose in the OpenAI format
-        default_exclude = ("id", "max_tokens", "strict_audio_validation", "streaming")
-        default_exclude += exclude
-        for k in default_exclude:
+        # Drop fields that are specific to mistral-common / Mistral's transcription API
+        # and are not part of the OpenAI transcription API.
+        for k in _MISTRAL_TRANSCRIPTION_ONLY_FIELDS:
             openai_request.pop(k, None)
 
         return openai_request
@@ -174,9 +195,12 @@ class TranscriptionRequest(BaseCompletionRequest):
 
         Raises:
             AssertionError: If no "file" entry is present.
+            ValueError: If both "seed" and `random_seed` are specified.
         """
+        if "seed" in openai_request and "random_seed" in openai_request:
+            raise ValueError("Cannot specify both `seed` and `random_seed`.")
+
         file = openai_request.get("file")
-        seed = openai_request.get("seed")
         converted_dict = {
             k: v
             for k, v in openai_request.items()
@@ -194,5 +218,6 @@ class TranscriptionRequest(BaseCompletionRequest):
         audio_str = audio.to_base64(audio.format)
 
         converted_dict["audio"] = audio_str
-        converted_dict["random_seed"] = seed
+        if "seed" in openai_request:
+            converted_dict["random_seed"] = openai_request["seed"]
         return cls(**converted_dict)

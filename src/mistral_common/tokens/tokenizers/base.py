@@ -1,11 +1,10 @@
-import warnings
 from abc import ABC, abstractmethod
-from enum import Enum
+from enum import StrEnum, auto
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Generic, NoReturn, TypeVar
 
 import numpy as np
-from pydantic import ConfigDict, Field, PrivateAttr
+from pydantic import ConfigDict, Field
 
 from mistral_common.base import MistralBase
 from mistral_common.deprecation import warn_once
@@ -21,7 +20,7 @@ from mistral_common.tokens.tokenizers.image import ImageEncoder
 from mistral_common.tokens.tokenizers.model_settings_builder import ModelSettingsBuilder
 
 
-class UserMessagePosition(str, Enum):
+class UserMessagePosition(StrEnum):
     r"""Where to encode available tools in the token stream.
 
     Attributes:
@@ -29,11 +28,11 @@ class UserMessagePosition(str, Enum):
         last: Encode the available tools section after the message.
     """
 
-    first = "first"
-    last = "last"
+    first = auto()
+    last = auto()
 
 
-class SpecialTokens(str, Enum):
+class SpecialTokens(StrEnum):
     r"""Enum of special tokens used in the tokenizer.
 
     Attributes:
@@ -110,37 +109,70 @@ class SpecialTokens(str, Enum):
     end_model_settings = "[/MODEL_SETTINGS]"
 
 
-class SpecialTokenPolicy(str, Enum):
+# Plain-text thinking tags used by v11 reasoning models. They are NOT special
+# tokens (no token id); they exist only so every consumer shares one definition.
+PLAIN_BEGIN_THINK = "<think>"
+PLAIN_END_THINK = "</think>"
+
+
+class SpecialTokenPolicy(StrEnum):
     r"""What to do with special tokens when encoding/decoding.
 
     Attributes:
         IGNORE: Drop special tokens from the output.
         KEEP: Include special token strings in the output.
         RAISE: Raise an error if special tokens are found.
-
-    Note:
-        Integer values 0, 1, 2 are still accepted for backward compatibility,
-        mapping to IGNORE, KEEP, RAISE respectively.
     """
 
-    IGNORE = "ignore"
-    KEEP = "keep"
-    RAISE = "raise"
+    IGNORE = auto()
+    KEEP = auto()
+    RAISE = auto()
 
     @classmethod
-    def _missing_(cls, value: Any) -> Any:
-        # Backward compatibility of int values.
-        match value:
-            case 0:
-                return SpecialTokenPolicy.IGNORE
-            case 1:
-                return SpecialTokenPolicy.KEEP
-            case 2:
-                return SpecialTokenPolicy.RAISE
-        return super()._missing_(value)
+    def validate(cls, policy: "SpecialTokenPolicy | str") -> "SpecialTokenPolicy":
+        r"""Validate and coerce a special token policy to a `SpecialTokenPolicy`.
+
+        Args:
+            policy: The policy to validate, either a `SpecialTokenPolicy` or one
+                of its string values ("ignore", "keep", "raise").
+
+        Returns:
+            The validated `SpecialTokenPolicy`.
+
+        Raises:
+            ValueError: If `policy` is not a valid special token policy.
+        """
+        try:
+            return cls(policy)
+        except ValueError as e:
+            valid = ", ".join(repr(p.value) for p in cls)
+            raise ValueError(f"Invalid `special_token_policy` {policy!r}. Expected one of: {valid}.") from e
 
 
-class TokenizerVersion(str, Enum):
+class MediaEncodingPolicy(StrEnum):
+    r"""How to encode multimodal (image and audio) content chunks.
+
+    Attributes:
+        TOKENIZED: Load, decode, and encode media into expanded multimodal tokens
+            and populate `images`/`audios` on the returned `Tokenized` object.
+        PLACEHOLDER: Skip all media I/O and decoding, emit a single `[IMG]` or
+            `[AUDIO]` placeholder token per media chunk, and return empty
+            `images` and `audios` lists. Each single placeholder replaces the
+            full expanded media block produced under `TOKENIZED`: one `[IMG]`
+            replaces the full `[IMG]`/`[IMG_BREAK]`/`[IMG_END]` grid, and one
+            `[AUDIO]` replaces `[BEGIN_AUDIO]` followed by `[AUDIO]` * N.
+    """
+
+    TOKENIZED = auto()
+    PLACEHOLDER = auto()
+
+    @classmethod
+    def _missing_(cls, value: object) -> NoReturn:
+        valid = ", ".join(repr(p.value) for p in cls)
+        raise ValueError(f"Invalid {cls.__name__}. Expected one of: {valid}.")
+
+
+class TokenizerVersion(StrEnum):
     r"""Enum of tokenizer versions, ordered and comparable.
 
     Allows distinguishing between tokenizer generations and maintaining
@@ -163,14 +195,6 @@ class TokenizerVersion(str, Enum):
     """
 
     @property
-    def _version_num(self) -> int:
-        warnings.warn(
-            "`TokenizerVersion._version_num` is deprecated in favor to `TokenizerVersion.version_num` and will "
-            "be removed in 1.13.0."
-        )
-        return self.version_num
-
-    @property
     def version_num(self) -> int:
         r"""Numeric part of the version string.
 
@@ -178,6 +202,39 @@ class TokenizerVersion(str, Enum):
             The integer version, e.g. 13 for `TokenizerVersion.v13`.
         """
         return int(self.value[1:])
+
+    @property
+    def has_tools(self) -> bool:
+        r"""Whether tool calls are supported at all.
+
+        Returns:
+            True for v2 and later, False for v1.
+
+        Examples:
+            >>> TokenizerVersion.v1.has_tools
+            False
+            >>> TokenizerVersion.v2.has_tools
+            True
+        """
+        return self >= TokenizerVersion.v2
+
+    @property
+    def uses_pre_v11_tool_format(self) -> bool:
+        r"""Whether tool calls use the pre-v11 JSON-array format ([TOOL_CALLS][{...}]).
+
+        Returns:
+            True for v2 through v7 (tools supported, before v11's name[ARGS] format),
+            False for v1 (no tools) and v11+.
+
+        Examples:
+            >>> TokenizerVersion.v1.uses_pre_v11_tool_format
+            False
+            >>> TokenizerVersion.v7.uses_pre_v11_tool_format
+            True
+            >>> TokenizerVersion.v11.uses_pre_v11_tool_format
+            False
+        """
+        return self.has_tools and self < TokenizerVersion.v11
 
     @property
     def supports_model_settings(self) -> bool:
@@ -188,33 +245,31 @@ class TokenizerVersion(str, Enum):
         """
         return self >= TokenizerVersion.v15
 
-    def __lt__(self, other: "str | TokenizerVersion") -> bool:
+    @staticmethod
+    def _other_version_num(other: "str | TokenizerVersion") -> int:
         if isinstance(other, str):
             other = TokenizerVersion(other)
-        return self.version_num < other.version_num
+        return other.version_num
+
+    def __lt__(self, other: "str | TokenizerVersion") -> bool:
+        return self.version_num < self._other_version_num(other)
 
     def __le__(self, other: "str | TokenizerVersion") -> bool:
-        if isinstance(other, str):
-            other = TokenizerVersion(other)
-        return self.version_num <= other.version_num
+        return self.version_num <= self._other_version_num(other)
 
     def __gt__(self, other: "str | TokenizerVersion") -> bool:
-        if isinstance(other, str):
-            other = TokenizerVersion(other)
-        return self.version_num > other.version_num
+        return self.version_num > self._other_version_num(other)
 
     def __ge__(self, other: "str | TokenizerVersion") -> bool:
-        if isinstance(other, str):
-            other = TokenizerVersion(other)
-        return self.version_num >= other.version_num
+        return self.version_num >= self._other_version_num(other)
 
-    v1 = "v1"  # vocab_size = 32000
-    v2 = "v2"  # vocab_size = 32768 with special control tokens [INST], [\INST]
-    v3 = "v3"  # vocab_size = 32768 (spm) OR 131072 (tekken) with improved function calling
-    v7 = "v7"  # vocab_size = 32768 (spm) or 131072 (tekken) with improved system prompt and function calling
-    v11 = "v11"  # 131072 (tekken) with improved function calling
-    v13 = "v13"  # 131072 (tekken) with no call id and better prompt caching
-    v15 = "v15"  # 131072 (tekken) with model settings
+    v1 = auto()  # vocab_size = 32000
+    v2 = auto()  # vocab_size = 32768 with special control tokens [INST], [\INST]
+    v3 = auto()  # vocab_size = 32768 (spm) OR 131072 (tekken) with improved function calling
+    v7 = auto()  # vocab_size = 32768 (spm) or 131072 (tekken) with improved system prompt and function calling
+    v11 = auto()  # 131072 (tekken) with improved function calling
+    v13 = auto()  # 131072 (tekken) with no call id and better prompt caching
+    v15 = auto()  # 131072 (tekken) with model settings
 
 
 class Tokenized(MistralBase):
@@ -225,12 +280,25 @@ class Tokenized(MistralBase):
         prefix_ids: The token IDs of the prefix section, set for FIM requests.
             `None` for non-FIM requests.
         images: Loaded images referenced by the tokens, as arrays ready for
-            the model. Empty if the request has no images.
+            the model. Empty if the request has no images or was encoded with
+            `MediaEncodingPolicy.PLACEHOLDER`.
         audios: Loaded audio referenced by the tokens, as processed Audio
-            objects. Empty if the request has no audio.
+            objects. Empty if the request has no audio or was encoded with
+            `MediaEncodingPolicy.PLACEHOLDER`.
+        media_encoding_policy: The [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy]
+            used when encoding the request. Under `MediaEncodingPolicy.PLACEHOLDER`,
+            `images` and `audios` are intentionally empty; inspect this field
+            (or count `[IMG]` / `[AUDIO]` markers in `tokens`) to distinguish
+            placeholder outputs from text-only requests.
 
     Examples:
-        >>> tokenized = Tokenized(tokens=[1, 2, 3], prefix_ids=[1], images=[], audios=[])
+        >>> tokenized = Tokenized(
+        ...     tokens=[1, 2, 3],
+        ...     prefix_ids=[1],
+        ...     images=[],
+        ...     audios=[],
+        ...     media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        ... )
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -238,28 +306,7 @@ class Tokenized(MistralBase):
     prefix_ids: list[int] | None = None
     images: list[np.ndarray] = Field(default_factory=list)
     audios: list[Audio] = Field(default_factory=list)
-    _text: str | None = PrivateAttr(default=None)
-
-    @property
-    def text(self) -> str | None:
-        r"""The text representation of the tokens, decoded with special tokens kept.
-
-        Deprecated: Use `tokenizer.decode(tokens=tokenized.tokens, special_token_policy=SpecialTokenPolicy.KEEP)`
-        instead. Will be removed in 1.13.0.
-
-        Returns:
-            The decoded string, or `None` if it was not set by the tokenizer that produced this `Tokenized`.
-        """
-        warn_once(
-            key="Tokenized.text",
-            message=(
-                "`text` property of `Tokenized` will be removed in 1.13.0. To decode the token ids, use "
-                "`tokenizer.decode(tokens=tokenized.tokens, special_token_policy=SpecialTokenPolicy.KEEP)`."
-            ),
-            category=DeprecationWarning,
-            stacklevel=2,
-        )
-        return self._text
+    media_encoding_policy: MediaEncodingPolicy
 
 
 class Tokenizer(ABC):
@@ -346,6 +393,23 @@ class Tokenizer(ABC):
     def get_special_token(self, s: str) -> int:
         r"""Get the id of a control token."""
 
+    def get_control_token(self, s: str) -> int:
+        r"""Get the token ID of a control token. Deprecated: use `get_special_token()` instead.
+
+        Args:
+            s: The string representation of the control token.
+
+        Returns:
+            The integer token ID for the control token.
+        """
+        warn_once(
+            key="get_control_token",
+            message="`get_control_token` is deprecated. Use `get_special_token` instead.",
+            category=FutureWarning,
+            stacklevel=3,
+        )
+        return self.get_special_token(s)
+
     @abstractmethod
     def is_special(self, token: int | np.integer | str) -> bool:
         r"""Check if token id or token str is a special token."""
@@ -355,8 +419,8 @@ class Tokenizer(ABC):
     def version(self) -> TokenizerVersion:
         r"""Get the version of the tokenizer."""
 
-    @abstractmethod
-    def _to_string(self, tokens: list[int]) -> str: ...
+    def _to_string(self, tokens: list[int]) -> str:
+        return self.decode(tokens, special_token_policy=SpecialTokenPolicy.KEEP)
 
     @property
     @abstractmethod
@@ -412,11 +476,19 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         """
 
     @abstractmethod
-    def encode_instruct(self, request: InstructRequestType) -> TokenizedType:
+    def encode_instruct(
+        self,
+        request: InstructRequestType,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> TokenizedType:
         r"""Encode an instruct request into a Tokenized object.
 
         Args:
             request: The instruct request to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized instruct request.
@@ -489,6 +561,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -504,6 +578,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
             force_img_first: If `True`, image tokens are placed before text
                 tokens within the message.
             settings: The model settings to encode into the token stream.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the
@@ -512,11 +589,19 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         ...
 
     @abstractmethod
-    def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
+    def encode_system_message(
+        self,
+        message: SystemMessage,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message.
 
         Args:
             message: The system message to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, audios): the encoded token IDs and the loaded
@@ -531,6 +616,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode user content.
 
@@ -542,6 +629,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
                 on the tokenizer version.
             force_img_first: If `True`, image tokens are placed before text
                 tokens.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the

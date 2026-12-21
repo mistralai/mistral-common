@@ -1,12 +1,11 @@
-import logging
 import os
-import warnings
 from functools import cached_property
 from pathlib import Path
-from typing import Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard
 
 import numpy as np
 
+from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import TokenizerException
 from mistral_common.imports import assert_sentencepiece_installed, is_sentencepiece_installed
 from mistral_common.tokens.tokenizers.base import (
@@ -16,18 +15,6 @@ from mistral_common.tokens.tokenizers.base import (
 )
 from mistral_common.tokens.tokenizers.image import ImageConfig, MultiModalVersion
 from mistral_common.tokens.tokenizers.model_settings_builder import ModelSettingsBuilder
-
-warnings.filterwarnings(
-    action="once",
-    category=FutureWarning,
-    message=r".*`get_control_token` is deprecated.*",
-)
-warnings.filterwarnings(
-    action="once",
-    category=FutureWarning,
-    message=r".*`_control_tokens` is deprecated.*",
-)
-
 
 if is_sentencepiece_installed():
     from sentencepiece import SentencePieceProcessor
@@ -191,17 +178,13 @@ class SentencePieceTokenizer(Tokenizer):
         """
         assert_sentencepiece_installed()
 
-        self._logger = logging.getLogger(self.__class__.__name__)
         # reload tokenizer
         assert os.path.isfile(model_path), model_path
-        # SentencePiece is optional and conditionally imported, so narrow its dynamic result to this local protocol.
-        self._model: _SentencePieceModel = cast(
-            _SentencePieceModel,
-            SentencePieceProcessor(model_file=model_path if isinstance(model_path, str) else model_path.as_posix()),
+        self._model: _SentencePieceModel = SentencePieceProcessor(
+            model_file=model_path if isinstance(model_path, str) else model_path.as_posix()
         )
 
         assert self._model.vocab_size() == self._model.get_piece_size()
-        self._vocab = [self._model.id_to_piece(i) for i in range(self.n_words)]
 
         self._version: TokenizerVersion = tokenizer_version or get_spm_version(model_path, raise_deprecated=False)
 
@@ -237,18 +220,6 @@ class SentencePieceTokenizer(Tokenizer):
         """
         return self._model.piece_to_id(s)
 
-    def get_control_token(self, s: str) -> int:
-        r"""Get the token ID of a control token. Deprecated: use `get_special_token()` instead.
-
-        Args:
-            s: The special token string.
-
-        Returns:
-            The token ID for the special token.
-        """
-        warnings.warn("`get_control_token` is deprecated. Use `get_special_token` instead.", FutureWarning)
-        return self.get_special_token(s)
-
     @property
     def n_words(self) -> int:
         r"""Vocabulary size of the tokenizer."""
@@ -259,8 +230,13 @@ class SentencePieceTokenizer(Tokenizer):
         r"""The number of special tokens of the tokenizer."""
         return len(self.special_ids)
 
+    # Listing every piece takes most of a load, and only `vocab()` reads the result.
+    @cached_property
+    def _vocab(self) -> list[str]:
+        return [self._model.id_to_piece(i) for i in range(self.n_words)]
+
     def vocab(self) -> list[str]:
-        r"""Get all tokens in the vocabulary as strings."""
+        r"""Get all tokens in the vocabulary as strings, built on the first call and reused afterwards."""
         return self._vocab
 
     @cached_property
@@ -295,8 +271,11 @@ class SentencePieceTokenizer(Tokenizer):
 
     @cached_property
     def _control_tokens(self) -> set[int]:
-        warnings.warn(
-            "`_control_tokens` is deprecated. Make use of `is_special` or `special_ids` instead.", FutureWarning
+        warn_once(
+            key="_control_tokens",
+            message="`_control_tokens` is deprecated. Make use of `is_special` or `special_ids` instead.",
+            category=FutureWarning,
+            stacklevel=4,  # cached_property adds a frame between the caller and this getter.
         )
         return self.special_ids
 
@@ -338,13 +317,7 @@ class SentencePieceTokenizer(Tokenizer):
         Returns:
             The decoded string.
         """
-        try:
-            special_token_policy = SpecialTokenPolicy(special_token_policy)
-        except ValueError as e:
-            valid = ", ".join(repr(p.value) for p in SpecialTokenPolicy)
-            raise ValueError(
-                f"Invalid `special_token_policy` {special_token_policy!r}. Expected one of: {valid}."
-            ) from e
+        special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
         if special_token_policy == SpecialTokenPolicy.IGNORE:
             decoded = self._model.decode(tokens)
@@ -380,9 +353,6 @@ class SentencePieceTokenizer(Tokenizer):
                 text_list.extend([self.id_to_piece(t) for t in curr_tokens])
 
         return "".join(text_list)
-
-    def _to_string(self, tokens: list[int]) -> str:
-        return self.decode(tokens, special_token_policy=SpecialTokenPolicy.KEEP)
 
     @property
     def pad_id(self) -> int:

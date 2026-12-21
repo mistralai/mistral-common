@@ -1,17 +1,22 @@
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Iterator
 
+from mistral_common.exceptions import HfHubException, MistralCommonException
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
 from mistral_common.tokens.tokenizers.image import MultiModalVersion
 
 _hub_installed: bool
 try:
-    import httpx
     import huggingface_hub
     import huggingface_hub.constants
     import huggingface_hub.errors
+
+    # `huggingface_hub.utils.httpx` re-exports the HTTP module the hub raises network
+    # errors from (httpx on 1.x, httpx2 on 2.x), so one HTTPError type covers both stacks.
+    from huggingface_hub.utils import httpx as _hub_httpx
 
     _hub_installed = True
 except ImportError:
@@ -114,12 +119,18 @@ def _filter_valid_tokenizer_files(files: list[str]) -> list[tuple[str, str]]:
     return valid_tokenizer_files
 
 
+def _natural_sort_key(name: str) -> tuple[str | int, ...]:
+    r"""Sort key that compares the digit runs of `name` as numbers, so `v13` sorts after `v7`."""
+    return tuple(int(part) if part.isdecimal() else part for part in re.split(r"(\d+)", name))
+
+
 def get_one_valid_tokenizer_file(files: list[str]) -> str:
     r"""Get one valid tokenizer file from a list of files.
 
     Valid files are `tekken.json` or sentencepiece files with a known version
     suffix. If multiple valid files exist, `tekken.json` wins; otherwise the
-    last one in sorted order is chosen with a warning.
+    last one in sorted order is chosen with a warning. Numbers in the file
+    names are compared numerically, so `.model.v13` wins over `.model.v7`.
 
     Args:
         files: The list of file paths to choose from.
@@ -134,17 +145,50 @@ def get_one_valid_tokenizer_file(files: list[str]) -> str:
 
     if len(valid_tokenizer_file_names_and_files) == 0:
         raise ValueError("No tokenizer file found.")
-    # If there are multiple tokenizer files, we use tekken.json if it exists, otherwise the versioned one.
     if len(valid_tokenizer_file_names_and_files) > 1:
         for file_name, tokenizer_file in valid_tokenizer_file_names_and_files:
             if "tekken.json" == file_name:
                 return tokenizer_file
-        tokenizer_file = sorted(valid_tokenizer_file_names_and_files, key=lambda x: x[0])[-1][1]
+        tokenizer_file = sorted(valid_tokenizer_file_names_and_files, key=lambda x: _natural_sort_key(x[0]))[-1][1]
         logger.warning(f"Multiple valid tokenizer files found. Using {tokenizer_file}.")
     else:
         tokenizer_file = valid_tokenizer_file_names_and_files[0][1]
 
     return tokenizer_file
+
+
+def _format_hub_error_message(e: Exception) -> str:
+    r"""Build an anonymized error message for a Hugging Face Hub or HTTP error.
+
+    Args:
+        e: The caught Hugging Face Hub or HTTP exception.
+
+    Returns:
+        An anonymized error message without repository identifiers, revisions, URLs, or payloads.
+    """
+    if isinstance(e, huggingface_hub.errors.GatedRepoError):
+        return "Access to the Hugging Face Hub repository is gated or requires authentication."
+    if isinstance(e, huggingface_hub.errors.RepositoryNotFoundError):
+        return "Hugging Face Hub repository not found."
+    if isinstance(e, huggingface_hub.errors.RevisionNotFoundError):
+        return "Hugging Face Hub revision not found."
+    if isinstance(e, huggingface_hub.errors.RemoteEntryNotFoundError):
+        return "Tokenizer file not found in the Hugging Face Hub repository."
+    if isinstance(e, huggingface_hub.errors.DisabledRepoError):
+        return "Access to the Hugging Face Hub repository is disabled."
+    if isinstance(e, huggingface_hub.errors.LocalEntryNotFoundError):
+        return "Tokenizer file not found in the local Hugging Face Hub cache."
+    if isinstance(e, huggingface_hub.errors.OfflineModeIsEnabled):
+        return "Offline mode is enabled for the Hugging Face Hub."
+    if isinstance(e, (huggingface_hub.errors.HfHubHTTPError, _hub_httpx.HTTPStatusError)):
+        response = getattr(e, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if isinstance(status_code, int):
+            return f"Hugging Face Hub request failed with HTTP {status_code}."
+        return "Hugging Face Hub request failed."
+    if isinstance(e, _hub_httpx.TimeoutException):
+        return "Timed out while connecting to the Hugging Face Hub."
+    return "Could not connect to the Hugging Face Hub."
 
 
 def download_tokenizer_from_hf_hub(
@@ -186,6 +230,11 @@ def download_tokenizer_from_hf_hub(
             no valid tokenizer file exists in the repo.
         FileNotFoundError: If local files were required but none were found
             in the cache.
+        HfHubException: If a Hugging Face Hub or network error occurs and no
+            local cached files can be used, or downloading the tokenizer file
+            fails.
+        MistralCommonException: If an unexpected error occurs while listing the
+            repo files on the Hugging Face Hub.
     """
     _assert_hub_installed()
 
@@ -197,40 +246,54 @@ def download_tokenizer_from_hf_hub(
             hf_api = huggingface_hub.HfApi()
             repo_files = hf_api.list_repo_files(repo_id, revision=revision, token=token)
             local_files_only = False
-        except (httpx.HTTPError, huggingface_hub.errors.OfflineModeIsEnabled) as e:
+        except (_hub_httpx.HTTPError, huggingface_hub.errors.OfflineModeIsEnabled) as e:
             if force_download:
-                raise e
+                raise HfHubException(_format_hub_error_message(e=e)) from None
 
             repo_files = list_local_hf_repo_files(repo_id=repo_id, revision=revision, cache_dir=cache_dir)
-            local_files_only = True
-
-            logger.info("Could not connect to the Hugging Face Hub. Using local files only.")
-
             if len(repo_files) == 0:
-                raise FileNotFoundError(
-                    f"Could not connect to the Hugging Face Hub and no local files were found for the repo ID {repo_id}"
-                    f" and revision {revision}. Please check your internet connection and try again."
-                ) from e
+                raise HfHubException(_format_hub_error_message(e=e)) from None
+
+            local_files_only = True
+            logger.info("Could not connect to the Hugging Face Hub. Using local files only.")
+        except Exception as e:
+            raise MistralCommonException(
+                "Something went wrong while listing the files of the Hugging Face repo."
+            ) from e
     else:
         repo_files = list_local_hf_repo_files(repo_id=repo_id, revision=revision, cache_dir=cache_dir)
         if len(repo_files) == 0:
             raise FileNotFoundError(
-                f"No local files found for the repo ID {repo_id} and revision {revision}. Please check the repo ID and"
+                "No local files found for the repo ID and revision. Please check the repo ID and"
                 " the revision or try to download the tokenizer without setting `local_files_only` to `True`."
             )
 
     try:
         tokenizer_file = get_one_valid_tokenizer_file(files=repo_files)
     except ValueError:
-        raise ValueError(f"No valid tokenizer file found in the repo {repo_id}.")
+        raise ValueError("No valid tokenizer file found in the repo.")
 
-    tokenizer_path = huggingface_hub.hf_hub_download(
-        repo_id=repo_id,
-        cache_dir=cache_dir,
-        filename=tokenizer_file,
-        token=token,
-        revision=revision,
-        local_files_only=local_files_only,
-        force_download=force_download,
-    )
+    if local_files_only:
+        cached_path = huggingface_hub.try_to_load_from_cache(
+            repo_id=repo_id, filename=tokenizer_file, cache_dir=cache_dir, revision=revision
+        )
+        if isinstance(cached_path, str):
+            return cached_path
+
+    try:
+        tokenizer_path = huggingface_hub.hf_hub_download(
+            repo_id=repo_id,
+            cache_dir=cache_dir,
+            filename=tokenizer_file,
+            token=token,
+            revision=revision,
+            local_files_only=local_files_only,
+            force_download=force_download,
+        )
+    except (
+        _hub_httpx.HTTPError,
+        huggingface_hub.errors.OfflineModeIsEnabled,
+        huggingface_hub.errors.LocalEntryNotFoundError,
+    ) as e:
+        raise HfHubException(_format_hub_error_message(e=e)) from None
     return tokenizer_path

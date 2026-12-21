@@ -1,57 +1,46 @@
-name: Mistral Common CI
+name: Docs
 
 on:
   push:
     branches:
       - main
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
 
 permissions:
-  contents: write
+  contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || 'no-pr' }}
+  cancel-in-progress: ${{ github.event.pull_request.number != null }}
+
+# Publishing to GitHub Pages is deactivated; this workflow only validates that the
+# documentation builds. Re-enable publishing by restoring the artifact upload and
+# deploy-pages steps on push to main.
 jobs:
-  deploy_docs:
-    name: Publish
+  build_docs:
+    name: Build docs
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4
-
-      - name: Configure Git credentials 
-        run: |
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: 3.14
-      
-      - name: Cache env 
-        run: echo "cache_id=$(date --utc '+%V')" >> $GITHUB_ENV
-
-      - name: Cache dependencies
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          key: mkdocs-material-${{ env.cache_id }}
-          path: .cache 
-          restore-keys: |
-            mkdocs-material-
 
       - name: Install dependencies
         run: |
-          uv sync --all-extras --group docs
-          uv pip install -e . --no-deps
+          uv sync --frozen --all-extras --group docs
 
       - name: Generate code reference pages
         run: uv run python docs/gen_api_pages.py
 
       - name: Build documentation
         run: uv run zensical build
-
-      - name: Publish documentation website
-        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./site
-          force_orphan: true

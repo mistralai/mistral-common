@@ -1,11 +1,11 @@
 import json
-import warnings
 from abc import abstractmethod
-from typing import Any, Generic, Sequence, overload
+from typing import Any, Generic, Sequence, assert_never, overload
 
 import numpy as np
 
 from mistral_common.exceptions import (
+    InvalidMessageStructureException,
     InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
@@ -37,6 +37,7 @@ from mistral_common.tokens.tokenizers.base import (
     FIMRequestType,
     InstructRequestType,
     InstructTokenizer,
+    MediaEncodingPolicy,
     SpecialTokenPolicy,
     SpecialTokens,
     Tokenized,
@@ -82,7 +83,7 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
         Returns:
             The image encoder, or `None` if image support is not configured.
         """
-        # this funtion is deprecated, use image_encoder instead
+        # this function is deprecated, use image_encoder instead
         # TODO(Patrick) - throw a deprecation warning once
         # changes applied to vllm and transformers
         return self.image_encoder
@@ -118,7 +119,11 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
 
     @abstractmethod
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -126,6 +131,9 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
             message: The tool message to encode.
             is_before_last_user_message: `True` if this message comes before the
                 last user message of the conversation.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, images,
@@ -193,24 +201,33 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
     def encode_instruct(
         self,
         request: InstructRequest[ChatMessage, Tool],
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> Tokenized:
         r"""Encode an instruct request.
 
         Walks the message list, encoding each message with its version-specific
         encoder, and aggregates the resulting tokens, images, and audio into a
-        single Tokenized object. Applies truncation when
+        single Tokenized object. Applies truncation when the deprecated
         `request.truncate_at_max_tokens` is set.
 
         Args:
             request: The request to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized request, with all images and audio collected across
             the messages.
 
         Raises:
+            ValueError: If `media_encoding_policy` is not a valid
+                [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy].
             TokenizerException: If a message has an unknown type.
         """
+        media_encoding_policy = MediaEncodingPolicy(media_encoding_policy)
+
         # init at bos
         images: list[np.ndarray] = []
         audios: list[Audio] = []
@@ -225,18 +242,23 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
         for msg_idx, msg in enumerate(request.messages):
             if isinstance(msg, UserMessage):
                 new_tokens, new_images, new_audios = self.encode_user_message(
-                    msg,
-                    request.available_tools,
-                    msg_idx == last_user_idx,
-                    msg_idx == first_user_idx,
+                    message=msg,
+                    available_tools=request.available_tools,
+                    is_last=msg_idx == last_user_idx,
+                    is_first=msg_idx == first_user_idx,
                     system_prompt=request.system_prompt,
                     force_img_first=True,  # img is always first when providing text/img chunk pair
                     settings=request.settings,
+                    media_encoding_policy=media_encoding_policy,
                 )
                 images.extend(new_images)
                 audios.extend(new_audios)
             elif isinstance(msg, ToolMessage):
-                new_tokens, new_images, new_audios = self.encode_tool_message(msg, msg_idx < last_user_idx)
+                new_tokens, new_images, new_audios = self.encode_tool_message(
+                    message=msg,
+                    is_before_last_user_message=msg_idx < last_user_idx,
+                    media_encoding_policy=media_encoding_policy,
+                )
                 images.extend(new_images)
                 audios.extend(new_audios)
             elif isinstance(msg, AssistantMessage):
@@ -247,7 +269,10 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
                     assert msg_idx == len(request.messages) - 1
                     prefix_ids = new_tokens
             elif isinstance(msg, SystemMessage):
-                new_tokens, new_audios = self.encode_system_message(msg)
+                new_tokens, new_audios = self.encode_system_message(
+                    message=msg,
+                    media_encoding_policy=media_encoding_policy,
+                )
                 audios.extend(new_audios)
             else:
                 raise TokenizerException(f"Unknown message type {type(msg)}")
@@ -272,9 +297,8 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
             prefix_ids=prefix_ids,
             images=images,
             audios=audios,
+            media_encoding_policy=media_encoding_policy,
         )
-        # TODO: remove once 1.13.0 lands.
-        tokenized._text = self.decode(tokens=tokens, special_token_policy=SpecialTokenPolicy.KEEP)
         return tokenized
 
     def decode(self, tokens: list[int], special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE) -> str:
@@ -311,6 +335,8 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -322,6 +348,9 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
             system_prompt: The system prompt.
             force_img_first: Not used.
             settings: Not used.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The encoded tokens and empty list.
@@ -336,10 +365,20 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
             content = message.content
 
         message_txt = f"[INST] {content} [/INST]"
-        curr_tokens, image, audio = self.encode_user_content(content=message_txt, is_last=False, system_prompt=None)
+        curr_tokens, image, audio = self.encode_user_content(
+            content=message_txt,
+            is_last=False,
+            system_prompt=None,
+            media_encoding_policy=media_encoding_policy,
+        )
         return curr_tokens, image, audio
 
-    def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
+    def encode_system_message(
+        self,
+        message: SystemMessage,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message.
 
         Raises:
@@ -353,6 +392,8 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user content.
 
@@ -361,6 +402,7 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
             is_last: Whether the message is the last one.
             system_prompt: The system prompt.
             force_img_first: Not used.
+            media_encoding_policy: Not used; V1 only encodes plain text.
 
         Returns:
             The encoded tokens and empty list.
@@ -374,7 +416,11 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         return tokens, [], []
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -392,14 +438,14 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         Returns:
             The encoded tokens.
         """
-        assert isinstance(message, AssistantMessage), message
+        assert isinstance(message, AssistantMessage), f"Expected AssistantMessage, got {type(message).__name__}."
         if message.tool_calls is not None and len(message.tool_calls) > 0:
             raise TokenizerException("Tools not implemented for tokenizer V1")
         elif message.content:
             assert isinstance(message.content, str), "Message content must be a string for tokenizer < V13"
             curr_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
         else:
-            raise TokenizerException(f"{message.content} // {message.tool_calls}")
+            raise TokenizerException("Invalid assistant message: must have non-empty content.")
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
@@ -446,11 +492,19 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
 
     _message_position_to_encode_tools_settings = UserMessagePosition.last
 
-    def encode_instruct(self, request: InstructRequest[ChatMessage, Tool]) -> Tokenized:
+    def encode_instruct(
+        self,
+        request: InstructRequest[ChatMessage, Tool],
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> Tokenized:
         r"""Encode a request after validating tool-result limitations.
 
         Args:
             request: The instruct request to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized request.
@@ -460,7 +514,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
                 multiple tool results.
         """
         self._validate_tool_results(request=request)
-        return super().encode_instruct(request)
+        return super().encode_instruct(request=request, media_encoding_policy=media_encoding_policy)
 
     def _validate_tool_results(self, request: InstructRequest[ChatMessage, Tool]) -> None:
         r"""Reject multiple tool results for a single encoded v2 assistant turn.
@@ -526,6 +580,8 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -537,6 +593,9 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
             settings: Not used.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The encoded tokens and the list of images.
@@ -569,6 +628,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             is_last=is_last,
             system_prompt=system_prompt,
             force_img_first=force_img_first,
+            media_encoding_policy=media_encoding_policy,
         )
 
         prefix_tokens = [*tools_settings_tokens, self.BEGIN_INST]
@@ -581,7 +641,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
     def _parse_json_content(self, content: str) -> Any:
         try:
             return json.loads(content)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # JSONDecodeError, an integer over the int digit limit, or deep nesting
             return content
 
     def _parse_tool_content(self, content: str | list[ContentChunk]) -> Any:
@@ -603,7 +663,11 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         }
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -611,6 +675,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             message: The message to encode.
             is_before_last_user_message: Whether the message is before the last user message. If true, the message is
                 not encoded.
+            media_encoding_policy: Not used; V2 tool messages only contain text.
 
         Returns:
             The encoded tokens, images, and audios.
@@ -636,12 +701,14 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         }
 
     def _encode_normal_content_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.content, f"Assistant message must have content. Got {message}"
+        assert message.content, "Assistant message must have non-empty content."
         assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
-        return self.tokenizer.encode(message.content.rstrip(" "), bos=False, eos=False)
+        # Only a prefix is continued by the model, so only its trailing spaces are stripped.
+        content = message.content.rstrip(" ") if message.prefix else message.content
+        return self.tokenizer.encode(content, bos=False, eos=False)
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.tool_calls, f"Assistant message must have tool calls. Got {message}"
+        assert message.tool_calls, "Assistant message must have non-empty tool_calls."
         prepared_tool_calls = []
         for tool_call in message.tool_calls:
             prepared_tool_calls.append(self._prepare_function_call(tool_call))
@@ -671,7 +738,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             The encoded tokens.
         """
         if message.tool_calls and message.content:
-            raise ValueError(f"Cannot have tool calls and content defined in the same assistant message {message}")
+            raise ValueError("Cannot have tool calls and content defined in the same assistant message.")
         if message.tool_calls:
             if is_before_last_user_message:
                 # don't tokenize tool call before last user message
@@ -681,7 +748,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
             curr_tokens = self._encode_normal_content_assistant_message(message)
         else:
-            raise TokenizerException(f"Invalid assistant message: {message.content}")
+            raise TokenizerException("Invalid assistant message: must have non-empty content or tool_calls.")
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
@@ -700,6 +767,16 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         Returns:
             The encoded tokens.
         """
+        missing = [
+            name
+            for name, tok in (("[PREFIX]", self.PREFIX), ("[SUFFIX]", self.SUFFIX))
+            if tok is None or not self.tokenizer.is_special(tok)
+        ]
+        if missing:
+            raise UnsupportedTokenizerFeatureException(
+                f"Tokenizer {self.tokenizer.version.value} does not provide the {' and '.join(missing)} "
+                f"special token{'s' if len(missing) > 1 else ''} required for FIM."
+            )
         prefix_tokens = self.tokenizer.encode(request.prompt, bos=False, eos=False)
         suffix_tokens = self._encode_infilling(request.suffix) if request.suffix else []
         tokens = [
@@ -709,9 +786,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             self.PREFIX,
             *prefix_tokens,
         ]
-        tokenized = Tokenized(tokens=tokens)
-        # TODO: remove once 1.13.0 lands.
-        tokenized._text = self.decode(tokens=tokens, special_token_policy=SpecialTokenPolicy.KEEP)
+        tokenized = Tokenized(tokens=tokens, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
         return tokenized
 
 
@@ -763,7 +838,11 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         }
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -775,6 +854,7 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             message: The message to encode.
             is_before_last_user_message: Whether the message is before the last user message. If true, the message is
                 not encoded.
+            media_encoding_policy: Not used; V3 tool messages only contain text.
 
         Returns:
             The encoded tokens, images, and audios.
@@ -804,12 +884,23 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         return super().encode_assistant_message(message=message, is_before_last_user_message=False)
 
     @overload
-    def _encode_content_chunk(self, chunk: str | TextChunk | ThinkChunk) -> tuple[list[int], None, None]: ...
+    def _encode_content_chunk(
+        self, chunk: str | TextChunk | ThinkChunk, *, media_encoding_policy: MediaEncodingPolicy
+    ) -> tuple[list[int], None, None]: ...
     @overload
-    def _encode_content_chunk(self, chunk: ImageChunk | ImageURLChunk) -> tuple[list[int], np.ndarray, None]: ...
+    def _encode_content_chunk(
+        self, chunk: ImageChunk | ImageURLChunk, *, media_encoding_policy: MediaEncodingPolicy
+    ) -> tuple[list[int], np.ndarray | None, None]: ...
     @overload
-    def _encode_content_chunk(self, chunk: AudioChunk | AudioURLChunk) -> tuple[list[int], None, Audio]: ...
-    def _encode_content_chunk(self, chunk: str | ContentChunk) -> tuple[list[int], np.ndarray | None, Audio | None]:
+    def _encode_content_chunk(
+        self, chunk: AudioChunk | AudioURLChunk, *, media_encoding_policy: MediaEncodingPolicy
+    ) -> tuple[list[int], None, Audio | None]: ...
+    def _encode_content_chunk(
+        self,
+        chunk: str | ContentChunk,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], np.ndarray | None, Audio | None]:
         if isinstance(chunk, str):
             return self.tokenizer.encode(chunk, bos=False, eos=False), None, None
         elif isinstance(chunk, TextChunk):
@@ -818,21 +909,28 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             return self.encode_think(chunk), None, None
         elif isinstance(chunk, (ImageChunk, ImageURLChunk)):
             assert self.image_encoder is not None, "Make sure to define a image encoder at init"
-            img_encoding = self.image_encoder(chunk)
-
-            return img_encoding.tokens, img_encoding.image, None
-
+            if media_encoding_policy is MediaEncodingPolicy.TOKENIZED:
+                img_encoding = self.image_encoder(chunk)
+                return img_encoding.tokens, img_encoding.image, None
+            elif media_encoding_policy is MediaEncodingPolicy.PLACEHOLDER:
+                return [self.image_encoder.image_token], None, None
+            else:
+                assert_never(media_encoding_policy)
         elif isinstance(chunk, (AudioChunk, AudioURLChunk)):
             # the following is only possible for >= v7
             assert self.audio_encoder is not None, "Make sure to define a audio encoder at init"
-            audio_encoding = self.audio_encoder(chunk)
-
-            return audio_encoding.tokens, None, audio_encoding.audio
+            if media_encoding_policy is MediaEncodingPolicy.TOKENIZED:
+                audio_encoding = self.audio_encoder(chunk)
+                return audio_encoding.tokens, None, audio_encoding.audio
+            elif media_encoding_policy is MediaEncodingPolicy.PLACEHOLDER:
+                return [self.audio_encoder.audio_token], None, None
+            else:
+                assert_never(media_encoding_policy)
         else:
-            raise ValueError(f"Unknown chunk type: {chunk}")
+            raise ValueError(f"Unknown chunk type: {type(chunk).__name__}.")
 
     @staticmethod
-    def _maybe_put_image_first(content: list[ContentChunk]) -> list[ContentChunk]:
+    def _maybe_put_image_first(content: Sequence[ContentChunk]) -> list[ContentChunk]:
         # Compatibility hack: this belongs in normalization and will be removed in an upcoming version.
         image_types = (ImageChunk, ImageURLChunk)
         if (
@@ -841,17 +939,27 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             and all(isinstance(chunk, TextChunk) for chunk in content[:-1])
         ):
             return [content[-1], *content[:-1]]
-        return content
+        return list(content)
 
     def _encode_content_chunks(
-        self, content: Sequence[ContentChunk]
+        self,
+        content: Sequence[ContentChunk],
+        force_img_first: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
+        if force_img_first:
+            content = self._maybe_put_image_first(content=content)
+
         tokens: list[int] = []
         images: list[np.ndarray] = []
         audio: list[Audio] = []
 
         for chunk in content:
-            chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(chunk)
+            chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(
+                chunk=chunk,
+                media_encoding_policy=media_encoding_policy,
+            )
             tokens.extend(chunk_tokens)
             if maybe_image is not None:
                 images.append(maybe_image)
@@ -865,6 +973,8 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user content.
 
@@ -873,12 +983,20 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
             is_last: Whether the message is the last one.
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The encoded tokens and the images.
         """
         if isinstance(content, str):
-            return super().encode_user_content(content, is_last, system_prompt)
+            return super().encode_user_content(
+                content=content,
+                is_last=is_last,
+                system_prompt=system_prompt,
+                media_encoding_policy=media_encoding_policy,
+            )
 
         tokens: list[int] = []
         images: list[np.ndarray] = []
@@ -899,15 +1017,26 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
                 assert not content_str, (
                     f"It is not possible that `content` is non-empty when chunk is of type {type(chunk)}."
                 )
-                chunk_tokens, maybe_image, chunk_audio = self._encode_content_chunk(chunk)
+                chunk_tokens, maybe_image, chunk_audio = self._encode_content_chunk(
+                    chunk=chunk,
+                    media_encoding_policy=media_encoding_policy,
+                )
                 assert maybe_image is None, f"Unexpected image for audio chunk {type(chunk).__name__}."
-                audio.append(chunk_audio)
+                if chunk_audio is not None:
+                    audio.append(chunk_audio)
             elif isinstance(chunk, (ImageChunk, ImageURLChunk)):
-                chunk_tokens, chunk_image, maybe_audio = self._encode_content_chunk(chunk)
+                chunk_tokens, chunk_image, maybe_audio = self._encode_content_chunk(
+                    chunk=chunk,
+                    media_encoding_policy=media_encoding_policy,
+                )
                 assert maybe_audio is None, f"Unexpected audio for image chunk {type(chunk).__name__}."
-                images.append(chunk_image)
+                if chunk_image is not None:
+                    images.append(chunk_image)
             else:
-                chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(chunk)
+                chunk_tokens, maybe_image, maybe_audio = self._encode_content_chunk(
+                    chunk=chunk,
+                    media_encoding_policy=media_encoding_policy,
+                )
                 assert maybe_image is None and maybe_audio is None, (
                     f"Unexpected image/audio for chunk {type(chunk).__name__}."
                 )
@@ -990,11 +1119,19 @@ class InstructTokenizerV7(InstructTokenizerV3):
         if to_drop > 0:
             raise TokenizerException("Input couldn't fit in truncate_at_max_token")
 
-    def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
+    def encode_system_message(
+        self,
+        message: SystemMessage,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message.
 
         Args:
             message: The message to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The encoded tokens and audios.
@@ -1002,7 +1139,14 @@ class InstructTokenizerV7(InstructTokenizerV3):
         tokens = [self.BEGIN_SYSTEM]
         if isinstance(content := message.content, str):
             content = [TextChunk(text=content)]
-        content_tokens, images, audios = self._encode_content_chunks(content)
+        assert not any(isinstance(chunk, (ImageChunk, ImageURLChunk)) for chunk in content), (
+            "System messages cannot contain images."
+        )
+        content_tokens, images, audios = self._encode_content_chunks(
+            content=content,
+            force_img_first=True,
+            media_encoding_policy=media_encoding_policy,
+        )
         assert not images, f"System messages cannot contain images, got {len(images)}."
         tokens += content_tokens
         tokens.append(self.END_SYSTEM)
@@ -1014,6 +1158,8 @@ class InstructTokenizerV7(InstructTokenizerV3):
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user content.
 
@@ -1022,6 +1168,9 @@ class InstructTokenizerV7(InstructTokenizerV3):
             is_last: Whether the message is the last one.
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The encoded tokens and the images.
@@ -1029,12 +1178,18 @@ class InstructTokenizerV7(InstructTokenizerV3):
         assert system_prompt is None, "in Tokenizer V7 we don't encode system prompts in user messages"
 
         if isinstance(content, str):
-            return super().encode_user_content(content, is_last, system_prompt)
+            return super().encode_user_content(
+                content=content,
+                is_last=is_last,
+                system_prompt=system_prompt,
+                media_encoding_policy=media_encoding_policy,
+            )
 
-        if force_img_first:
-            content = self._maybe_put_image_first(content)
-
-        tokens, images, audio = self._encode_content_chunks(content)
+        tokens, images, audio = self._encode_content_chunks(
+            content=content,
+            force_img_first=force_img_first,
+            media_encoding_policy=media_encoding_policy,
+        )
         return tokens, images, audio
 
     def encode_user_message(
@@ -1046,6 +1201,8 @@ class InstructTokenizerV7(InstructTokenizerV3):
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -1057,6 +1214,9 @@ class InstructTokenizerV7(InstructTokenizerV3):
             system_prompt: Not used.
             force_img_first: Whether to force the image to be first.
             settings: Not used.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The encoded tokens and the list of images.
@@ -1064,13 +1224,14 @@ class InstructTokenizerV7(InstructTokenizerV3):
         assert system_prompt is None, "in Tokenizer V7 we don't encode system prompts in user messages"
 
         tokens, images, audio = super().encode_user_message(
-            message,
-            available_tools,
+            message=message,
+            available_tools=available_tools,
             is_last=is_last,
             is_first=is_first,
             system_prompt=None,
             force_img_first=force_img_first,
             settings=settings,
+            media_encoding_policy=media_encoding_policy,
         )
 
         return tokens, images, audio
@@ -1089,7 +1250,10 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Returns:
             Tokenized: The tokenized representation of the audio data, including processed audio and tokens
         """
-        assert self.audio_encoder is not None, f"Audio encoder must be defined, got {self.audio_encoder=}"
+        if self.audio_encoder is None:
+            raise UnsupportedTokenizerFeatureException(
+                f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for transcription."
+            )
         if self.audio_encoder.audio_config.transcription_format == TranscriptionFormat.INSTRUCT:
             return self._encode_instruct_transcription(request)
         elif self.audio_encoder.audio_config.transcription_format == TranscriptionFormat.STREAMING:
@@ -1101,18 +1265,33 @@ class InstructTokenizerV7(InstructTokenizerV3):
         )
 
     def _encode_instruct_transcription(self, request: TranscriptionRequest) -> Tokenized:
-        assert request.streaming == StreamingMode.DISABLED, (
-            f"Request must not be in streaming mode, got {request.streaming=}"
-        )
-        assert self.TRANSCRIBE is not None, f"{self.__class__.__name__} needs to have a TRANSCRIBE token"
+        if request.streaming != StreamingMode.DISABLED:
+            raise InvalidRequestException(
+                f"Instruct transcription requires streaming mode DISABLED, got {request.streaming.upper()}."
+            )
+        if self.TRANSCRIBE is None:
+            raise UnsupportedTokenizerFeatureException(
+                f"Tokenizer {self.tokenizer.version.value} does not provide the TRANSCRIBE marker required for "
+                "transcription."
+            )
+        assert self.audio_encoder is not None
+        if self.audio_encoder.special_ids.begin_audio is None:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the begin_audio marker required for transcription."
+            )
+        if self.audio_encoder.special_ids.audio is None:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the audio marker required for transcription."
+            )
         prefix = self.start()
         tokens, images, audio = self.encode_user_message(
-            UserMessage(content=[AudioChunk(input_audio=request.audio)]),
+            message=UserMessage(content=[AudioChunk(input_audio=request.audio)]),
             available_tools=[],
             is_last=True,
             is_first=True,
             system_prompt=None,
             settings=ModelSettings.none(),
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
         assert not images, f"Transcription input cannot contain images, got {len(images)}."
 
@@ -1125,9 +1304,8 @@ class InstructTokenizerV7(InstructTokenizerV3):
         tokenized = Tokenized(
             tokens=tokens,
             audios=audio,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
-        # TODO: remove once 1.13.0 lands.
-        tokenized._text = self.decode(tokens=tokens, special_token_policy=SpecialTokenPolicy.KEEP)
         return tokenized
 
     def _encode_audio(self, audio: str | bytes, transcription_delay_ms: float | None = None) -> Tokenized:
@@ -1141,10 +1319,16 @@ class InstructTokenizerV7(InstructTokenizerV3):
         return Tokenized(
             tokens=audio_enc.tokens,
             audios=audios,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
 
     def _encode_streaming_transcription(self, request: TranscriptionRequest) -> Tokenized:
         if request.streaming == StreamingMode.OFFLINE:
+            assert self.audio_encoder is not None
+            if self.audio_encoder.special_ids.streaming_pad is None:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the streaming_pad marker required for transcription."
+                )
             tokenized = self._encode_audio(request.audio, request.target_streaming_delay_ms)
 
             # we also add a BOS token in the beginning
@@ -1153,48 +1337,30 @@ class InstructTokenizerV7(InstructTokenizerV3):
             audios = tokenized.audios
         elif request.streaming == StreamingMode.ONLINE:
             assert self.audio_encoder is not None
+            if self.audio_encoder.special_ids.streaming_pad is None:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the streaming_pad marker required for transcription."
+                )
+            if request.audio:
+                raise InvalidRequestException(
+                    "Online streaming transcription requests must not contain audio: pass empty audio, "
+                    "the audio is streamed separately."
+                )
             left_pad, right_pad = self.audio_encoder.get_padding_audio(request.target_streaming_delay_ms)
             audios = [left_pad, right_pad]
-
-            if len(request.audio) > 0:
-                # TODO(Patrick) - remove this if statement in 1.13.0
-                # only left to keep vLLM backwards compatibility in
-                # voxtral_realtime.py
-                warnings.warn(
-                    f"Passing audio with {request.streaming=} is "
-                    "deprecated. Make sure to not pass any audio to `TranscriptionRequest` when doing"
-                    " online streaming.",
-                    FutureWarning,
-                )
-                assert isinstance(request.audio, str)
-                request_audio = Audio.from_base64(request.audio)
-                audios = [
-                    Audio(
-                        np.concatenate((left_pad.audio_array, request_audio.audio_array)),
-                        request_audio.sampling_rate,
-                        request_audio.format,
-                    )
-                ]
-            else:
-                assert not request.audio, (
-                    "For online streaming, no audio bytes should be passed in the first request. "
-                    "Audio buffering is taken care of directly by vLLM."
-                )
-                assert self.audio_encoder is not None, (
-                    f"Audio encoder must be defined to encode audio, got {self.audio_encoder=}"
-                )
 
             # we also add a BOS token in the beginning
             tokens = self.start() + self.audio_encoder.encode_streaming_tokens(request.target_streaming_delay_ms)
         else:
-            raise ValueError(f"Request must be in streaming mode, got {request.streaming=}")
+            raise InvalidRequestException(
+                f"Streaming transcription requires mode OFFLINE or ONLINE, got {request.streaming.upper()}."
+            )
 
         tokenized = Tokenized(
             tokens=tokens,
             audios=audios,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
-        # TODO: remove once 1.13.0 lands.
-        tokenized._text = self.decode(tokens=tokens, special_token_policy=SpecialTokenPolicy.KEEP)
         return tokenized
 
     @classmethod
@@ -1205,23 +1371,27 @@ class InstructTokenizerV7(InstructTokenizerV3):
             messages: The messages to validate.
 
         Raises:
-            ValueError: If audio chunks are present alongside a system message.
+            InvalidMessageStructureException: If audio chunks are present alongside a system message.
         """
         if cls._has_audio(messages):
             if any(isinstance(message, SystemMessage) for message in messages):
-                raise ValueError("System messages are not yet allowed when audio is present")
+                raise InvalidMessageStructureException("System messages are not yet allowed when audio is present")
 
     @staticmethod
     def _has_audio(messages: list[UATS]) -> bool:
         return any(
             isinstance(message, UserMessage)
             and isinstance(message.content, list)
-            and any(isinstance(chunk, AudioChunk) for chunk in message.content)
+            and any(isinstance(chunk, (AudioChunk, AudioURLChunk)) for chunk in message.content)
             for message in messages
         )
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
@@ -1232,6 +1402,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Args:
             message: The message to encode.
             is_before_last_user_message: Not used.
+            media_encoding_policy: Not used; V7 tool messages only contain text.
 
         Returns:
             The encoded tokens, images, and audios.
@@ -1263,13 +1434,17 @@ class InstructTokenizerV7(InstructTokenizerV3):
             The encoded tokens.
         """
         if not message.content and not message.tool_calls:
-            raise TokenizerException(f"Invalid assistant message: {message}")
+            raise TokenizerException("Invalid assistant message: must have non-empty content or tool_calls.")
         curr_tokens: list = []
         if message.content:
             if isinstance(message.content, str):
                 curr_tokens = self._encode_normal_content_assistant_message(message)
             elif isinstance(message.content, list):
-                content_tokens, images, audios = self._encode_content_chunks(message.content)
+                content_tokens, images, audios = self._encode_content_chunks(
+                    content=message.content,
+                    force_img_first=True,
+                    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+                )
                 assert not images and not audios, (
                     f"Assistant messages cannot contain images or audios, got {len(images)} images "
                     f"and {len(audios)} audios."
@@ -1292,9 +1467,6 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Returns:
             Tokenized object with audio tokens and optional audio data.
         """
-        assert ref_audio is not None or voice is not None, (
-            f"Either ref_audio or voice must be defined to encode audio, got {ref_audio=} and {voice=}"
-        )
         assert self.audio_encoder is not None, (
             f"Audio encoder must be defined to encode audio, got {self.audio_encoder=}"
         )
@@ -1306,6 +1478,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
         return Tokenized(
             tokens=audio_enc.tokens,
             audios=[audio_enc.audio] if audio_enc.audio is not None else [],
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
 
     def encode_speech_request(self, request: SpeechRequest) -> Tokenized:
@@ -1319,15 +1492,26 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Returns:
             Tokenized object with the full token sequence and optional audio data.
         """
-        assert self.audio_encoder is not None, (
-            f"Audio encoder must be defined to encode audio, got {self.audio_encoder=}"
-        )
+        if self.audio_encoder is None:
+            raise UnsupportedTokenizerFeatureException(
+                f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for speech."
+            )
         init_tokens = self.start()
-        tokenized = Tokenized(tokens=init_tokens)
+        tokenized = Tokenized(tokens=init_tokens, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
         tokenized_audio = self._encode_audio_for_speech_request(request.ref_audio, request.voice)
         tokenized.tokens.extend(tokenized_audio.tokens)
         tokenized.audios.extend(tokenized_audio.audios)
         tokens: list[int] = tokenized.tokens
+        if self.audio_encoder.special_ids.text_to_audio is None:
+            raise UnsupportedTokenizerFeatureException(
+                f"Tokenizer {self.tokenizer.version.value} does not provide the text_to_audio marker required for "
+                "speech."
+            )
+        if self.audio_encoder.special_ids.audio_to_text is None:
+            raise UnsupportedTokenizerFeatureException(
+                f"Tokenizer {self.tokenizer.version.value} does not provide the audio_to_text marker required for "
+                "speech."
+            )
         tokens.append(self.audio_encoder.text_to_audio_token)
         tokens.extend(self.tokenizer.encode(request.input, bos=False, eos=False))
         tokens.append(self.audio_encoder.audio_to_text_token)
@@ -1356,7 +1540,7 @@ class InstructTokenizerV11(InstructTokenizerV7):
         self.CALL_ID = self.tokenizer.get_special_token(SpecialTokens.call_id.value)
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.tool_calls, f"Assistant message must have tool calls. Got {message}"
+        assert message.tool_calls, "Assistant message must have non-empty tool_calls."
         curr_tokens = []
         for tool_call in message.tool_calls:
             prepared = self._prepare_function_call(tool_call)
@@ -1404,7 +1588,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
             self.END_THINK = None
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.tool_calls, f"Assistant message must have tool calls. Got {message}"
+        assert message.tool_calls, "Assistant message must have non-empty tool_calls."
         curr_tokens = []
         for tool_call in message.tool_calls:
             assert tool_call.id and tool_call.id != "null"
@@ -1419,13 +1603,21 @@ class InstructTokenizerV13(InstructTokenizerV11):
         return curr_tokens
 
     def encode_tool_message(
-        self, message: ToolMessage, is_before_last_user_message: bool
+        self,
+        message: ToolMessage,
+        is_before_last_user_message: bool,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a tool message.
 
         Args:
             message: The message to encode.
             is_before_last_user_message: Not used.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
+
         Returns:
             The encoded tokens, images, and audios.
         """
@@ -1436,7 +1628,11 @@ class InstructTokenizerV13(InstructTokenizerV11):
             images: list[np.ndarray] = []
             audios: list[Audio] = []
         else:
-            content_tokens, images, audios = self._encode_content_chunks(message.content)
+            content_tokens, images, audios = self._encode_content_chunks(
+                content=message.content,
+                force_img_first=True,
+                media_encoding_policy=media_encoding_policy,
+            )
 
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,
@@ -1506,7 +1702,11 @@ class InstructTokenizerV15(InstructTokenizerV13):
         self._validate_settings(settings)
         if settings == ModelSettings.none():
             return []
-        dumped_settings = json.dumps(settings.model_dump(exclude_none=True), ensure_ascii=False, sort_keys=True)
+        dumped = settings.model_dump(exclude_none=True)
+        # Sort only top-level setting names: a recursive sort would reorder the user's JSON schema,
+        # whose property order conveys the intended generation order.
+        ordered = {k: dumped[k] for k in sorted(dumped)}
+        dumped_settings = json.dumps(obj=ordered, ensure_ascii=False)
         setting_json_tokens = self.tokenizer.encode(dumped_settings, bos=False, eos=False)
         settings_tokens = [
             self.BEGIN_MODEL_SETTINGS,
@@ -1515,9 +1715,14 @@ class InstructTokenizerV15(InstructTokenizerV13):
         ]
         return settings_tokens
 
-    def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
+    def encode_system_message(
+        self,
+        message: SystemMessage,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message, rejecting ThinkChunk content."""
         if isinstance(message.content, list):
             if any(isinstance(chunk, ThinkChunk) for chunk in message.content):
                 raise TokenizerException("ThinkChunk in system message is not supported for this model")
-        return super().encode_system_message(message)
+        return super().encode_system_message(message=message, media_encoding_policy=media_encoding_policy)

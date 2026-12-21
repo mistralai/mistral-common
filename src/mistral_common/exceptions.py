@@ -20,6 +20,7 @@ class MistralCommonException(Exception):
         """
         if message:
             self.message = message
+        super().__init__(self.message)
 
 
 class ImageDecodeException(MistralCommonException):
@@ -27,6 +28,30 @@ class ImageDecodeException(MistralCommonException):
 
     def __init__(self, message: str) -> None:
         r"""Initialize the image decode exception with a message.
+
+        Args:
+            message: A human-readable message describing the failure.
+        """
+        super().__init__(message)
+
+
+class AudioDecodeException(MistralCommonException):
+    r"""Exception raised when audio content cannot be decoded."""
+
+    def __init__(self, message: str) -> None:
+        r"""Initialize the audio decode exception with a message.
+
+        Args:
+            message: A human-readable message describing the failure.
+        """
+        super().__init__(message)
+
+
+class HfHubException(MistralCommonException):
+    r"""Exception raised when a Hugging Face Hub request fails."""
+
+    def __init__(self, message: str) -> None:
+        r"""Initialize the `HfHubException` with a message.
 
         Args:
             message: A human-readable message describing the failure.

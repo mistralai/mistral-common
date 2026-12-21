@@ -1,6 +1,12 @@
 from dataclasses import dataclass
 
-from mistral_common.tokens.tokenizers.base import SpecialTokens, TokenizerVersion
+from mistral_common.protocol.instruct.request import ReasoningEffort
+from mistral_common.tokens.tokenizers.base import (
+    PLAIN_BEGIN_THINK,
+    PLAIN_END_THINK,
+    SpecialTokens,
+    TokenizerVersion,
+)
 
 # Generated templates join text with Jinja `~`, never `+`: stock Jinja's `tojson` and `safe` return Markup,
 # and `+` with a Markup operand HTML-escapes the other one.
@@ -26,6 +32,27 @@ _BEGIN_THINK = SpecialTokens.begin_think.value
 _END_THINK = SpecialTokens.end_think.value
 _BEGIN_MODEL_SETTINGS = SpecialTokens.begin_model_settings.value
 _END_MODEL_SETTINGS = SpecialTokens.end_model_settings.value
+
+# HF Transformers' `{% generation %}` block marks the assistant tokens for `return_assistant_tokens_mask`.
+# The `-` on both sides keeps the rendered text identical to a template without the block.
+_GENERATION_START = "        {%- generation -%}"
+_GENERATION_END = "        {%- endgeneration -%}"
+
+_REASONING_EFFORT_VALUES = tuple(str(effort) for effort in ReasoningEffort)
+
+MODEL_SETTINGS_FIELD_CHOICES: tuple[str, ...] = ("reasoning_effort", "json_schema")
+# Jinja lines that append each field's `"name": value` JSON fragment to `model_settings_parts`.
+_MODEL_SETTINGS_FRAGMENTS: dict[str, list[str]] = {
+    "json_schema": [
+        "{%- if json_schema is not none %}",
+        "    {%- set model_settings_parts = model_settings_parts + ['\"json_schema\": ' ~ (json_schema|tojson)] %}",
+        "{%- endif %}",
+    ],
+    "reasoning_effort": [
+        "{%- set model_settings_parts = model_settings_parts + "
+        "['\"reasoning_effort\": \"' ~ reasoning_effort ~ '\"'] %}",
+    ],
+}
 
 
 @dataclass
@@ -54,6 +81,18 @@ class TemplateConfig:
             (`bos_token`/`eos_token`) or as literal string values (`'<s>'`/`'</s>'`).
             When `True`, the template expects `bos_token` and `eos_token`
             to be passed as render kwargs.
+        model_settings_fields: Model settings fields to render. `None` selects the
+            automatic fields for the tokenizer version (`reasoning_effort` for v15 and
+            above, none below). An explicit set must be non-empty, requires v15 or above,
+            and may only contain values from `MODEL_SETTINGS_FIELD_CHOICES`.
+        reasoning_effort_values: Reasoning effort values exposed on requests. Required when the
+            `reasoning_effort` model settings field is enabled.
+        reasoning_effort_default: Exposed reasoning effort rendered when the request
+            leaves the effort unset. Required when the `reasoning_effort` model
+            settings field is enabled, and must be one of `reasoning_effort_values`.
+        use_generation_blocks: Whether to wrap each assistant turn in a `{% generation %}`
+            block, which HF Transformers uses for `return_assistant_tokens_mask`. The rendered
+            text is the same either way. Set to `False` for Jinja engines that do not parse the tag.
 
     Raises:
         ValueError: If the configuration is invalid (e.g., conflicting options like
@@ -74,8 +113,28 @@ class TemplateConfig:
     thinking_support: bool = False
     plain_thinking_support: bool = False
     use_special_token_variables: bool = False
+    model_settings_fields: frozenset[str] | None = None
+    reasoning_effort_values: tuple[str, ...] | None = None
+    reasoning_effort_default: str | None = None
+    use_generation_blocks: bool = True
 
     def __post_init__(self) -> None:
+        explicit_model_settings_fields = self.model_settings_fields is not None
+        if self.model_settings_fields is None:
+            self.model_settings_fields = (
+                frozenset({"reasoning_effort"}) if self.version.supports_model_settings else frozenset()
+            )
+
+        unknown_model_settings_fields = self.model_settings_fields - set(MODEL_SETTINGS_FIELD_CHOICES)
+        if unknown_model_settings_fields:
+            unknown_names = ", ".join(sorted(unknown_model_settings_fields))
+            allowed_names = ", ".join(MODEL_SETTINGS_FIELD_CHOICES)
+            raise ValueError(f"Unknown model settings fields: {unknown_names}. Allowed fields are: {allowed_names}.")
+        if explicit_model_settings_fields and not self.version.supports_model_settings:
+            raise ValueError("Model settings fields are only available for tokenizer versions v15 and above")
+        if explicit_model_settings_fields and not self.model_settings_fields:
+            raise ValueError("Model settings fields must be None (automatic) or a non-empty set")
+
         if self.plain_thinking_support and self.thinking_support:
             raise ValueError("Plain thinking support and thinking support are mutually exclusive")
         if self.spm and (self.version >= TokenizerVersion.v11 or self.audio_support):
@@ -95,6 +154,37 @@ class TemplateConfig:
         if self.audio_support and self.plain_thinking_support:
             raise ValueError("Audio and plain thinking support are mutually exclusive")
 
+        has_reasoning_effort = "reasoning_effort" in self.model_settings_fields
+        if has_reasoning_effort and self.reasoning_effort_values is None:
+            raise ValueError(
+                "Reasoning effort values are required when the reasoning_effort model settings field is enabled"
+            )
+        if self.reasoning_effort_values is not None:
+            if not self.reasoning_effort_values:
+                raise ValueError("Reasoning effort values must be a non-empty tuple")
+            if len(set(self.reasoning_effort_values)) != len(self.reasoning_effort_values):
+                raise ValueError("Reasoning effort values must not contain duplicates")
+            unknown_values = set(self.reasoning_effort_values) - set(_REASONING_EFFORT_VALUES)
+            if unknown_values:
+                unknown_names = ", ".join(sorted(unknown_values))
+                allowed_names = ", ".join(f'"{value}"' for value in _REASONING_EFFORT_VALUES)
+                raise ValueError(
+                    f"Unknown reasoning effort values: {unknown_names}. Allowed values are: {allowed_names}."
+                )
+            if not has_reasoning_effort:
+                raise ValueError("Reasoning effort values require the reasoning_effort model settings field")
+        if self.reasoning_effort_default is not None:
+            if not has_reasoning_effort:
+                raise ValueError("Reasoning effort default requires the reasoning_effort model settings field")
+            assert self.reasoning_effort_values is not None
+            if self.reasoning_effort_default not in self.reasoning_effort_values:
+                allowed = ", ".join(f'"{value}"' for value in self.reasoning_effort_values)
+                raise ValueError(f"Reasoning effort default must be one of the exposed values: {allowed}")
+        if has_reasoning_effort and self.reasoning_effort_default is None:
+            raise ValueError(
+                "Reasoning effort default is required when the reasoning_effort model settings field is enabled"
+            )
+
     @property
     def bos_expr(self) -> str:
         r"""Jinja expression for the BOS token."""
@@ -113,121 +203,6 @@ class TemplateConfig:
     def any_thinking_support(self) -> bool:
         r"""Whether any form of thinking support is enabled."""
         return self.thinking_support or self.plain_thinking_support
-
-    @property
-    def has_tools(self) -> bool:
-        r"""Whether tool definitions are supported."""
-        return self.version >= TokenizerVersion.v2
-
-    @property
-    def uses_system_prompt_tokens(self) -> bool:
-        r"""Whether to use [SYSTEM_PROMPT] tokens vs inline system message."""
-        return self.version >= TokenizerVersion.v7
-
-    @property
-    def tracks_max_idx_user(self) -> bool:
-        r"""Whether to track max user index for tools definition placement."""
-        return self.has_tools and self.version < TokenizerVersion.v13
-
-    @property
-    def tools_at_beginning(self) -> bool:
-        r"""Whether tools definition is emitted at the beginning."""
-        return self.version >= TokenizerVersion.v13
-
-    @property
-    def uses_v13_tool_format(self) -> bool:
-        r"""Whether to use v13-style tool calls (name[ARGS]arguments)."""
-        return self.version >= TokenizerVersion.v13
-
-    @property
-    def uses_json_tool_results(self) -> bool:
-        r"""Whether tool results use JSON format with `content`/`call_id`."""
-        return self.version == TokenizerVersion.v3 and self.spm
-
-    @property
-    def uses_tool_content_format(self) -> bool:
-        r"""Whether tool results use [TOOL_RESULTS]id[TOOL_CONTENT]content format."""
-        return self.version >= TokenizerVersion.v7 and self.version < TokenizerVersion.v13
-
-    @property
-    def uses_simple_tool_results(self) -> bool:
-        r"""Whether tool results use simple [TOOL_RESULTS]content format."""
-        return self.version >= TokenizerVersion.v13
-
-    @property
-    def uses_v2_spm_tool_format(self) -> bool:
-        r"""Whether to use `v2_spm` tool format (no ID, uses name in results)."""
-        return self.version == TokenizerVersion.v2 and self.spm
-
-    @property
-    def uses_v2_tool_format(self) -> bool:
-        r"""Whether to use v2 tool format (no ID, uses name in results, elif branch)."""
-        return self.version == TokenizerVersion.v2
-
-    @property
-    def uses_spm_space_tracking(self) -> bool:
-        r"""Whether to track `add_space` for SPM formatting."""
-        return self.spm and self.version >= TokenizerVersion.v2
-
-    @property
-    def uses_spm_prev_img_tracking(self) -> bool:
-        r"""Whether to track `prev_img` for SPM image formatting."""
-        return self.spm and self.image_support
-
-    @property
-    def spm_system_prompt_has_space(self) -> bool:
-        r"""Whether SPM system prompt tokens have trailing space."""
-        return self.spm and self.version >= TokenizerVersion.v7
-
-    @property
-    def uses_call_id_in_tool_calls(self) -> bool:
-        r"""Whether to include [CALL_ID] in tool calls."""
-        return self.version == TokenizerVersion.v11
-
-    @property
-    def tracks_has_sp_for_audio(self) -> bool:
-        r"""Whether to track `has_sp` for audio constraint. V15+ allows audio with system prompts."""
-        return self.audio_support and self.version < TokenizerVersion.v15
-
-    @property
-    def supports_model_settings(self) -> bool:
-        r"""Whether model settings (`reasoning_effort`) are supported. V15+."""
-        return self.version >= TokenizerVersion.v15
-
-    @property
-    def is_v1(self) -> bool:
-        r"""Whether this is a v1 template with minimal features."""
-        return self.version == TokenizerVersion.v1
-
-    @property
-    def system_supports_thinking(self) -> bool:
-        r"""Whether system messages support thinking chunks. Pre-v15 only."""
-        return self.any_thinking_support and self.version < TokenizerVersion.v15
-
-    @property
-    def uses_v2_v3spm_tool_branch(self) -> bool:
-        r"""Whether assistant tool calls use the v2/v3-SPM inline elif branch."""
-        return self.version == TokenizerVersion.v2 or (self.spm and self.version == TokenizerVersion.v3)
-
-    @property
-    def forbids_assistant_content_with_tools(self) -> bool:
-        r"""Whether assistant messages cannot have both content and tool calls."""
-        return self.version in [TokenizerVersion.v2, TokenizerVersion.v3]
-
-    @property
-    def validates_assistant_non_empty(self) -> bool:
-        r"""Whether to validate that assistant messages have non-empty content or tool calls."""
-        return self.version >= TokenizerVersion.v7 or (self.version >= TokenizerVersion.v3 and not self.spm)
-
-    @property
-    def tool_supports_multimodal(self) -> bool:
-        r"""Whether tool messages can contain non-text content chunks. V15+."""
-        return self.version >= TokenizerVersion.v15
-
-    @property
-    def system_supports_audio(self) -> bool:
-        r"""Whether system messages can contain audio. V15+ with audio support."""
-        return self.audio_support and self.version >= TokenizerVersion.v15
 
 
 def _join_types_desc(parts: list[str]) -> str:
@@ -278,7 +253,7 @@ def _render_content_call(
         support_audio: Whether audio/`audio_url` chunks are allowed at this call site.
             Only emitted when `config.audio_support` is `True`.
         initial_prev_img: Initial value for SPM prev-image tracking namespace.
-            Only emitted when `config.uses_spm_prev_img_tracking` is `True`.
+            Only emitted when the config has SPM image support (`spm and image_support`).
 
     Returns:
         A Jinja call string of the form `render_content(<args>)` with all
@@ -317,7 +292,7 @@ def _render_content_call(
     if config.audio_support:
         args.append(f"support_audio={'true' if support_audio else 'false'}")
 
-    if config.uses_spm_prev_img_tracking:
+    if config.spm and config.image_support:
         args.append(f"initial_prev_img={initial_prev_img}")
 
     return "render_content(" + ", ".join(args) + ")"
@@ -354,6 +329,11 @@ def _generate_system_prompt_handling(config: TemplateConfig) -> str:
     in the message processing loop. Only emit default system prompt if no system
     message is at position 0.
 
+    An empty conversation, or a single message that is not a user or system message, is
+    rejected for every version. The OpenAI `developer` role is read as `system`, as
+    `ChatCompletionRequest.from_openai` does; the aggregation maps it, so the checks before
+    it accept both roles.
+
     Args:
         config: The template configuration.
 
@@ -362,10 +342,20 @@ def _generate_system_prompt_handling(config: TemplateConfig) -> str:
     """
     lines = [
         "",
+        "{#- Reject an empty conversation. #}",
+        "{%- if messages | length == 0 %}",
+        "    {{- raise_exception('Conversation must have at least one message') }}",
+        "{%- endif %}",
+        "",
+        "{#- A single message must be a user or system message. #}",
+        "{%- if messages | length == 1 and messages[0]['role'] not in ['user', 'system', 'developer'] %}",
+        "    {{- raise_exception('Conversation must start with a user message or system message') }}",
+        "{%- endif %}",
+        "",
         "{#- Handle system prompt if it exists. #}",
     ]
 
-    if config.uses_system_prompt_tokens:
+    if config.version >= TokenizerVersion.v7:
         lines.extend(_generate_system_prompt_handling_v7_plus(config))
     else:
         lines.extend(_generate_system_prompt_handling_pre_v7(config))
@@ -376,8 +366,12 @@ def _generate_system_prompt_handling(config: TemplateConfig) -> str:
 def _generate_system_prompt_handling_pre_v7(config: TemplateConfig) -> list[str]:
     r"""Generate pre-v7 system prompt handling that extracts all system messages.
 
-    Loops through all messages to collect system content and filters them
-    out of `loop_messages`.
+    Loops through all messages to collect system content, reading `developer` as
+    `system`, since the aggregation maps it only later. System messages stay
+    in `loop_messages` so that, as in the mistral-common normalizer, they split
+    the surrounding user messages; the aggregation then drops them. A system
+    message after an `assistant` or `tool` message is rejected, as in
+    `_validate_message_order`.
 
     Args:
         config: The template configuration.
@@ -387,30 +381,34 @@ def _generate_system_prompt_handling_pre_v7(config: TemplateConfig) -> list[str]
     """
     lines = [
         "{#- Extract all system messages and merge into system prompt. #}",
-        "{%- set ns_sys = namespace(system_parts=[], filtered=[]) %}",
+        "{%- set ns_sys = namespace(system_parts=[], text_parts=[], previous_role='') %}",
         "{%- for message in messages %}",
-        "    {%- if message['role'] == 'system' %}",
+        "    {%- if message['role'] in ['system', 'developer'] %}",
+        "        {%- if ns_sys.previous_role in ['assistant', 'tool'] %}",
+        "            {{- raise_exception('Unexpected role \\'system\\' after role \\'' ~ ns_sys.previous_role ~ '\\'') }}",  # noqa: E501
+        "        {%- endif %}",
         "        {%- if message['content'] is string %}",
-        "            {%- set ns_sys.system_parts = ns_sys.system_parts + [message['content']] %}",
-        "        {%- else %}",
+        "            {%- set ns_sys.system_parts = ns_sys.system_parts + ([message['content']] if message['content'] else []) %}",  # noqa: E501
+        "        {%- elif message['content'] %}",
+        "            {%- set ns_sys.text_parts = [] %}",
         "            {%- for block in message['content'] %}",
-        "                {%- if block['type'] == 'text' %}",
-        "                    {%- set ns_sys.system_parts = ns_sys.system_parts + [block['text']] %}",
-        "                {%- else %}",
+        "                {%- if block['type'] != 'text' %}",
         "                    {{- raise_exception('Only text chunks are supported in system message content.') }}",
         "                {%- endif %}",
+        "                {%- set ns_sys.text_parts = ns_sys.text_parts + ([block['text']] if block['text'] else []) %}",  # noqa: E501
         "            {%- endfor %}",
+        "            {#- Join the non-empty text chunks. #}",
+        "            {%- set ns_sys.system_parts = ns_sys.system_parts + [ns_sys.text_parts | join('\\n\\n')] %}",
         "        {%- endif %}",
-        "    {%- else %}",
-        "        {%- set ns_sys.filtered = ns_sys.filtered + [message] %}",
         "    {%- endif %}",
+        "    {%- set ns_sys.previous_role = message['role'] %}",
         "{%- endfor %}",
         "{%- if ns_sys.system_parts | length > 0 %}",
         "    {%- set system_message = ns_sys.system_parts | join('\\n\\n') %}",
         "{%- else %}",
         "    {%- set system_message = default_system_message %}",
         "{%- endif %}",
-        "{%- set loop_messages = ns_sys.filtered %}",
+        "{%- set loop_messages = messages %}",
     ]
     return lines
 
@@ -424,7 +422,7 @@ def _generate_system_prompt_handling_v7_plus(config: TemplateConfig) -> list[str
 
     Sets `loop_messages = messages` (no filtering needed since system messages
     are kept in place) and emits the default system prompt if the first message
-    is not a system message.
+    is not a system or developer message.
 
     Args:
         config: The template configuration.
@@ -432,21 +430,25 @@ def _generate_system_prompt_handling_v7_plus(config: TemplateConfig) -> list[str
     Returns:
         Lines of Jinja2 template code for v7+ system prompt handling.
     """
+    begin_system = _BEGIN_SYSTEM + " " if config.spm else _BEGIN_SYSTEM
     lines = [
         "{%- set loop_messages = messages %}",
-        "{%- if messages[0]['role'] != 'system' and default_system_message != '' %}",
-        "    {{- '" + _BEGIN_SYSTEM + "' ~ default_system_message ~ '" + _END_SYSTEM + "' }}",
+        "{%- if messages[0]['role'] not in ['system', 'developer'] and default_system_message != '' %}",
+        "    {{- '" + begin_system + "' ~ default_system_message ~ '" + _END_SYSTEM + "' }}",
         "{%- endif %}",
     ]
 
-    if config.tracks_has_sp_for_audio:
+    if config.audio_support and config.version < TokenizerVersion.v13:
         lines.extend(
             [
-                "{%- if messages[0]['role'] == 'system' or default_system_message != '' %}",
-                "    {%- set has_sp = true %}",
-                "{%- else %}",
-                "    {%- set has_sp = false %}",
-                "{%- endif %}",
+                "{#- Look for a system message anywhere in the conversation, as the tokenizer does. #}",
+                "{%- set ns_sp = namespace(has_sp=default_system_message != '') %}",
+                "{%- for message in messages %}",
+                "    {%- if message['role'] in ['system', 'developer'] %}",
+                "        {%- set ns_sp.has_sp = true %}",
+                "    {%- endif %}",
+                "{%- endfor %}",
+                "{%- set has_sp = ns_sp.has_sp %}",
             ]
         )
 
@@ -454,15 +456,14 @@ def _generate_system_prompt_handling_v7_plus(config: TemplateConfig) -> list[str
 
 
 def _generate_available_tools_definition(config: TemplateConfig) -> str:
-    r"""Generate available tools and model settings definition.
+    r"""Generate available tools and selected model settings definitions.
 
     Builds an `available_tools` string variable that contains
     `[AVAILABLE_TOOLS]...[/AVAILABLE_TOOLS]` (if tools are provided).
-    For v15+, also builds a separate `model_settings` variable containing
-    `[MODEL_SETTINGS]...[/MODEL_SETTINGS]` which is always emitted
-    (defaults to `reasoning_effort="none"` when not specified).
-    Both variables are emitted later in the message loop at the appropriate
-    user message position.
+    When the configuration selects model settings fields, builds a
+    `model_settings` variable containing `[MODEL_SETTINGS]...[/MODEL_SETTINGS]`
+    only when a selected field resolves to a value. Both variables are emitted
+    later in the message loop at the appropriate user message position.
 
     Args:
         config: The template configuration.
@@ -470,7 +471,7 @@ def _generate_available_tools_definition(config: TemplateConfig) -> str:
     Returns:
         The tools and settings definition section of the chat template.
     """
-    if config.supports_model_settings:
+    if config.version.supports_model_settings:
         comment = "{#- Tools and model settings definition #}"
     else:
         comment = "{#- Tools definition #}"
@@ -483,33 +484,102 @@ def _generate_available_tools_definition(config: TemplateConfig) -> str:
         "{%- set has_tools = false %}",
     ]
 
-    if config.has_tools:
+    if config.version >= TokenizerVersion.v2:
         lines.append("{%- if tools is defined and tools is not none and tools|length > 0 %}")
         lines.append("    {%- set has_tools = true %}")
+        # Render tools: drop `strict` and unknown keys, default a null or missing
+        # `description`/`parameters`, and use the `Tool` field order.
+        lines.extend(
+            [
+                "    {%- set ns_t = namespace(tools=[]) %}",
+                "    {%- for tool in tools %}",
+                "        {%- set tool_function = tool['function'] %}",
+                "        {%- set description = "
+                "tool_function['description'] if 'description' in tool_function else none %}",
+                "        {%- set parameters = "
+                "tool_function['parameters'] if 'parameters' in tool_function else none %}",
+                "        {%- set ns_t.tools = ns_t.tools + [{'type': tool['type'] if 'type' in tool else 'function', "
+                "'function': {'name': tool_function['name'], "
+                "'description': description if description is not none else '', "
+                "'parameters': parameters if parameters is not none else {}}}] %}",
+                "    {%- endfor %}",
+            ]
+        )
         if config.spm:
             lines.append(
-                "    {%- set available_tools = '" + _BEGIN_TOOLS + " ' ~ (tools| tojson) ~ '" + _END_TOOLS + "' %}"
+                "    {%- set available_tools = '" + _BEGIN_TOOLS + " ' ~ (ns_t.tools| tojson) ~ '" + _END_TOOLS + "' %}"
             )
         else:
             lines.append(
-                "    {%- set available_tools = '" + _BEGIN_TOOLS + "' ~ (tools| tojson) ~ '" + _END_TOOLS + "' %}"
+                "    {%- set available_tools = '" + _BEGIN_TOOLS + "' ~ (ns_t.tools| tojson) ~ '" + _END_TOOLS + "' %}"
             )
         lines.append("{%- endif %}")
 
-    if config.supports_model_settings:
+    assert config.model_settings_fields is not None
+    has_reasoning_effort = "reasoning_effort" in config.model_settings_fields
+    has_json_schema = "json_schema" in config.model_settings_fields
+
+    if has_json_schema:
+        lines.extend(
+            [
+                "{%- set json_schema = none %}",
+                "{%- if response_format is defined and response_format is not none %}",
+                "    {%- set response_format_type = "
+                "response_format['type'] if 'type' in response_format else 'text' %}",
+                "    {%- set response_json_schema = "
+                "response_format['json_schema'] if 'json_schema' in response_format else none %}",
+                "    {%- if response_format_type not in ['text', 'json_object', 'json_schema'] %}",
+                "        {{- raise_exception('Response format type must be one of text, json_object or json_schema, "
+                "got ' ~ response_format_type ~ '.') }}",
+                "    {%- elif response_format_type == 'json_schema' %}",
+                "        {%- if response_json_schema is none or "
+                "('schema' not in response_json_schema or response_json_schema['schema'] is none) %}",
+                "            {{- raise_exception('Response format `json_schema` must define the schema') }}",
+                "        {%- else %}",
+                "            {%- set json_schema = response_json_schema['schema'] %}",
+                "        {%- endif %}",
+                "    {%- elif response_format_type == 'json_object' %}",
+                "        {%- set json_schema = {'anyOf': [{'type': 'object'}, {'type': 'array'}]} %}",
+                "    {%- endif %}",
+                "{%- endif %}",
+            ]
+        )
+
+    if has_reasoning_effort:
+        assert config.reasoning_effort_default is not None
+        assert config.reasoning_effort_values is not None
+        exposed_values = config.reasoning_effort_values
+        allowed_literal = "[" + ", ".join(f"'{value}'" for value in exposed_values) + "]"
+        if len(exposed_values) == 2:
+            allowed = f'either "{exposed_values[0]}" or "{exposed_values[1]}"'
+        else:
+            allowed = "one of " + ", ".join(f'"{value}"' for value in exposed_values)
         lines.extend(
             [
                 "{%- if reasoning_effort is not defined or reasoning_effort is none %}",
-                "    {%- set reasoning_effort = 'none' %}",
+                f"    {{%- set reasoning_effort = '{config.reasoning_effort_default}' %}}",
                 "{%- endif %}",
-                "{%- if reasoning_effort not in ['none', 'high'] %}",
-                '    {{- raise_exception(\'reasoning_effort must be either "none" or "high"\') }}',
+                "{%- if reasoning_effort not in " + allowed_literal + " %}",
+                "    {{- raise_exception('reasoning_effort must be " + allowed + "') }}",
                 "{%- endif %}",
-                "{%- set model_settings = '"
+            ]
+        )
+
+    if config.model_settings_fields:
+        lines.append("{%- set model_settings_parts = [] %}")
+        # Top-level setting names are sorted alphabetically.
+        for field in sorted(config.model_settings_fields):
+            lines.extend(_MODEL_SETTINGS_FRAGMENTS[field])
+        lines.extend(
+            [
+                "{%- set model_settings = '' %}",
+                "{%- if model_settings_parts %}",
+                "    {%- set model_settings = '"
                 + _BEGIN_MODEL_SETTINGS
-                + '{"reasoning_effort": "\' ~ reasoning_effort ~ \'"}'
+                + "{' ~ model_settings_parts|join(', ') ~ '}"
                 + _END_MODEL_SETTINGS
-                + "' %}",  # noqa: E501
+                + "' %}",
+                "{%- endif %}",
             ]
         )
 
@@ -535,7 +605,7 @@ def _generate_macros(config: TemplateConfig) -> str:
         The macro definitions section of the chat template. Returns empty
         string only for v1 templates.
     """
-    if config.is_v1:
+    if config.version == TokenizerVersion.v1:
         return ""
 
     has_extra_types = config.any_thinking_support or config.image_support or config.audio_support
@@ -550,7 +620,7 @@ def _generate_macros(config: TemplateConfig) -> str:
         params.append("support_images")
     if config.audio_support:
         params.append("support_audio")
-    if config.uses_spm_prev_img_tracking:
+    if config.spm and config.image_support:
         params.append("initial_prev_img")
 
     lines = [
@@ -562,14 +632,44 @@ def _generate_macros(config: TemplateConfig) -> str:
         "    {%- elif content -%}",
     ]
 
+    # Image-first reordering for callers that support images (user and v15+ tool).
+    if config.image_support:
+        lines.extend(
+            [
+                "        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}",
+                "        {%- if support_images -%}",
+                "            {#- When content has one trailing image preceded only by text blocks, put image first. #}",
+                "            {%- for block in content -%}",
+                "                {%- if block['type'] == 'text' -%}",
+                "                    {%- if block['text'] -%}",
+                "                        {%- if _ns_img.img is not none -%}",
+                "                            {%- set _ns_img.valid = false -%}",
+                "                        {%- else -%}",
+                "                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}",
+                "                        {%- endif -%}",
+                "                    {%- endif -%}",
+                "                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}",
+                "                    {%- set _ns_img.img = block -%}",
+                "                {%- else -%}",
+                "                    {%- set _ns_img.valid = false -%}",
+                "                {%- endif -%}",
+                "            {%- endfor -%}",
+                "            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}",
+                "                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}",
+                "            {%- endif -%}",
+                "        {%- endif -%}",
+            ]
+        )
+
     # SPM prev_img tracking: create local namespace
-    if config.uses_spm_prev_img_tracking:
+    if config.spm and config.image_support:
         lines.append("        {%- set _ns = namespace(prev_img=initial_prev_img) -%}")
 
-    lines.append("        {%- for block in content -%}")
+    loop_target = "_ns_img.blocks" if config.image_support else "content"
+    lines.append(f"        {{%- for block in {loop_target} -%}}")
 
     # SPM prev_img: add space before text if previous block was image
-    if config.uses_spm_prev_img_tracking:
+    if config.spm and config.image_support:
         lines.append("            {%- if _ns.prev_img and block['type'] == 'text' -%}")
         lines.append("                {{- ' ' -}}")
         lines.append("            {%- endif -%}")
@@ -582,18 +682,19 @@ def _generate_macros(config: TemplateConfig) -> str:
     )
 
     # SPM prev_img: reset after text block
-    if config.uses_spm_prev_img_tracking:
+    if config.spm and config.image_support:
         lines.append("                {%- set _ns.prev_img = false -%}")
 
     # Thinking branch
     if config.any_thinking_support:
-        begin_tag = "<think>" if config.plain_thinking_support else _BEGIN_THINK
-        end_tag = "</think>" if config.plain_thinking_support else _END_THINK
+        begin_tag = PLAIN_BEGIN_THINK if config.plain_thinking_support else _BEGIN_THINK
+        end_tag = PLAIN_END_THINK if config.plain_thinking_support else _END_THINK
         lines.extend(
             [
                 "            {%- elif support_thinking and block['type'] == 'thinking' -%}",
                 "                {{- '" + begin_tag + "' ~ block['thinking'] -}}",
-                "                {%- if block.get('closed', true) -%}{{- '" + end_tag + "' -}}{%- endif -%}",
+                "                {%- if (block['closed'] if 'closed' in block else true) -%}"
+                "{{- '" + end_tag + "' -}}{%- endif -%}",
             ]
         )
 
@@ -601,13 +702,13 @@ def _generate_macros(config: TemplateConfig) -> str:
     if config.image_support:
         lines.append("            {%- elif support_images and block['type'] in ['image', 'image_url'] -%}")
         lines.append("                {{- '[IMG]' -}}")
-        if config.uses_spm_prev_img_tracking:
+        if config.spm and config.image_support:
             lines.append("                {%- set _ns.prev_img = true -%}")
 
     # Audio branch
     if config.audio_support:
         lines.append("            {%- elif support_audio and block['type'] in ['input_audio', 'audio_url'] -%}")
-        if config.tracks_has_sp_for_audio:
+        if config.audio_support and config.version < TokenizerVersion.v13:
             lines.append("                {%- if has_sp -%}")
             lines.append(
                 "                    {{- raise_exception('Audio chunks are not supported in user message content when system prompt is provided.') -}}"  # noqa: E501
@@ -642,30 +743,46 @@ def _generate_macros(config: TemplateConfig) -> str:
 
 
 def _emit_int_float_parsing(indent: str) -> list[str]:
-    r"""Generate the Jinja2 block for parsing `message['content']` as int or float.
+    r"""Generate the Jinja2 block for parsing v2/v3 tool `message['content']` JSON literals.
 
-    Attempts int parsing first, then float, falling back to the string
-    representation. Used in tool message handling to preserve numeric types
-    in JSON-serialized tool results.
+    Mirrors `InstructRequestNormalizer._normalize_json_content` for the JSON literals
+    that pure Jinja can represent safely across Jinja2, Transformers, and
+    minijinja: empty string (`""` -> `{}`), exact `true`/`false`/`null`,
+    canonical integers, and canonical finite floats. Non-finite float strings
+    (`nan`, `NaN`, `inf`, `-inf`), JSON objects/arrays, JSON-quoted strings,
+    and non-canonical numbers remain strings as a known limitation of
+    generated v2/v3 Jinja templates.
 
     Args:
         indent: Whitespace prefix for each emitted line.
 
     Returns:
-        Lines of Jinja2 template code for int/float content parsing.
+        Lines of Jinja2 template code for tool content literal parsing.
     """
     return [
-        f"{indent}{{# Try to parse 'content' as int or float if possible #}}",
+        f"{indent}{{#- Try to parse 'content' as a JSON literal (empty, bool, null, int, or finite float) #}}",
         f"{indent}{{%- set tool_content = message['content']|string %}}",
-        f"{indent}{{# Try to parse as int #}}",
-        f"{indent}{{%- set parsed_int = message['content']|int %}}",
-        f"{indent}{{% if parsed_int|string == message['content'] %}}",
-        f"{indent}    {{%- set tool_content = parsed_int %}}",
-        f"{indent}{{# If int fails, try to parse as float #}}",
-        f"{indent}{{%- else %}}",
-        f"{indent}    {{%- set parsed_float = message['content']|float %}}",
-        f"{indent}    {{%- if parsed_float|string == message['content'] %}}",
-        f"{indent}        {{%- set tool_content = parsed_float %}}",
+        f"{indent}{{%- if message['content'] is string %}}",
+        f"{indent}    {{%- if message['content'] == '' %}}",
+        f"{indent}        {{%- set tool_content = {{}} %}}",
+        f"{indent}    {{%- elif message['content'] == 'true' %}}",
+        f"{indent}        {{%- set tool_content = true %}}",
+        f"{indent}    {{%- elif message['content'] == 'false' %}}",
+        f"{indent}        {{%- set tool_content = false %}}",
+        f"{indent}    {{%- elif message['content'] == 'null' %}}",
+        f"{indent}        {{%- set tool_content = none %}}",
+        f"{indent}    {{%- else %}}",
+        f"{indent}        {{#- Try to parse as int #}}",
+        f"{indent}        {{%- set parsed_int = message['content']|int(0) %}}",
+        f"{indent}        {{%- if parsed_int|string == message['content'] %}}",
+        f"{indent}            {{%- set tool_content = parsed_int %}}",
+        f"{indent}        {{#- If int fails, try to parse as finite float #}}",
+        f"{indent}        {{%- elif message['content'] not in ['nan', 'NaN', 'inf', '-inf'] %}}",
+        f"{indent}            {{%- set parsed_float = message['content']|float(0.0) %}}",
+        f"{indent}            {{%- if parsed_float|string == message['content'] %}}",
+        f"{indent}                {{%- set tool_content = parsed_float %}}",
+        f"{indent}            {{%- endif %}}",
+        f"{indent}        {{%- endif %}}",
         f"{indent}    {{%- endif %}}",
         f"{indent}{{%- endif %}}",
     ]
@@ -756,7 +873,8 @@ def _generate_reasoning_to_thinking_inline() -> list[str]:
     """
     return [
         "                {#- Convert reasoning / reasoning_content to a leading thinking chunk. #}",
-        "                {%- set reasoning = msg.get('reasoning_content', msg.get('reasoning', none)) %}",
+        "                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg "
+        "and msg['reasoning_content'] is not none else (msg['reasoning'] if 'reasoning' in msg else none) %}",
         "                {%- if reasoning is not none and reasoning != '' %}",
         "                    {%- if msg['content'] is not none and msg['content'] is not string %}",
         "                        {%- for block in msg['content'] %}",
@@ -785,22 +903,35 @@ def _generate_reasoning_to_thinking_inline() -> list[str]:
 def _generate_message_aggregation(config: TemplateConfig) -> str:
     r"""Generate message aggregation pre-processing block.
 
-    Aggregates consecutive messages with the same role before the alternation
-    check to match the behavior of the mistral-common normalizer:
+    Aggregates consecutive user and assistant messages to match the behavior of
+    the mistral-common normalizer, and for v7+ validates message role ordering
+    inline in the same pass:
 
     - **User messages**: consecutive messages merged into one, text content joined
       with `"\\n\\n"`, non-text chunks (image, audio) preserved in order.
     - **Assistant messages**: consecutive messages merged into one, text content joined
       with `"\\n\\n"`, `tool_calls` lists concatenated.
     - **System messages**: each message coalesced individually (adjacent `TextChunks`
-      joined with `"\\n\\n"`), but NOT merged across consecutive messages.
-    - **Tool messages**: passed through as-is.
+      joined with `"\\n\\n"`), but NOT merged across consecutive messages. Before v7
+      they are dropped after the aggregation, since the system prompt holds their content,
+      and an empty user message is added before a system-only or assistant-first conversation.
+    - **Tool messages**: passed through as-is. From v13, each run of tool messages is sorted
+      by the order of the preceding assistant message's tool calls, and a result with an
+      unexpected or duplicate ID raises an exception.
+    - **Developer messages**: read as system messages with the same content, as
+      `ChatCompletionRequest.from_openai` does.
 
     Non-text chunk type validation is deferred to the message rendering loop.
 
-    The grouping logic ensures system and tool messages always form single-message
-    groups (they break any ongoing group), so the flush logic is role-agnostic:
-    it always coalesces the group into one output message.
+    The grouping logic ensures system messages always form single-message groups
+    (they break any ongoing group), so the flush logic coalesces every non-tool group
+    into one output message. Tool messages form single-message groups before v13, and
+    runs of consecutive tool messages from v13 so that the flush logic can sort them.
+
+    For v7+, role-order validation runs inline whenever a new group starts,
+    avoiding a second pass over `loop_messages` and rejecting misplaced tool
+    messages before they enter a tool group. For v7–v11, `max_idx_user` is also
+    tracked on `ns_agg` as user groups are flushed.
 
     Args:
         config: The template configuration.
@@ -808,20 +939,71 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
     Returns:
         The message aggregation section of the chat template.
     """
+    inline_order_validation = config.version >= TokenizerVersion.v7
+    track_max_idx_user = TokenizerVersion.v7 <= config.version < TokenizerVersion.v13
+
+    # From v13, tool messages are grouped into runs that the flush logic sorts.
+    tool_breaks_group = "" if config.version >= TokenizerVersion.v13 else " or message['role'] == 'tool'"
+    agg_comment = (
+        "{#- Aggregate consecutive user and assistant messages and validate message ordering. #}"
+        if inline_order_validation
+        else "{#- Aggregate consecutive user and assistant messages. #}"
+    )
+    ns_agg_fields = ["messages=[]", "current_group=[]", "current_role=none"]
+    if track_max_idx_user:
+        ns_agg_fields.append("max_idx_user=-1")
+    if config.version >= TokenizerVersion.v13:
+        ns_agg_fields.extend(["pending_calls=[]", "unanswered_calls=0"])
+
     lines = [
         "",
-        "{#- Aggregate consecutive messages with the same role except system and tool. #}",
+        agg_comment,
         "{#- A sentinel message is appended so the last group gets flushed inside the loop. #}",
-        "{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none) %}",
-        "{%- for message in loop_messages + [{'role': '__sentinel__'}] %}",
-        "    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}",  # noqa: E501
     ]
+    if inline_order_validation:
+        lines.append(
+            "{%- set allowed_next = {'system': ['user', 'assistant', 'system'], "
+            "'user': ['assistant', 'system', 'user'], "
+            "'assistant': ['assistant', 'user', 'tool'], "
+            "'tool': ['assistant', 'tool', 'user']} %}"
+        )
+    lines.extend(
+        [
+            "{%- set ns_agg = namespace(" + ", ".join(ns_agg_fields) + ") %}",
+            "{%- for message in loop_messages + [{'role': '__sentinel__'}] %}",
+            "    {#- Read the developer role as system. #}",
+            "    {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}",  # noqa: E501
+            "    {%- if message['role'] != ns_agg.current_role or message['role'] == 'system'"
+            + tool_breaks_group
+            + " %}",  # noqa: E501
+        ]
+    )
 
     lines.extend(_generate_flush_logic(config))
 
+    lines.append("        {%- if message['role'] != '__sentinel__' %}")
+    if inline_order_validation:
+        lines.extend(
+            [
+                "            {%- if ns_agg.current_role is none %}",
+                "                {%- if message['role'] not in ['user', 'system', 'assistant'] %}",
+                "                    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ message['role'] ~ '.') }}",  # noqa: E501
+                "                {%- endif %}",
+                "            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}",
+                "                {{- raise_exception('Unexpected role \\'' ~ message['role'] ~ '\\' after role \\'' ~ ns_agg.current_role ~ '\\'') }}",  # noqa: E501
+                "            {%- endif %}",
+            ]
+        )
+    if config.version >= TokenizerVersion.v13:
+        lines.extend(
+            [
+                "            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls != 0 %}",
+                "                {{- raise_exception('Not the same number of function calls and responses') }}",
+                "            {%- endif %}",
+            ]
+        )
     lines.extend(
         [
-            "        {%- if message['role'] != '__sentinel__' %}",
             "            {%- set ns_agg.current_group = [message] %}",
             "            {%- set ns_agg.current_role = message['role'] %}",
             "        {%- endif %}",
@@ -832,6 +1014,21 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
             "{%- set loop_messages = ns_agg.messages %}",
         ]
     )
+
+    if config.version < TokenizerVersion.v7:
+        # Like the mistral-common normalizer, render an empty user message before system-only or
+        # assistant-first conversations.
+        # System messages are dropped here: they only split user messages, and the system prompt holds their content.
+        lines.extend(
+            [
+                "{#- System messages split user messages but are rendered with the system prompt. #}",
+                "{%- set loop_messages = loop_messages | rejectattr('role', 'equalto', 'system') | list %}",
+                "{#- A conversation with only system messages or starting with an assistant message gets an empty user message first. #}",  # noqa: E501
+                "{%- if loop_messages | length == 0 or loop_messages[0]['role'] == 'assistant' %}",
+                "    {%- set loop_messages = [{'role': 'user', 'content': ''}] + loop_messages %}",
+                "{%- endif %}",
+            ]
+        )
 
     return "\n".join(lines)
 
@@ -853,7 +1050,11 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     The logic is role-agnostic for user, assistant, and system: system messages
     always form single-message groups (enforced by the grouping logic), so they
     are effectively coalesced individually. Tool messages pass through as-is to
-    preserve extra fields like `tool_call_id` and `name`.
+    preserve extra fields like `tool_call_id` and `name`. From v13, a run of tool
+    messages that follows an assistant message is first sorted by the order of its tool
+    calls, a result whose ID matches none of these calls or repeats the ID of another
+    result raises an exception, and `unanswered_calls` tracks calls still awaiting
+    responses so any subsequent assistant turn rejects missing results.
 
     Args:
         config: The template configuration.
@@ -861,9 +1062,69 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     Returns:
         Lines of Jinja2 template code for flushing the current aggregation group.
     """
+    if config.version >= TokenizerVersion.v13:
+        # Tool results render no ID from v13. Read `tool_call_id`, the request model's field, then the
+        # `call_id` alias; a null or empty field counts as absent.
+        tool_id_lines = [
+            "                {%- if msg['tool_call_id'] is defined and msg['tool_call_id'] %}",
+            "                    {%- set tool_id = msg['tool_call_id'] %}",
+            "                {%- elif msg['call_id'] is defined and msg['call_id'] %}",
+            "                    {%- set tool_id = msg['call_id'] %}",
+            "                {%- else %}",
+            "                    {{- raise_exception('Tool message must have a call_id or tool_call_id.') }}",
+            "                {%- endif %}",
+        ]
+        tool_flush_lines = [
+            "            {#- Check the tool results against the preceding assistant's tool calls and sort them by the call order. #}",  # noqa: E501
+            "            {%- set ns_t = namespace(results_tagged=[], matched=[], cur_id=none, cur_call_idx=none, cur_seen=false) %}",  # noqa: E501
+            "            {%- for msg in ns_agg.current_group %}",
+            *tool_id_lines,
+            "                {%- set ns_t.results_tagged = ns_t.results_tagged + [{'id': tool_id, 'kind': 1, 'msg': msg}] %}",  # noqa: E501
+            "            {%- endfor %}",
+            "            {%- for item in (ns_agg.pending_calls + ns_t.results_tagged) | sort(attribute='id', case_sensitive=true) %}",  # noqa: E501
+            "                {%- if item['id'] != ns_t.cur_id %}",
+            "                    {%- set ns_t.cur_id = item['id'] %}",
+            "                    {%- set ns_t.cur_call_idx = none %}",
+            "                    {%- set ns_t.cur_seen = false %}",
+            "                {%- endif %}",
+            "                {%- if item['kind'] == 0 %}",
+            "                    {%- if ns_t.cur_call_idx is none %}",
+            "                        {%- set ns_t.cur_call_idx = item['idx'] %}",
+            "                    {%- endif %}",
+            "                {%- else %}",
+            "                    {%- if ns_t.cur_seen %}",
+            "                        {{- raise_exception('Duplicate tool call id in tool results') }}",
+            "                    {%- elif ns_t.cur_call_idx is none %}",
+            "                        {{- raise_exception('Unexpected tool call id in tool results') }}",
+            "                    {%- endif %}",
+            "                    {%- set ns_t.cur_seen = true %}",
+            "                    {%- set ns_t.matched = ns_t.matched + [{'idx': ns_t.cur_call_idx, 'msg': item['msg']}] %}",  # noqa: E501
+            "                {%- endif %}",
+            "            {%- endfor %}",
+            "            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}",  # noqa: E501
+            "            {%- set ns_agg.unanswered_calls = ns_agg.unanswered_calls - (ns_t.matched | length) %}",
+            "            {%- set ns_agg.pending_calls = [] %}",
+        ]
+        pending_calls_lines = [
+            "            {%- if ns_agg.current_role == 'assistant' %}",
+            "                {%- set ns_agg.unanswered_calls = ns_c.tool_calls | length %}",
+            "                {%- if message['role'] == 'tool' %}",
+            "                    {%- set ns_agg.pending_calls = [] %}",
+            "                    {%- for tool_call in ns_c.tool_calls %}",
+            "                        {%- if tool_call['id'] is defined and tool_call['id'] %}",
+            "                            {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}",  # noqa: E501
+            "                        {%- endif %}",
+            "                    {%- endfor %}",
+            "                {%- endif %}",
+            "            {%- endif %}",
+        ]
+    else:
+        tool_flush_lines = ["            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}"]
+        pending_calls_lines = []
+
     lines = [
         "        {%- if ns_agg.current_role == 'tool' %}",
-        "            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}",
+        *tool_flush_lines,
         "        {%- elif ns_agg.current_role is not none %}",
         "            {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}",
         "            {%- for msg in ns_agg.current_group %}",
@@ -880,7 +1141,7 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "                    {%- set ns_msg = namespace(msg_text_parts=[]) %}",
             "                    {%- for block in msg['content'] %}",
             "                        {%- if block['type'] == 'text' %}",
-            "                            {%- set ns_msg.msg_text_parts = ns_msg.msg_text_parts + [block['text']] %}",
+            "                            {%- set ns_msg.msg_text_parts = ns_msg.msg_text_parts + ([block['text']] if block['text'] else []) %}",  # noqa: E501
             "                        {%- else %}",
             "                            {%- if ns_msg.msg_text_parts | length > 0 %}",
             "                                {%- set ns_c.text_parts = ns_c.text_parts + [ns_msg.msg_text_parts | join('')] %}",  # noqa: E501
@@ -904,7 +1165,7 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "                {%- elif msg['content'] is not none %}",
             "                    {%- for block in msg['content'] %}",
             "                        {%- if block['type'] == 'text' %}",
-            "                            {%- set ns_c.text_parts = ns_c.text_parts + [block['text']] %}",
+            "                            {%- set ns_c.text_parts = ns_c.text_parts + ([block['text']] if block['text'] else []) %}",  # noqa: E501
             "                        {%- else %}",
             "                            {%- if ns_c.text_parts | length > 0 %}",
             "                                {%- set ns_c.chunks = ns_c.chunks + [{'type': 'text', 'text': ns_c.text_parts | join('\\n\\n')}] %}",  # noqa: E501
@@ -920,7 +1181,7 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     lines.extend(
         [
             "                {%- if msg['content'] is string %}",
-            "                    {%- set ns_c.text_parts = ns_c.text_parts + [msg['content']] %}",
+            "                    {%- set ns_c.text_parts = ns_c.text_parts + ([msg['content']] if msg['content'] else []) %}",  # noqa: E501
             *list_content_lines,
             "                {%- if msg['tool_calls'] is defined and msg['tool_calls'] is not none %}",
             "                    {%- set ns_c.tool_calls = ns_c.tool_calls + msg['tool_calls'] | list %}",
@@ -941,9 +1202,18 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "            {%- else %}",
             "                {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}",  # noqa: E501
             "            {%- endif %}",
-            "        {%- endif %}",
+            *pending_calls_lines,
         ]
     )
+    if TokenizerVersion.v7 <= config.version < TokenizerVersion.v13:
+        lines.extend(
+            [
+                "            {%- if ns_agg.current_role == 'user' %}",
+                "                {%- set ns_agg.max_idx_user = ns_agg.max_idx_user + 1 %}",
+                "            {%- endif %}",
+            ]
+        )
+    lines.append("        {%- endif %}")
     return lines
 
 
@@ -959,7 +1229,7 @@ def _generate_system_message_handling(config: TemplateConfig) -> str:
     Returns:
         The system message handling section for the message loop, or empty string for pre-v7.
     """
-    if not config.uses_system_prompt_tokens:
+    if config.version < TokenizerVersion.v7:
         return ""
 
     lines = [
@@ -968,14 +1238,17 @@ def _generate_system_message_handling(config: TemplateConfig) -> str:
         "    {%- elif message['role'] == 'system' %}",
     ]
 
-    if config.spm_system_prompt_has_space:
-        lines.append("        {{- '" + _BEGIN_SYSTEM + " ' -}}")
+    if config.spm and config.version >= TokenizerVersion.v7:
+        # SentencePiece encodes empty text to no tokens, so there is no space before empty content.
+        lines.append("        {{- '" + _BEGIN_SYSTEM + "' ~ (' ' if message['content'] else '') -}}")
     else:
         lines.append("        {{- '" + _BEGIN_SYSTEM + "' -}}")
 
-    if config.system_supports_thinking:
+    system_supports_thinking = config.any_thinking_support and config.version < TokenizerVersion.v15
+    system_supports_audio = config.audio_support and config.version >= TokenizerVersion.v15
+    if system_supports_thinking:
         sys_types_desc = "text and thinking"
-    elif config.system_supports_audio:
+    elif system_supports_audio:
         sys_types_desc = "text and audio"
     else:
         sys_types_desc = "text"
@@ -985,9 +1258,9 @@ def _generate_system_message_handling(config: TemplateConfig) -> str:
         content_expr="message['content']",
         context_name="system message contents",
         supported_types_desc=sys_types_desc,
-        support_thinking=config.system_supports_thinking,
+        support_thinking=system_supports_thinking,
         support_images=False,
-        support_audio=config.system_supports_audio,
+        support_audio=system_supports_audio,
         initial_prev_img="false",
     )
     lines.append("        {{- " + rc + " -}}")
@@ -998,23 +1271,24 @@ def _generate_system_message_handling(config: TemplateConfig) -> str:
 
 
 def _generate_alternation_check(config: TemplateConfig) -> str:
-    r"""Generate message ordering validation using a role transition table.
+    r"""Generate post-aggregation message ordering validation for pre-v7 templates.
 
     Validates that message roles follow a valid ordering, matching the rules
     from `mistral_common.protocol.instruct.validator._validate_message_order`.
 
-    The transition table defines which roles can follow each previous role:
+    Pre-v7 templates drop system messages and may prepend an empty user message
+    after aggregation, so ordering validation runs after that step (only `user`,
+    `assistant`, and `tool` roles remain in `loop_messages`):
 
-    - After `system`: `user`, `assistant`, `system`
-    - After `user`: `assistant`, `system`, `user`
+    - After `user`: `assistant`, `user`
     - After `assistant`: `assistant`, `user`, `tool`
     - After `tool`: `assistant`, `tool`, `user`
 
-    For pre-v7 templates, system messages are extracted before this check,
-    so only `user`, `assistant`, and `tool` roles are seen.
+    For v7+, message ordering is validated inline inside
+    `_generate_message_aggregation`.
 
     Args:
-        config: The template configuration.
+        config: The template configuration (must be pre-v7).
 
     Returns:
         The message ordering validation section of the chat template.
@@ -1025,31 +1299,22 @@ def _generate_alternation_check(config: TemplateConfig) -> str:
     ]
 
     ns_vars: list[str] = []
-    if config.tracks_max_idx_user:
+    if config.version >= TokenizerVersion.v2:
         ns_vars.append("max_idx_user=-1")
-    if config.uses_spm_space_tracking:
-        ns_vars.append("add_space=false")
-    if config.uses_v2_spm_tool_format:
+    if config.spm and config.version >= TokenizerVersion.v2:
+        # SentencePiece prefixes assistant content with a space, also when the conversation starts with it.
+        ns_vars.append("add_space=true")
+    if config.version == TokenizerVersion.v2 and config.spm:
         ns_vars.append("prev_tool=false")
-    if config.tools_at_beginning:
-        emitted_var = (
-            "available_tools_and_settings_emitted" if config.supports_model_settings else "available_tools_emitted"
-        )
-        ns_vars.append(f"{emitted_var}=false")
 
     lines.append("{%- set ns = namespace(" + ", ".join(ns_vars) + ") %}")
 
-    # First-message constraint
-    if config.uses_system_prompt_tokens:
-        # v7+: system messages remain in loop_messages, so first message can be user or system
-        first_msg_cond = "{%- if loop_messages | length > 0 and loop_messages[0]['role'] not in ['user', 'system'] %}"
-        first_msg_err = "    {{- raise_exception('Conversation must start with a user or system message, got ' ~ loop_messages[0]['role'] ~ '.') }}"  # noqa: E501
-    else:
-        # pre-v7: system messages are extracted, so first message must be user
-        first_msg_cond = "{%- if loop_messages | length > 0 and loop_messages[0]['role'] != 'user' %}"
-        first_msg_err = "    {{- raise_exception('Conversation must start with a user message, got ' ~ loop_messages[0]['role'] ~ '.') }}"  # noqa: E501
-    lines.append(first_msg_cond)
-    lines.append(first_msg_err)
+    # First-message constraint: system messages are extracted and a leading assistant message
+    # gets an empty user message first, so first message must be user.
+    lines.append("{%- if loop_messages | length > 0 and loop_messages[0]['role'] != 'user' %}")
+    lines.append(
+        "    {{- raise_exception('Conversation must start with a user message, got ' ~ loop_messages[0]['role'] ~ '.') }}"  # noqa: E501
+    )
     lines.append("{%- endif %}")
 
     # Transition table validation
@@ -1060,19 +1325,8 @@ def _generate_alternation_check(config: TemplateConfig) -> str:
 
     transition_error = "                {{- raise_exception('Unexpected role \\'' ~ current_role ~ '\\' after role \\'' ~ ns_order.previous_role ~ '\\'') }}"  # noqa: E501
 
-    if config.uses_system_prompt_tokens:
-        # v7+: full transition table including system
-        lines.append("        {%- if ns_order.previous_role == 'system' %}")
-        lines.append("            {%- if current_role not in ['user', 'assistant', 'system'] %}")
-        lines.append(transition_error)
-        lines.append("            {%- endif %}")
-        lines.append("        {%- elif ns_order.previous_role == 'user' %}")
-        lines.append("            {%- if current_role not in ['assistant', 'system', 'user'] %}")
-    else:
-        # pre-v7: no system in loop_messages
-        lines.append("        {%- if ns_order.previous_role == 'user' %}")
-        lines.append("            {%- if current_role not in ['assistant', 'user'] %}")
-
+    lines.append("        {%- if ns_order.previous_role == 'user' %}")
+    lines.append("            {%- if current_role not in ['assistant', 'user'] %}")
     lines.append(transition_error)
     lines.append("            {%- endif %}")
     lines.append("        {%- elif ns_order.previous_role == 'assistant' %}")
@@ -1087,7 +1341,7 @@ def _generate_alternation_check(config: TemplateConfig) -> str:
     lines.append("    {%- endif %}")
 
     # Track max_idx_user in the same loop
-    if config.tracks_max_idx_user:
+    if config.version >= TokenizerVersion.v2:
         lines.append("    {%- if message.role == 'user' %}")
         lines.append("        {%- set ns.max_idx_user = ns.max_idx_user + 1 %}")
         lines.append("    {%- endif %}")
@@ -1122,24 +1376,26 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
     lines.append("    {%- if message['role'] == 'user' %}")
 
     # Tools and model settings placement
-    if config.tracks_max_idx_user:
+    if config.version >= TokenizerVersion.v2 and config.version < TokenizerVersion.v13:
         # Pre-v13: emit before the last user message
         lines.append("        {%- if (ns.index == ns.max_idx_user) and has_tools %}")
         lines.append("            {{- available_tools }}")
         lines.append("        {%- endif %}")
-    elif config.tools_at_beginning:
+    elif config.version >= TokenizerVersion.v13:
         # v13+: emit tools and settings before the first user message
         emitted_var = (
-            "available_tools_and_settings_emitted" if config.supports_model_settings else "available_tools_emitted"
+            "available_tools_and_settings_emitted"
+            if config.version.supports_model_settings
+            else "available_tools_emitted"
         )
         lines.append(f"        {{%- if not ns.{emitted_var} %}}")
         lines.append("            {{- available_tools }}")
-        if config.supports_model_settings:
+        if config.version.supports_model_settings:
             lines.append("            {{- model_settings }}")
         lines.append(f"            {{%- set ns.{emitted_var} = true %}}")
         lines.append("        {%- endif %}")
 
-    if config.spm and not config.uses_spm_prev_img_tracking:
+    if config.spm and not config.image_support:
         inst_open = _BEGIN_INST + " "
         inst_close = _END_INST
     else:
@@ -1153,52 +1409,32 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
     else:
         user_types_desc = "text"
 
-    if config.uses_system_prompt_tokens:
+    if config.version >= TokenizerVersion.v7:
         # =================================================================
         # v7+ path: self-contained, no tag/render_content duplication
         # =================================================================
-        needs_content_prep = config.image_support or (
-            config.version >= TokenizerVersion.v13 and not config.audio_support
+        needs_content_prep = (
+            config.version >= TokenizerVersion.v13 and not config.image_support and not config.audio_support
         )
 
         if needs_content_prep:
-            # --- Content preparation: sort/reorder list content ---
+            # --- Content preparation: v13+ non-multimodal sort blocks by type ---
             lines.append("        {%- if message['content'] is not string and message['content'] %}")
-
-            if config.image_support:
-                lines.append(
-                    "            {#- When content has exactly one image and one text block, put image first. #}"
-                )
-                lines.append(
-                    "            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}"  # noqa: E501
-                )
-                lines.append("                {%- set blocks = [message['content'][1], message['content'][0]] %}")
-                lines.append("            {%- else %}")
-                lines.append("                {%- set blocks = message['content'] %}")
-                lines.append("            {%- endif %}")
-                lines.append("            {%- set user_content = blocks %}")
-            else:
-                # v13+ non-audio: sort blocks by type
-                lines.append("            {%- set user_content = message['content'] | sort(attribute='type') %}")
-
-            if config.uses_spm_prev_img_tracking:
-                # SPM + prev_img: list content gets [INST] without space
-                lines.append("            {%- set inst_tag = '" + _BEGIN_INST + "' %}")
-
+            lines.append("            {%- set user_content = message['content'] | sort(attribute='type') %}")
             lines.append("        {%- else %}")
             lines.append("            {%- set user_content = message['content'] %}")
-
-            if config.uses_spm_prev_img_tracking:
-                # SPM + prev_img: string content gets [INST] with space
-                lines.append("            {%- set inst_tag = '" + _BEGIN_INST + " ' %}")
-
             lines.append("        {%- endif %}")
 
         # --- Emit [INST] tag ---
-        if config.uses_spm_prev_img_tracking:
-            lines.append("        {{- inst_tag -}}")
+        if config.spm and config.image_support:
+            # SPM + prev_img: string content gets [INST] with a space (unless empty); list content gets [INST]
+            lines.append(
+                "        {{- '"
+                + _BEGIN_INST
+                + "' ~ (' ' if message['content'] is string and message['content'] else '') -}}"  # noqa: E501
+            )
         elif config.spm:
-            lines.append("        {{- '" + _BEGIN_INST + " ' -}}")
+            lines.append("        {{- '" + _BEGIN_INST + "' ~ (' ' if message['content'] else '') -}}")
         else:
             lines.append("        {{- '" + _BEGIN_INST + "' -}}")
 
@@ -1224,13 +1460,13 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
         # Pre-v7 paths: uses_spm_prev_img_tracking (v3_image_spm) or plain
         # Keep existing structure with shared image/sorting code
         # =================================================================
-        if config.uses_spm_prev_img_tracking:
+        if config.spm and config.image_support:
             lines.append(f"        {{{{- '{inst_open}' }}}}")
             lines.append("        {%- set added_sp = false %}")
             lines.append("        {%- if (ns.index == ns.max_idx_user) and system_message != '' %}")
             lines.append("            {%- set added_sp = true %}")
             lines.append("            {{- ' ' ~ system_message ~ '\\n\\n' }}")
-            lines.append("        {%- elif message['content'] is string %}")
+            lines.append("        {%- elif message['content'] is string and message['content'] %}")
             lines.append("            {{- ' '  }}")
             lines.append("        {%- endif %}")
             lines.append("")
@@ -1251,12 +1487,17 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
             lines.append("            {{- " + rc_str + " -}}")
             lines.append("        {%- elif message['content'] | length > 0 %}")
         else:
-            lines.append(f"        {{{{- '{inst_open}' }}}}")
-            if config.is_v1:
+            # v2+ SentencePiece encodes empty text to no tokens, so there is no space before empty content.
+            spm_space = config.spm and config.version >= TokenizerVersion.v2
+            lines.append(f"        {{{{- '{_BEGIN_INST if spm_space else inst_open}' }}}}")
+            if config.version == TokenizerVersion.v1:
                 lines.append("        {%- if loop.index0 == 0 and system_message != '' %}")
             else:
                 lines.append("        {%- if (ns.index == ns.max_idx_user) and system_message != '' %}")
-            lines.append("            {{- system_message ~ '\\n\\n' }}")
+            lines.append("            {{- " + ("' ' ~ " if spm_space else "") + "system_message ~ '\\n\\n' }}")
+            if spm_space:
+                lines.append("        {%- elif message['content'] %}")
+                lines.append("            {{- ' ' }}")
             lines.append("        {%- endif %}")
             lines.append("        {%- if message['content'] is string %}")
             # Pre-v7 plain string branch (call site 2 for non-SPM): simple text-only
@@ -1272,23 +1513,10 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
             lines.append("            {{- " + rc_str + " -}}")
             lines.append("        {%- elif message['content'] | length > 0 %}")
 
-        # Shared: image sorting + render_content for list case (pre-v7 only, call site 3)
-        if config.image_support:
-            lines.append("            {#- When content has exactly one image and one text block, put image first. #}")
-            lines.append(
-                "            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}"  # noqa: E501
-            )
-            lines.append("                {%- set blocks = [message['content'][1], message['content'][0]] %}")
-            lines.append("            {%- else %}")
-            lines.append("                {%- set blocks = message['content'] %}")
-            lines.append("            {%- endif %}")
-            block_var = "blocks"
-        else:
-            block_var = "message['content']"
-
+        # Shared: render_content for list case (pre-v7 only, call site 3)
         rc_list = _render_content_call(
             config=config,
-            content_expr=block_var,
+            content_expr="message['content']",
             context_name="user message content",
             supported_types_desc=user_types_desc,
             support_thinking=False,
@@ -1306,7 +1534,7 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
         lines.append("        {%- endif %}")
         lines.append(f"        {{{{- '{inst_close}' }}}}")
 
-    if config.uses_spm_space_tracking:
+    if config.spm and config.version >= TokenizerVersion.v2:
         lines.append("        {%- if loop.index < loop.length %}")
         lines.append("            {%- set ns.add_space=true %}")
         lines.append("        {%- endif %}")
@@ -1335,8 +1563,10 @@ def _generate_assistant_message_handling(config: TemplateConfig) -> str:
     lines.append("")
     lines.append(f"    {comment}")
     lines.append("    {%- elif message['role'] == 'assistant' %}")
+    if config.use_generation_blocks:
+        lines.append(_GENERATION_START)
 
-    if config.forbids_assistant_content_with_tools:
+    if config.version in [TokenizerVersion.v2, TokenizerVersion.v3]:
         lines.append(
             "        {%- if message['content'] is not none and message['content'] | length > 0 and message['tool_calls'] is defined and message['tool_calls'] is not none and message['tool_calls']|length > 0 %}"  # noqa: E501
         )
@@ -1344,7 +1574,7 @@ def _generate_assistant_message_handling(config: TemplateConfig) -> str:
         lines.append("        {%- endif %}")
         lines.append("")
 
-    if config.validates_assistant_non_empty:
+    if config.version >= TokenizerVersion.v7 or (config.version >= TokenizerVersion.v3 and not config.spm):
         lines.append(
             "        {%- if (message['content'] is none or message['content'] == '' or message['content']|length == 0) and (message['tool_calls'] is not defined or message['tool_calls'] is none or message['tool_calls']|length == 0) %}"  # noqa: E501
         )
@@ -1372,7 +1602,7 @@ def _generate_assistant_message_handling(config: TemplateConfig) -> str:
 
     lines.append("        {%- if message['content'] %}")
 
-    if config.uses_spm_space_tracking:
+    if config.spm and config.version >= TokenizerVersion.v2:
         lines.append("            {%- if ns.add_space %}")
         lines.append("                {{- ' ' }}")
         lines.append("                {%- set ns.add_space=false %}")
@@ -1380,10 +1610,10 @@ def _generate_assistant_message_handling(config: TemplateConfig) -> str:
 
     lines.append("            {{- " + rc + " -}}")
 
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         lines.append("            {{- " + config.eos_expr + " }}")
 
-    if config.uses_v2_v3spm_tool_branch:
+    if config.version == TokenizerVersion.v2 or (config.spm and config.version == TokenizerVersion.v3):
         lines.append(_generate_tool_calls_elif_v2_v3(config))
         lines.append("        {%- else %}")
         lines.append(
@@ -1393,15 +1623,19 @@ def _generate_assistant_message_handling(config: TemplateConfig) -> str:
     else:
         lines.append("        {%- endif %}")
 
-    if config.has_tools and not config.uses_v2_v3spm_tool_branch:
+    if config.version >= TokenizerVersion.v2 and not (
+        config.version == TokenizerVersion.v2 or (config.spm and config.version == TokenizerVersion.v3)
+    ):
         lines.append("")
         lines.append(_generate_tool_calls_block(config))
 
-    if not config.uses_v2_tool_format:
+    if config.version != TokenizerVersion.v2:
         lines.append("")
         lines.append("        {{- " + config.eos_expr + " }}")
+    if config.use_generation_blocks:
+        lines.append(_GENERATION_END)
 
-    if config.uses_spm_space_tracking:
+    if config.spm and config.version >= TokenizerVersion.v2:
         lines.append("        {%- set ns.prev_tool=false %}")
 
     return "\n".join(lines)
@@ -1418,7 +1652,7 @@ def _generate_tool_calls_elif_v2_v3(config: TemplateConfig) -> str:
     """
     lines = []
 
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         lines.append(
             "        {%- elif message['tool_calls'] is defined and message['tool_calls'] is not none and message['tool_calls']|length > 0 and ns.index > ns.max_idx_user %}"  # noqa: E501
         )
@@ -1438,7 +1672,7 @@ def _generate_tool_calls_elif_v2_v3(config: TemplateConfig) -> str:
     lines.append("                {%- set name = tool['function']['name'] %}")
     lines.append("                {%- set arguments = tool['function']['arguments'] %}")
 
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         # v2: no ID in tool calls
         lines.extend(_emit_argument_normalization("                "))
         lines.append("                {{- '{\"name\": \"' ~ name ~ '\", \"arguments\": ' ~ arguments ~ '}' }}")
@@ -1456,10 +1690,10 @@ def _generate_tool_calls_elif_v2_v3(config: TemplateConfig) -> str:
     lines.append("            {%- endfor %}")
     lines.append("            {{- ']' }}")
     # v2 has EOS inside the elif, v3_spm has EOS after the endif
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         lines.append("            {{- " + config.eos_expr + " }}")
 
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         # v2: additional elif for tool calls during user messages (ignored)
         lines.append(
             "        {%- elif message['tool_calls'] is defined and message['tool_calls'] is not none and message['tool_calls']|length > 0 and ns.index <= ns.max_idx_user %}"  # noqa: E501
@@ -1482,12 +1716,12 @@ def _generate_tool_calls_block(config: TemplateConfig) -> str:
         "        {%- if message['tool_calls'] is defined and message['tool_calls'] is not none and message['tool_calls']|length > 0 %}"  # noqa: E501
     )
 
-    if config.uses_spm_space_tracking:
+    if config.spm and config.version >= TokenizerVersion.v2:
         lines.append("            {%- if ns.add_space %}")
         lines.append("                {%- set ns.add_space=false %}")
         lines.append("            {%- endif %}")
 
-    if config.uses_v13_tool_format:
+    if config.version >= TokenizerVersion.v13:
         lines.append("            {%- for tool in message['tool_calls'] %}")
         lines.append("                {{- '" + _TOOL_CALLS + "' }}")
         lines.append("                {%- set name = tool['function']['name'] %}")
@@ -1495,7 +1729,7 @@ def _generate_tool_calls_block(config: TemplateConfig) -> str:
         lines.extend(_emit_argument_normalization("                "))
         lines.append("                {{- name ~ '" + _ARGS + "' ~ arguments }}")
         lines.append("            {%- endfor %}")
-    elif config.uses_call_id_in_tool_calls:
+    elif config.version == TokenizerVersion.v11:
         lines.append("            {%- for tool in message['tool_calls'] %}")
         lines.append("                {{- '" + _TOOL_CALLS + "' }}")
         lines.append("                {%- set name = tool['function']['name'] %}")
@@ -1537,23 +1771,23 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
     Returns:
         Jinja2 template lines for tool result message processing.
     """
-    if not config.has_tools:
+    if config.version < TokenizerVersion.v2:
         return ""
 
     lines = []
     lines.append("")
 
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         lines.append("    {#- Tool messages supports int, float or text content. #}")
         lines.append("    {%- elif message['role'] == 'tool' and ns.index > ns.max_idx_user %}")
     else:
-        if config.tool_supports_multimodal:
+        if config.version >= TokenizerVersion.v15:
             lines.append("    {#- Tool messages (multimodal). #}")
         else:
             lines.append("    {#- Tool messages only supports text content. #}")
         lines.append("    {%- elif message['role'] == 'tool' %}")
 
-    if config.uses_spm_space_tracking:
+    if config.spm and config.version >= TokenizerVersion.v2:
         lines.append("        {%- if ns.add_space %}")
         lines.append("            {%- if not ns.prev_tool %}")
         lines.append("                {{- ' '}}")
@@ -1561,7 +1795,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
         lines.append("            {%- set ns.add_space=false %}")
         lines.append("        {%- endif %}")
 
-    if config.uses_v2_tool_format:
+    if config.version == TokenizerVersion.v2:
         lines.append("        {%- if loop.index0 > 0 and loop_messages[loop.index0 - 1]['role'] == 'tool' %}")
         lines.append(
             "            {{- raise_exception('Tokenizer v2 does not support multiple tool results for one assistant turn.') }}"  # noqa: E501
@@ -1583,7 +1817,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
             lines.append(
                 "        {{- '" + _BEGIN_TOOL_RESULTS + "[' ~ (tool_message|tojson) ~ ']" + _END_TOOL_RESULTS + "' }}"
             )  # noqa: E501
-    elif config.uses_json_tool_results:
+    elif config.version == TokenizerVersion.v3 and config.spm:
         lines.extend(_emit_int_float_parsing("        "))
         lines.append("        ")
         lines.extend(_emit_call_id_resolution("        "))
@@ -1593,7 +1827,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
         lines.append(
             "        {{- '" + _BEGIN_TOOL_RESULTS + " ' ~ (tool_message|tojson) ~ '" + _END_TOOL_RESULTS + "' }}"
         )  # noqa: E501
-    elif config.uses_tool_content_format:
+    elif config.version >= TokenizerVersion.v7 and config.version < TokenizerVersion.v13:
         lines.extend(_emit_call_id_resolution("        "))
         if config.spm:
             lines.append(
@@ -1615,8 +1849,8 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 + _END_TOOL_RESULTS
                 + "' }}"  # noqa: E501
             )
-    elif config.uses_simple_tool_results:
-        if config.tool_supports_multimodal:
+    elif config.version >= TokenizerVersion.v13:
+        if config.version >= TokenizerVersion.v15:
             tool_desc_parts: list[str] = ["text"]
             if config.image_support:
                 tool_desc_parts.append("image")
@@ -1653,7 +1887,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
         )  # noqa: E501
 
     # SPM tracking
-    if config.uses_spm_space_tracking:
+    if config.spm and config.version >= TokenizerVersion.v2:
         lines.append("        {%- set ns.prev_tool=true %}")
         lines.append("        {%- set ns.add_space=true %}")
 
@@ -1673,12 +1907,12 @@ def _generate_else_role_block(config: TemplateConfig) -> str:
     lines.append("")
     lines.append("    {#- Raise exception for unsupported roles. #}")
 
-    if config.uses_system_prompt_tokens:
+    if config.version >= TokenizerVersion.v7:
         # v7+: system messages are handled in the loop, so 'system' is a valid role.
         # v7+ always has tools (has_tools is True for v2+), but we keep the branch
         # for clarity in case the property semantics change.
         lines.append("    {%- else %}")
-        if config.has_tools:
+        if config.version >= TokenizerVersion.v2:
             lines.append(
                 "        {{- raise_exception('Only user, assistant, system and tool roles are supported, got ' ~ message['role'] ~ '.') }}"  # noqa: E501
             )
@@ -1688,8 +1922,8 @@ def _generate_else_role_block(config: TemplateConfig) -> str:
             )
     else:
         # pre-v7: system messages are already filtered out
-        if config.has_tools:
-            if config.uses_v2_v3spm_tool_branch:
+        if config.version >= TokenizerVersion.v2:
+            if config.version == TokenizerVersion.v2 or (config.spm and config.version == TokenizerVersion.v3):
                 lines.append("    {%- elif message['role'] != 'tool' or ns.index > ns.max_idx_user %}")
             else:
                 lines.append("    {%- else %}")
@@ -1718,11 +1952,29 @@ def _generate_message_loop(config: TemplateConfig) -> str:
     """
     lines = []
 
-    if config.tracks_max_idx_user:
-        lines.append("")
-        lines.append("{%- set ns.index = 0 %}")
+    if config.version >= TokenizerVersion.v7:
+        ns_vars: list[str] = []
+        if config.version < TokenizerVersion.v13:
+            ns_vars.append("max_idx_user=ns_agg.max_idx_user")
+            ns_vars.append("index=0")
+        if config.spm:
+            # SentencePiece prefixes assistant content with a space, also when the conversation starts with it.
+            ns_vars.append("add_space=true")
+        if config.version >= TokenizerVersion.v13:
+            emitted_var = (
+                "available_tools_and_settings_emitted"
+                if config.version.supports_model_settings
+                else "available_tools_emitted"
+            )
+            ns_vars.append(f"{emitted_var}=false")
+        lines.append("{#- Handle conversation messages. #}")
+        lines.append("{%- set ns = namespace(" + ", ".join(ns_vars) + ") %}")
+    else:
+        if config.version >= TokenizerVersion.v2:
+            lines.append("")
+            lines.append("{%- set ns.index = 0 %}")
+        lines.append("{#- Handle conversation messages. #}")
 
-    lines.append("{#- Handle conversation messages. #}")
     lines.append("{%- for message in loop_messages %}")
 
     lines.append(_generate_user_message_handling(config))
@@ -1732,7 +1984,7 @@ def _generate_message_loop(config: TemplateConfig) -> str:
     lines.append(_generate_else_role_block(config))
 
     # Index tracking for v3/v7 style
-    if config.tracks_max_idx_user:
+    if config.version >= TokenizerVersion.v2 and config.version < TokenizerVersion.v13:
         lines.append("    {%- if message['role'] == 'user' %}")
         lines.append("        {%- set ns.index = ns.index + 1 %}")
         lines.append("    {%- endif %}")
@@ -1811,12 +2063,15 @@ def _generate_v1_template(config: TemplateConfig) -> str:
     lines.append("        {%- endif %}")
     lines.append("        {{- ' " + _END_INST + "' }}")
     if config.spm:
-        lines.append("        {%- if loop.index < loop.length %}")
+        # SentencePiece prefixes the assistant content with a space. A following user message has its own.
+        lines.append("        {%- if loop.index < loop.length and loop_messages[loop.index]['role'] == 'assistant' %}")
         lines.append('            {{- " " }}')
         lines.append("        {%- endif %}")
     lines.append("")
     lines.append("    {#- Assistant messages supports text content or text chunks. #}")
     lines.append("    {%- elif message['role'] == 'assistant' %}")
+    if config.use_generation_blocks:
+        lines.append(_GENERATION_START)
     lines.append("        {%- if message['content'] is string and message['content'] != '' %}")
     lines.append("            {{- message['content'] }}")
     lines.append("        {%- elif message['content'] | length > 0 %}")
@@ -1834,6 +2089,8 @@ def _generate_v1_template(config: TemplateConfig) -> str:
     lines.append("            {{- raise_exception('Assistant message content must be non-empty.') }}")
     lines.append("        {%- endif %}")
     lines.append("        {{- " + config.eos_expr + "}}")
+    if config.use_generation_blocks:
+        lines.append(_GENERATION_END)
     lines.append("")
     lines.append("")
     lines.append("    {#- Raise exception for unsupported roles. #}")
@@ -1862,7 +2119,7 @@ def build_chat_template(config: TemplateConfig) -> str:
         >>> "bos_token" in template
         True
     """
-    if config.is_v1:
+    if config.version == TokenizerVersion.v1:
         return _generate_v1_template(config)
 
     parts = []
@@ -1875,7 +2132,8 @@ def build_chat_template(config: TemplateConfig) -> str:
         parts.append(macros)
 
     parts.append(_generate_message_aggregation(config))
-    parts.append(_generate_alternation_check(config))
+    if config.version < TokenizerVersion.v7:
+        parts.append(_generate_alternation_check(config))
     parts.append("")
     parts.append(_generate_message_loop(config))
     parts.append("")

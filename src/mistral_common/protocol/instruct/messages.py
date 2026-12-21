@@ -1,13 +1,11 @@
-import warnings
 from collections.abc import Sequence
-from enum import Enum
-from typing import Any, ClassVar, Literal, TypeVar
+from enum import StrEnum, auto
+from typing import Annotated, Any, ClassVar, Literal, TypeAlias, TypeGuard, TypeVar
 
 from pydantic import Field, model_validator
-from typing_extensions import Annotated, TypeAlias, TypeGuard
 
 from mistral_common.base import MistralBase
-from mistral_common.exceptions import InvalidAssistantMessageException
+from mistral_common.exceptions import InvalidAssistantMessageException, InvalidRequestException
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURLChunk,
@@ -21,12 +19,6 @@ from mistral_common.protocol.instruct.chunk import (
 )
 from mistral_common.protocol.instruct.tool_calls import ToolCall
 
-warnings.filterwarnings(
-    action="once",
-    category=FutureWarning,
-    message=r".*`convert_thinking_format` defaults to 'thinking_chunks'.*",
-)
-
 
 def _are_think_chunks(chunks: Sequence[ContentChunk]) -> TypeGuard[list[ThinkChunk]]:
     r"""Narrow a chunk list to ThinkChunk list."""
@@ -38,7 +30,7 @@ def _are_text_chunks(chunks: Sequence[ContentChunk]) -> TypeGuard[list[TextChunk
     return all(isinstance(c, TextChunk) for c in chunks)
 
 
-class ReasoningFieldFormat(str, Enum):
+class ReasoningFieldFormat(StrEnum):
     r"""Format options for serializing thinking content in `AssistantMessage.to_openai()`.
 
     Controls how leading ThinkChunk content is represented in the OpenAI output.
@@ -52,12 +44,12 @@ class ReasoningFieldFormat(str, Enum):
             Similar to reasoning but with a different field name.
     """
 
-    thinking_chunks = "thinking_chunks"
-    reasoning = "reasoning"
-    reasoning_content = "reasoning_content"
+    thinking_chunks = auto()
+    reasoning = auto()
+    reasoning_content = auto()
 
 
-class Roles(str, Enum):
+class Roles(StrEnum):
     r"""Enum of valid message roles in a conversation.
 
     Attributes:
@@ -70,10 +62,10 @@ class Roles(str, Enum):
         >>> role = Roles.user
     """
 
-    system = "system"
-    user = "user"
-    assistant = "assistant"
-    tool = "tool"
+    system = auto()
+    user = auto()
+    assistant = auto()
+    tool = auto()
 
 
 class BaseMessage(MistralBase):
@@ -231,7 +223,12 @@ class UserMessage(BaseMessage):
 
         Returns:
             UserMessage instance with content deserialized from OpenAI format.
+
+        Raises:
+            InvalidRequestException: If the "content" key is missing.
         """
+        if "content" not in openai_message:
+            raise InvalidRequestException("content must be provided for user messages.")
         return cls.model_validate(
             {"role": openai_message["role"], "content": cls._content_from_openai(openai_message["content"])}
         )
@@ -274,7 +271,12 @@ class SystemMessage(BaseMessage):
 
         Returns:
             SystemMessage instance with content deserialized from OpenAI format.
+
+        Raises:
+            InvalidRequestException: If the "content" key is missing.
         """
+        if "content" not in openai_message:
+            raise InvalidRequestException("content must be provided for system messages.")
         return cls.model_validate(
             {"role": openai_message["role"], "content": cls._content_from_openai(openai_message["content"])}
         )
@@ -314,10 +316,13 @@ class AssistantMessage(BaseMessage):
 
         Handles conversion of thinking chunks to various OpenAI-compatible formats.
 
+        Note:
+            Interleaved thinking (a ThinkChunk after other content) is not supported:
+            only leading ThinkChunks can be converted, whatever the `reasoning_field_format`.
+
         Args:
             reasoning_field_format: Format for serializing thinking content:
-                - `None`: Defaults to `thinking_chunks` but emits FutureWarning if
-                  content contains ThinkChunk (will change to reasoning in 1.13.0)
+                - `None`: Same as `reasoning`
                 - `thinking_chunks`: Keep thinking as inline chunks
                 - reasoning: Use flat "reasoning" field (vLLM convention)
                 - `reasoning_content`: Use flat `reasoning_content` field (SGLang)
@@ -327,11 +332,17 @@ class AssistantMessage(BaseMessage):
 
         Raises:
             InvalidAssistantMessageException: If ThinkChunks are not leading (must
-                appear before any other content chunks).
+                appear before any other content chunks), or if any ThinkChunk has
+                ``closed=False`` when using flat ``reasoning``/``reasoning_content``
+                formats (use ``reasoning_field_format="thinking_chunks"`` instead).
             RuntimeError: If content chunks are not all ThinkChunk or TextChunk
                 when using `reasoning`/`reasoning_content` formats.
             ValueError: If `reasoning_field_format` is not supported.
         """
+        if reasoning_field_format is not None:
+            # Validate and normalize plain strings to enum members up front.
+            reasoning_field_format = ReasoningFieldFormat(reasoning_field_format)
+
         out_dict: dict[str, Any] = {
             "role": self.role,
         }
@@ -350,25 +361,27 @@ class AssistantMessage(BaseMessage):
             if isinstance(chunk, ThinkChunk):
                 if (i - last_think_idx) > 1:
                     raise InvalidAssistantMessageException(
-                        "ThinkChunks must be leading: all ThinkChunks must appear before any other content chunk."
+                        "to_openai does not support interleaved thinking: "
+                        "all ThinkChunks must appear before any other content chunk."
                     )
                 last_think_idx = i
 
-        if reasoning_field_format is None and last_think_idx >= 0:
-            warnings.warn(
-                "`convert_thinking_format` defaults to 'thinking_chunks' but will change to 'reasoning' "
-                "in 1.13.0. Pass `reasoning_field_format` explicitly to silence this warning.",
-                FutureWarning,
-                stacklevel=2,
-            )
+        if reasoning_field_format is None:
+            reasoning_field_format = ReasoningFieldFormat.reasoning
 
         match reasoning_field_format:
-            case None | ReasoningFieldFormat.thinking_chunks:
+            case ReasoningFieldFormat.thinking_chunks:
                 out_dict["content"] = self._content_to_openai(self.content)
             case ReasoningFieldFormat.reasoning | ReasoningFieldFormat.reasoning_content:
                 think_chunks, content_chunks = self.content[: last_think_idx + 1], self.content[last_think_idx + 1 :]
                 if not _are_think_chunks(think_chunks) or not _are_text_chunks(content_chunks):
                     raise RuntimeError("Impossible, only think or content chunks should have been present.")
+                if any(not tc.closed for tc in think_chunks):
+                    raise InvalidAssistantMessageException(
+                        f"to_openai with reasoning_field_format={reasoning_field_format.value!r} "
+                        "does not support open ThinkChunks (closed=False). "
+                        "Use reasoning_field_format='thinking_chunks' to preserve the closed flag."
+                    )
                 if len(think_chunks) > 0:
                     out_dict[reasoning_field_format.value] = "\n".join(tc.thinking for tc in think_chunks)
 
@@ -386,7 +399,8 @@ class AssistantMessage(BaseMessage):
         r"""Create an AssistantMessage from OpenAI format.
 
         Handles conversion of OpenAI's `reasoning`/`reasoning_content` fields to
-        Mistral's ThinkChunk format.
+        Mistral's ThinkChunk format. An empty `reasoning`/`reasoning_content` is
+        treated as absent, as in the generated chat templates.
 
         Args:
             openai_message: Dictionary matching OpenAI's assistant message schema.
@@ -427,7 +441,7 @@ class AssistantMessage(BaseMessage):
                     raise ValueError("`reasoning_content` and `reasoning` should be equal.")
                 openai_thinking = reasoning
 
-        if openai_thinking is not None:
+        if openai_thinking:
             has_thinking_chunks = isinstance(content, list) and any(isinstance(chunk, ThinkChunk) for chunk in content)
             if has_thinking_chunks:
                 raise InvalidAssistantMessageException(
@@ -512,9 +526,10 @@ class ToolMessage(BaseMessage):
             Dictionary with "role" set to "tool", `tool_call_id`, and "content".
 
         Raises:
-            AssertionError: If `tool_call_id` is `None` (required for tool messages).
+            InvalidRequestException: If `tool_call_id` is `None` (required for tool messages).
         """
-        assert self.tool_call_id is not None, "tool_call_id must be provided for tool messages."
+        if self.tool_call_id is None:
+            raise InvalidRequestException("tool_call_id must be provided for tool messages.")
         return {
             "role": self.role,
             "tool_call_id": self.tool_call_id,
@@ -531,7 +546,14 @@ class ToolMessage(BaseMessage):
 
         Returns:
             ToolMessage instance with content and `tool_call_id` parsed from OpenAI format.
+
+        Raises:
+            InvalidRequestException: If the `tool_call_id` or "content" key is missing.
         """
+        if "tool_call_id" not in openai_message:
+            raise InvalidRequestException("tool_call_id must be provided for tool messages.")
+        if "content" not in openai_message:
+            raise InvalidRequestException("content must be provided for tool messages.")
         content = cls._content_from_openai(openai_message["content"])
         tool_message = cls.model_validate(
             {

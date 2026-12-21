@@ -1,30 +1,24 @@
 import base64
 import io
-import re
-from enum import Enum
+from collections.abc import Mapping
+from enum import StrEnum, auto
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
-from typing_extensions import Annotated
 
 from mistral_common.base import MistralBase
 from mistral_common.deprecation import warn_once
+from mistral_common.exceptions import InvalidRequestException
 from mistral_common.image import SerializableImage
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
 
 if is_soundfile_installed():
     import soundfile as sf
 if TYPE_CHECKING:
     from mistral_common.tokens.tokenizers.audio import Audio
-
-
-def _strip_audio_data_url_prefix(data: str) -> str:
-    r"""Remove the optional base64 audio data URL prefix."""
-    if re.match(r"^data:audio/\w+;base64,", data):
-        return data.split(",", 1)[1]
-    return data
 
 
 def _detect_audio_format(data: str | bytes) -> str:
@@ -39,12 +33,17 @@ def _detect_audio_format(data: str | bytes) -> str:
         The detected audio format as a lowercase string (e.g. "wav", "mp3").
 
     Raises:
-        ValueError: If the audio format cannot be detected.
+        ValueError: If the input is a malformed data URL, is not valid base64,
+            or the audio format cannot be detected.
     """
     assert_soundfile_installed()
 
     if isinstance(data, str):
-        audio_bytes = base64.b64decode(_strip_audio_data_url_prefix(data))
+        payload = maybe_strip_base64_data_url_prefix(data)
+        try:
+            audio_bytes = base64.b64decode(payload)
+        except ValueError as e:
+            raise ValueError("base64 decoding failed. Please check the input string is a valid base64.") from e
     else:
         audio_bytes = data
 
@@ -56,7 +55,7 @@ def _detect_audio_format(data: str | bytes) -> str:
     return fmt
 
 
-class ChunkTypes(str, Enum):
+class ChunkTypes(StrEnum):
     r"""Enum of the types of content chunks that can be sent to the model.
 
     Attributes:
@@ -72,12 +71,12 @@ class ChunkTypes(str, Enum):
         >>> chunk_type = ChunkTypes.text
     """
 
-    text = "text"
-    image = "image"
-    image_url = "image_url"
-    input_audio = "input_audio"
-    audio_url = "audio_url"
-    thinking = "thinking"
+    text = auto()
+    image = auto()
+    image_url = auto()
+    input_audio = auto()
+    audio_url = auto()
+    thinking = auto()
 
 
 class BaseContentChunk(MistralBase):
@@ -175,15 +174,14 @@ class ImageChunk(BaseContentChunk):
         Raises:
             AssertionError: If the chunk type is not `image_url` or the
                 `image_url` entry is malformed.
+            ValueError: If the URL is a malformed data URL.
         """
         assert openai_chunk.get("type") == "image_url", openai_chunk
 
         image_url_dict = openai_chunk["image_url"]
         assert isinstance(image_url_dict, dict) and "url" in image_url_dict, image_url_dict
 
-        url = image_url_dict["url"]
-        if re.match(r"^data:image/\w+;base64,", url):  # Remove the prefix if it exists
-            url = url.split(",")[1]
+        url = maybe_strip_base64_data_url_prefix(image_url_dict["url"])
 
         return cls.model_validate({"image": url})
 
@@ -260,60 +258,13 @@ class ImageURLChunk(BaseContentChunk):
 
         Returns:
             An ImageURLChunk with the `image_url` parsed from the OpenAI format.
-        """
-        return cls.model_validate({"image_url": openai_chunk["image_url"]})
-
-
-class RawAudio(MistralBase):
-    r"""Audio data with an explicit format.
-
-    Deprecated: Use `str | bytes` directly. Will be removed in 1.13.0.
-
-    Attributes:
-        data: The audio data as raw bytes or a base64-encoded string.
-        format: The audio format (e.g., "wav", "mp3"). Must not be empty.
-    """
-
-    data: str | bytes
-    format: str
-
-    def model_post_init(self, __context: Any) -> None:
-        r"""Emit a one-shot deprecation warning for `RawAudio`."""
-        warn_once(
-            "RawAudio",
-            "RawAudio is deprecated. Use str | bytes directly for audio data. Will be removed in 1.13.0.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    @classmethod
-    def from_audio(cls, audio: "Audio") -> "RawAudio":
-        r"""Create a RawAudio instance from an Audio object.
-
-        Args:
-            audio: An Audio object containing audio data, format, and duration.
-
-        Returns:
-            A RawAudio instance initialized with the audio data.
-        """
-        format = audio.format
-        data = audio.to_base64(format, False)
-        return cls(data=data, format=format)
-
-    @field_validator("format")
-    def should_not_be_empty(cls, v: str) -> str:
-        r"""Reject empty format strings.
-
-        Returns:
-            The unchanged format string if non-empty.
 
         Raises:
-            ValueError: If `format` is empty or whitespace.
+            InvalidRequestException: If the `image_url` key is missing.
         """
-        if not v.strip():
-            raise ValueError("`format` should not be empty")
-
-        return v
+        if "image_url" not in openai_chunk:
+            raise InvalidRequestException("image_url must be provided for image_url chunks.")
+        return cls.model_validate({"image_url": openai_chunk["image_url"]})
 
 
 class AudioURL(MistralBase):
@@ -326,21 +277,28 @@ class AudioURL(MistralBase):
     url: str
 
 
-class AudioURLType(str, Enum):
+class AudioURLType(StrEnum):
     r"""Enum for the kinds of audio URL references.
 
     Attributes:
         url: An http(s) URL.
         base64: A base64-encoded audio string. May be prefixed with
             `data:audio/<format>;base64,`.
-        file: A local file path (e.g., /path/to/file).
+        file: A local file path without a scheme (e.g., /path/to/file). Deprecated and will be
+            removed in 2.0.0: use a file URI instead.
         file_uri: A file URI (e.g., `file:///path/to/file`).
     """
 
-    url = "url"
-    base64 = "base64"
-    file = "file"
-    file_uri = "file_uri"
+    url = auto()
+    base64 = auto()
+    file = auto()
+    file_uri = auto()
+
+
+_BARE_AUDIO_PATH_DEPRECATION = (
+    "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
+    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
+)
 
 
 class AudioURLChunk(BaseContentChunk):
@@ -351,7 +309,7 @@ class AudioURLChunk(BaseContentChunk):
 
     Attributes:
         audio_url: The audio reference. Either an AudioURL instance or a
-            plain string (URL, file path, file URI, or base64).
+            plain string (URL, file URI, base64, or a local file path, which is deprecated).
 
     Examples:
         >>> audio_url_chunk = AudioURLChunk(audio_url="https://example.com/audio.mp3")
@@ -377,12 +335,15 @@ class AudioURLChunk(BaseContentChunk):
         Note:
             URLs should be either:
             - a valid URL (http:// or https://)
-            - a valid file path (e.g. /path/to/file)
+            - a valid file path (e.g. /path/to/file); deprecated and will be removed in 2.0.0, use a file URI
             - a valid file URI (e.g. file:///path/to/file)
             - a base64 encoded audio. It is assumed to be base64 encoded if it is not a valid URL or file path.
 
         Returns:
             The detected AudioURLType for this chunk's URL.
+
+        Raises:
+            InvalidRequestException: If the URL uses an unsupported scheme.
         """
         url_scheme = urlparse(self.url).scheme
         if url_scheme in {"http", "https"}:
@@ -399,7 +360,18 @@ class AudioURLChunk(BaseContentChunk):
             exist_path = False
 
         if exist_path:
+            # Warn here so that the warning points at the caller of `get_url_type`.
+            warn_once(
+                key=_BARE_AUDIO_PATH_DEPRECATION,
+                message=_BARE_AUDIO_PATH_DEPRECATION,
+                category=FutureWarning,
+                stacklevel=3,
+            )
             return AudioURLType.file
+
+        # Reject explicit unsupported URL schemes (single-letter schemes exclude Windows drive paths like C:\...).
+        if url_scheme and len(url_scheme) > 1:
+            raise InvalidRequestException("Unsupported audio URL scheme: expected http, https, file, or data.")
 
         return AudioURLType.base64
 
@@ -413,7 +385,7 @@ class AudioURLChunk(BaseContentChunk):
     @classmethod
     def from_openai(cls, openai_chunk: dict[str, Any]) -> "AudioURLChunk":
         r"""Converts the OpenAI chunk to the Mistral format."""
-        return cls.model_validate_ignore_extra(openai_chunk)
+        return cls.model_validate(openai_chunk, extra="ignore")
 
 
 class AudioChunk(BaseContentChunk):
@@ -434,12 +406,11 @@ class AudioChunk(BaseContentChunk):
     @model_validator(mode="before")
     @classmethod
     def _flatten_audio_dict(cls, values: dict[str, Any]) -> dict[str, Any]:
-        r"""Extract audio data from a nested dict or legacy RawAudio payload.
+        r"""Extract audio data from a nested dict.
 
         Handles the OpenAI format where `input_audio` is a dict with a
-        `data` key (e.g. `{"data": "...", "format": "wav"}`) as well as
-        deprecated `RawAudio` instances, flattening them to a plain
-        `str | bytes` value.
+        `data` key (e.g. `{"data": "...", "format": "wav"}`), flattening it
+        to a plain `str | bytes` value.
 
         Returns:
             The values with a flattened `input_audio` key, or the input unchanged
@@ -448,10 +419,8 @@ class AudioChunk(BaseContentChunk):
         if not isinstance(values, dict):
             return values
         raw = values.get("input_audio")
-        if isinstance(raw, MistralBase):
-            raw = raw.model_dump()
         if isinstance(raw, dict) and "data" in raw:
-            values["input_audio"] = raw["data"]
+            return {**values, "input_audio": raw["data"]}
         return values
 
     @field_validator("input_audio")
@@ -485,7 +454,7 @@ class AudioChunk(BaseContentChunk):
         if isinstance(self.input_audio, bytes):
             content = base64.b64encode(self.input_audio).decode("utf-8")
         else:
-            content = _strip_audio_data_url_prefix(self.input_audio)
+            content = maybe_strip_base64_data_url_prefix(self.input_audio)
         fmt = _detect_audio_format(self.input_audio)
         return {
             "type": self.type,
@@ -505,7 +474,7 @@ class AudioChunk(BaseContentChunk):
         Returns:
             An AudioChunk instance initialized with the data from the OpenAI chunk.
         """
-        return cls.model_validate_ignore_extra(openai_chunk)
+        return cls.model_validate(openai_chunk, extra="ignore")
 
 
 class TextChunk(BaseContentChunk):
@@ -528,7 +497,7 @@ class TextChunk(BaseContentChunk):
     @classmethod
     def from_openai(cls, openai_chunk: dict[str, Any]) -> "TextChunk":
         r"""Converts the OpenAI chunk to the Mistral format."""
-        return cls.model_validate_ignore_extra(openai_chunk)
+        return cls.model_validate(openai_chunk, extra="ignore")
 
 
 class ThinkChunk(BaseContentChunk):
@@ -555,7 +524,7 @@ class ThinkChunk(BaseContentChunk):
     @classmethod
     def from_openai(cls, openai_chunk: dict[str, Any]) -> "ThinkChunk":
         r"""Converts the OpenAI chunk to the Mistral format."""
-        return cls.model_validate_ignore_extra(openai_chunk)
+        return cls.model_validate(openai_chunk, extra="ignore")
 
 
 ContentChunk = Annotated[
@@ -574,8 +543,11 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
         The ContentChunk instance corresponding to the OpenAI chunk type.
 
     Raises:
+        InvalidRequestException: If the chunk is not a mapping.
         ValueError: If the chunk has no "type" field or the type is unknown.
     """
+    if not isinstance(openai_content_chunks, Mapping):
+        raise InvalidRequestException(f"Content chunk must be a mapping, got {type(openai_content_chunks).__name__}.")
     content_type_str = openai_content_chunks.get("type")
 
     if content_type_str is None:
@@ -588,7 +560,9 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
     elif content_type == ChunkTypes.image_url:
         return ImageURLChunk.from_openai(openai_content_chunks)
     elif content_type == ChunkTypes.image:
-        return ImageChunk.from_openai(openai_content_chunks)
+        # {"type": "image"} is not an OpenAI content part. It is accepted only so that
+        # mistral-common's own `ImageChunk.model_dump()` output can be loaded back.
+        return ImageChunk.model_validate(openai_content_chunks, extra="ignore")
     elif content_type == ChunkTypes.input_audio:
         return AudioChunk.from_openai(openai_content_chunks)
     elif content_type == ChunkTypes.audio_url:

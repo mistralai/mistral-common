@@ -1,7 +1,5 @@
 import base64
 import io
-import math
-import os
 from typing import Annotated
 
 import requests
@@ -10,54 +8,29 @@ from pydantic import BeforeValidator, PlainSerializer, SerializationInfo
 
 from mistral_common import __version__
 from mistral_common.exceptions import ImageDecodeException
-
-_IMAGE_DOWNLOAD_TIMEOUT_ENV_KEY = "MISTRAL_COMMON_IMAGE_DOWNLOAD_TIMEOUT"
-_DEFAULT_IMAGE_DOWNLOAD_TIMEOUT_S = 10.0
-
-
-def _validate_timeout(timeout: object, *, error_message: str) -> float:
-    r"""Return a positive finite floating-point timeout."""
-    if not isinstance(timeout, float) or not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError(error_message)
-    return timeout
+from mistral_common.types import TimeoutType
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.download import DOWNLOAD_TIMEOUT_ENV_KEY, resolve_download_timeout
 
 
-def _resolve_env_image_download_timeout() -> float:
-    r"""Return the HTTP timeout used when downloading images.
-
-    Reads `MISTRAL_COMMON_IMAGE_DOWNLOAD_TIMEOUT` (seconds). Unset or empty uses 10.
-    """
-    raw = os.getenv(_IMAGE_DOWNLOAD_TIMEOUT_ENV_KEY)
-    if raw is None or raw.strip() == "":
-        return _DEFAULT_IMAGE_DOWNLOAD_TIMEOUT_S
-    error_message = (
-        f"Invalid environment variable {_IMAGE_DOWNLOAD_TIMEOUT_ENV_KEY}: expected a positive finite number of seconds."
-    )
-    try:
-        timeout = float(raw)
-    except ValueError as e:
-        raise ValueError(error_message) from e
-    return _validate_timeout(timeout, error_message=error_message)
-
-
-def download_image(url: str, timeout: float | None) -> Image.Image:
+def download_image(url: str, timeout: TimeoutType | None) -> Image.Image:
     r"""Download an image from a URL and return it as a PIL Image.
 
     Args:
         url: The URL of the image to download.
-        timeout: Seconds to wait for the server response. If None, uses the
-            `MISTRAL_COMMON_IMAGE_DOWNLOAD_TIMEOUT` environment variable.
+        timeout: Seconds to wait for the server response, converted to float.
+            If None, uses the `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` environment
+            variable.
 
     Returns:
        The downloaded image as a PIL Image object.
+
+    Raises:
+        ValueError: If `timeout` is not a positive finite number.
+        requests.exceptions.Timeout: If the download times out.
+        ImageDecodeException: If downloading or decoding the image fails.
     """
-    if timeout is None:
-        timeout = _resolve_env_image_download_timeout()
-    else:
-        timeout = _validate_timeout(
-            timeout,
-            error_message=f"timeout must be a positive finite float, got {timeout=}",
-        )
+    timeout = resolve_download_timeout(timeout)
 
     headers = {"User-Agent": f"mistral-common/{__version__}"}
     try:
@@ -69,18 +42,23 @@ def download_image(url: str, timeout: float | None) -> Image.Image:
         img = Image.open(io.BytesIO(response.content))
         return img
 
-    except requests.exceptions.Timeout as e:
+    except requests.exceptions.Timeout:
         raise requests.exceptions.Timeout(
-            f"Error downloading the image from {url}: timed out after {timeout} seconds. "
-            f"Pass a larger `timeout` or set the environment variable `{_IMAGE_DOWNLOAD_TIMEOUT_ENV_KEY}` "
-            "to increase the timeout.",
-            request=e.request,
-            response=e.response,
-        ) from e
+            f"Error downloading the image: timed out after {timeout} seconds. "
+            f"Pass a larger `timeout` or set the environment variable `{DOWNLOAD_TIMEOUT_ENV_KEY}` "
+            "to increase the timeout."
+        ) from None
+    except requests.exceptions.HTTPError as e:
+        error_msg = (
+            f"Error downloading the image: HTTP {e.response.status_code}."
+            if e.response is not None
+            else "Error downloading the image."
+        )
+        raise ImageDecodeException(error_msg) from None
+    except requests.exceptions.RequestException:
+        raise ImageDecodeException("Error downloading the image.") from None
     except Exception as e:
-        if isinstance(e, requests.exceptions.RequestException):
-            raise
-        raise ImageDecodeException(f"Error converting to PIL image: {e}") from e
+        raise ImageDecodeException("Error decoding downloaded image.") from e
 
 
 def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Image:
@@ -91,30 +69,36 @@ def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Im
     Args:
         x: The input to load the image from. Can be a PIL Image, a string, or
             bytes. If it's a string, it's assumed to be a base64 encoded string
-            of bytes; if it's bytes, raw encoded image data (e.g., PNG).
+            of bytes, optionally with a `data:<mime>;base64,` prefix; if it's
+            bytes, raw encoded image data (e.g., PNG).
 
     Returns:
        The loaded image as a PIL Image object.
 
     Raises:
-        RuntimeError: If the input cannot be decoded into an image.
+        ValueError: If the input is a malformed data URL, cannot be decoded
+            into an image, or is not a PIL Image, a string or bytes.
     """
     if isinstance(x, Image.Image):
         return x
     if isinstance(x, bytes):
         try:
             return Image.open(io.BytesIO(x))
-        except Exception:
-            raise RuntimeError("Encountered an error when loading image from bytes.")
+        except Exception as e:
+            raise ValueError("Encountered an error when loading image from bytes.") from e
+    if not isinstance(x, str):
+        raise ValueError(
+            f"Expected either a PIL.Image.Image, bytes or a base64 encoded string of bytes, got {type(x).__name__}."
+        )
 
+    x = maybe_strip_base64_data_url_prefix(x)
     try:
         image = Image.open(io.BytesIO(base64.b64decode(x.encode("ascii"))))
         return image
     except Exception as e:
-        raise RuntimeError(
-            f"Encountered an error when loading image from bytes starting "
-            f"with '{x[:20]}'. Expected either a PIL.Image.Image or a base64 "
-            f"encoded string of bytes."
+        raise ValueError(
+            "Encountered an error when decoding base64 image payload. "
+            "Expected a PIL.Image.Image, bytes, or a valid base64-encoded image string."
         ) from e
 
 
