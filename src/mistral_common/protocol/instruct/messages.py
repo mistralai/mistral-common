@@ -339,6 +339,10 @@ class AssistantMessage(BaseMessage):
                 when using `reasoning`/`reasoning_content` formats.
             ValueError: If `reasoning_field_format` is not supported.
         """
+        if reasoning_field_format is not None:
+            # Validate and normalize plain strings to enum members up front.
+            reasoning_field_format = ReasoningFieldFormat(reasoning_field_format)
+
         out_dict: dict[str, Any] = {
             "role": self.role,
         }
