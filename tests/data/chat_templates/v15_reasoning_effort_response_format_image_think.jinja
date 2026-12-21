@@ -52,6 +52,9 @@
         {%- set json_schema = {'anyOf': [{'type': 'object'}, {'type': 'array'}]} %}
     {%- endif %}
 {%- endif %}
+{%- if (has_tools or (reasoning_effort is defined and reasoning_effort is not none) or json_schema is not none) and 'user' not in loop_messages|map(attribute='role')|list %}
+    {{- raise_exception('Explicit model settings and tools require a user message') }}
+{%- endif %}
 {%- if reasoning_effort is not defined or reasoning_effort is none %}
     {%- set reasoning_effort = 'none' %}
 {%- endif %}

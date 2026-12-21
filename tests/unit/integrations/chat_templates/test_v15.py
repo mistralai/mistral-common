@@ -675,3 +675,26 @@ class TestV15MultimodalContent:
         # rather than rendering through render_content — no [IMG] token produced
         output = render_template(template, **build_render_args(request))
         assert "[IMG]" not in output
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"reasoning_effort": "high"},
+        {"response_format": {"type": "json_object"}},
+        {"tools": [{"type": "function", "function": {"name": "weather", "parameters": {}}}]},
+    ],
+)
+def test_system_only_explicit_options(options: dict[str, Any]) -> None:
+    template = build_chat_template(
+        config=TemplateConfig(
+            version=TokenizerVersion.v15,
+            model_settings_fields=frozenset({"reasoning_effort", "json_schema"}),
+            reasoning_effort_values=("low", "high"),
+            reasoning_effort_default="high",
+        )
+    )
+    messages = [{"role": "system", "content": "Hello"}]
+    assert render_template(template=template, messages=messages) == "<s>[SYSTEM_PROMPT]Hello[/SYSTEM_PROMPT]"
+    with pytest.raises(ValueError, match="require a user message"):
+        render_template(template=template, messages=messages, **options)
