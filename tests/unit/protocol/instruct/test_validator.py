@@ -773,6 +773,135 @@ class TestToolCallIdPolicyAcrossVersionsAndModes:
             with pytest.raises(exc_type, match=match):
                 validator._validate_tool_message(message)
 
+    @pytest.mark.parametrize("version", _V3_UP_TO_V11_VERSIONS, ids=lambda v: v.value)
+    def test_tool_call_id_re_match_trailing_newline(self, version: TokenizerVersion) -> None:
+        r"""Pin `re.match` semantics for `_TOOL_CALL_ID_REGEX`: one trailing newline matches `$`."""
+        validator = get_validator(version, ValidationMode.serving)
+        valid_id = "abcDEF123\n"
+        validator._validate_assistant_message(
+            AssistantMessage(
+                tool_calls=[ToolCall(id=valid_id, function=FunctionCall(name="get_weather", arguments="{}"))]
+            )
+        )
+        validator._validate_tool_message(ToolMessage(name="get_weather", content="{}", tool_call_id=valid_id))
+
+        for invalid_id in ("abcDEF123\n\n", "abcDEF123\nx"):
+            with pytest.raises(InvalidFunctionCallException, match=r"must be a-z, A-Z, 0-9, with a length of 9"):
+                validator._validate_assistant_message(
+                    AssistantMessage(
+                        tool_calls=[ToolCall(id=invalid_id, function=FunctionCall(name="get_weather", arguments="{}"))]
+                    )
+                )
+            with pytest.raises(InvalidToolMessageException, match=r"must be a-z, A-Z, 0-9, with a length of 9"):
+                validator._validate_tool_message(ToolMessage(name="get_weather", content="{}", tool_call_id=invalid_id))
+
+
+class TestToolNamePolicyAcrossVersionsAndModes:
+    r"""Tool/function name rules proven on every version and validation mode."""
+
+    _EXPECTED_INVALID_NAME_MSG = (
+        "Function name must be a-z, A-Z, 0-9, or contain underscores, dashes, and non consecutive dots "
+        "with a maximum length of 256."
+    )
+    _VALID_NAMES: tuple[tuple[str, str], ...] = (
+        ("single_char", "a"),
+        ("len_64", "a" * 64),
+        ("len_65", "a" * 65),
+        ("len_256", "a" * 256),
+        ("single_dot", "mcp.get_weather"),
+        ("multiple_single_dots", "ns.sub.fn_1-2"),
+        ("leading_dot", ".leading"),
+        ("trailing_dot", "trailing."),
+        ("trailing_newline", "foo\n"),
+        ("len_256_trailing_newline", "a" * 256 + "\n"),
+    )
+    _INVALID_NAMES: tuple[tuple[str, str], ...] = (
+        ("empty", ""),
+        ("len_257", "a" * 257),
+        ("len_257_trailing_newline", "a" * 257 + "\n"),
+        ("consecutive_dots", "foo..bar"),
+        ("only_consecutive_dots", ".."),
+        ("consecutive_dots_trailing_newline", "foo..bar\n"),
+        ("double_trailing_newline", "foo\n\n"),
+        ("embedded_newline", "foo\nbar"),
+        ("space", "foo bar"),
+        ("slash", "foo/bar"),
+        ("colon", "foo:bar"),
+        ("disallowed_symbols", ')_(_)~@:}>""'),
+    )
+
+    @staticmethod
+    def _make_tool(name: str) -> Tool:
+        return Tool(function=Function(name=name, parameters={"type": "object", "properties": {}}))
+
+    @pytest.mark.parametrize(("case_id", "name"), _VALID_NAMES, ids=[case_id for case_id, _ in _VALID_NAMES])
+    def test_valid_tool_names(self, case_id: str, name: str) -> None:
+        MistralRequestValidator(ValidationMode.serving)._validate_tools(tools=[self._make_tool(name)])
+
+    @pytest.mark.parametrize(("case_id", "name"), _INVALID_NAMES, ids=[case_id for case_id, _ in _INVALID_NAMES])
+    def test_invalid_tool_names(self, case_id: str, name: str) -> None:
+        with pytest.raises(InvalidToolException) as exc_info:
+            MistralRequestValidator(ValidationMode.serving)._validate_tools(tools=[self._make_tool(name)])
+        assert str(exc_info.value) == self._EXPECTED_INVALID_NAME_MSG
+        if name:
+            assert name not in str(exc_info.value)
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+    @pytest.mark.parametrize("mode", list(ValidationMode))
+    def test_tool_declaration_name_policy(self, version: TokenizerVersion, mode: ValidationMode) -> None:
+        r"""Tool declarations validate `Function.name` on every version and mode, including v13+ serving."""
+        validator = get_validator(version, mode)
+        validator._validate_tools(tools=[self._make_tool("mcp.get_weather")])
+        with pytest.raises(InvalidToolException) as exc_info:
+            validator._validate_tools(tools=[self._make_tool("foo..bar")])
+        assert str(exc_info.value) == self._EXPECTED_INVALID_NAME_MSG
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+    @pytest.mark.parametrize("mode", list(ValidationMode))
+    def test_function_call_invalid_name_policy(self, version: TokenizerVersion, mode: ValidationMode) -> None:
+        r"""Pre-v13 rejects invalid `FunctionCall.name` in all modes; v13+ only in finetuning mode."""
+        validator = get_validator(version, mode)
+
+        def _make_messages(name: str) -> list[ChatMessage]:
+            messages: list[ChatMessage] = [
+                UserMessage(content="hi"),
+                AssistantMessage(
+                    tool_calls=[ToolCall(id="AbCd56789", function=FunctionCall(name=name, arguments="{}"))]
+                ),
+            ]
+            if mode == ValidationMode.serving:
+                messages.append(ToolMessage(content="ok", tool_call_id="AbCd56789"))
+            elif mode == ValidationMode.test:
+                messages.append(UserMessage(content="next"))
+            return messages
+
+        validator.validate_request(InstructRequest(messages=_make_messages("mcp.get_weather")))
+        if version < TokenizerVersion.v13 or mode == ValidationMode.finetuning:
+            with pytest.raises(InvalidFunctionCallException) as exc_info:
+                validator.validate_request(InstructRequest(messages=_make_messages("foo..bar")))
+            assert str(exc_info.value) == self._EXPECTED_INVALID_NAME_MSG
+        else:
+            validator.validate_request(InstructRequest(messages=_make_messages("foo..bar")))
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+    @pytest.mark.parametrize("mode", list(ValidationMode))
+    def test_tool_message_invalid_name_policy(self, version: TokenizerVersion, mode: ValidationMode) -> None:
+        r"""Pre-v13 rejects invalid `ToolMessage.name` in all modes; v13+ skips name but still checks `tool_call_id`."""
+        validator = get_validator(version, mode)
+        validator._validate_tool_message(ToolMessage(name="mcp.get_weather", content="{}", tool_call_id="AbCd56789"))
+        invalid_name_msg = ToolMessage(name="foo..bar", content="{}", tool_call_id="AbCd56789")
+        if version < TokenizerVersion.v13:
+            with pytest.raises(InvalidToolMessageException) as exc_info:
+                validator._validate_tool_message(invalid_name_msg)
+            assert str(exc_info.value) == self._EXPECTED_INVALID_NAME_MSG
+        else:
+            validator._validate_tool_message(invalid_name_msg)
+            with pytest.raises(
+                InvalidToolMessageException,
+                match=r"Tool call id must be a non-empty string other than 'null' for tokenizer version 13 or newer\.",
+            ):
+                validator._validate_tool_message(ToolMessage(name="foo..bar", content="{}"))
+
 
 class TestServingMessagePolicyAcrossVersions:
     r"""Assistant/tool message-level rules proven on every version in serving mode."""
@@ -850,19 +979,21 @@ class TestServingMessagePolicyAcrossVersions:
             ),
         )
 
-    def test_bad_function_name(self, validator_serving: MistralRequestValidator) -> None:
-        with pytest.raises(InvalidFunctionCallException, match=r"must be a-z, A-Z, 0-9"):
-            validator_serving._validate_assistant_message(
-                AssistantMessage(
-                    role=Roles.assistant,
-                    tool_calls=[
-                        ToolCall(
-                            id="AbCd56789",
-                            function=FunctionCall(name=')_(_)~@:}>""', arguments='{"a": 1}'),
-                        )
-                    ],
-                ),
-            )
+    def test_bad_function_name(self, version: TokenizerVersion, validator_serving: MistralRequestValidator) -> None:
+        message = AssistantMessage(
+            role=Roles.assistant,
+            tool_calls=[
+                ToolCall(
+                    id="AbCd56789",
+                    function=FunctionCall(name=')_(_)~@:}>""', arguments='{"a": 1}'),
+                )
+            ],
+        )
+        if version < TokenizerVersion.v13:
+            with pytest.raises(InvalidFunctionCallException, match=r"must be a-z, A-Z, 0-9"):
+                validator_serving._validate_assistant_message(message)
+        else:
+            validator_serving._validate_assistant_message(message)
 
     def test_accepts_opaque_function_arguments(self, validator_serving: MistralRequestValidator) -> None:
         # Malformed JSON in function arguments is treated as opaque text, not as a name/JSON
@@ -879,9 +1010,13 @@ class TestServingMessagePolicyAcrossVersions:
     def test_user_message_blank_content_OK(self, validator_serving: MistralRequestValidator) -> None:
         validator_serving._validate_user_message(UserMessage(content=""))
 
-    def test_tool_message_bad_name(self, validator_serving: MistralRequestValidator) -> None:
-        with pytest.raises(InvalidToolMessageException, match=r"must be a-z, A-Z, 0-9"):
-            validator_serving._validate_tool_message(ToolMessage(name="~@}£Q_+", content="{}"))
+    def test_tool_message_bad_name(self, version: TokenizerVersion, validator_serving: MistralRequestValidator) -> None:
+        message = ToolMessage(name="~@}£Q_+", content="{}", tool_call_id="AbCd56789")
+        if version < TokenizerVersion.v13:
+            with pytest.raises(InvalidToolMessageException, match=r"must be a-z, A-Z, 0-9"):
+                validator_serving._validate_tool_message(message)
+        else:
+            validator_serving._validate_tool_message(message)
 
     def test_accepts_opaque_tool_result(self, validator_serving: MistralRequestValidator) -> None:
         # Malformed JSON in a tool result is treated as opaque text, not as a name/JSON error;
