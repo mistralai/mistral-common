@@ -1500,3 +1500,159 @@ def test_single_call_strict_alternation_with_preceding_text(
     assert not accepts(content=[first_call, second_call])
     assert not accepts(content=[second_call, first_call])
     assert not accepts(content=[TextChunk(text="Checking now."), first_call, second_call])
+
+
+_PLAIN_THINK_TEMPLATE = JINJA_PATHS[_GrammarVariant.plain_think].read_text(encoding="utf-8")
+_PLAIN_THINK_TOOLS = [ToolProvider.make(name="hello"), ToolProvider.make(name="retrieve_payment_date")]
+_PLAIN_THINK_HELLO_CALL = _tool_call(name="hello", arguments=_HELLO_ARGS)
+_PLAIN_THINK_OTHER_CALL = _tool_call(name="retrieve_payment_date", arguments=_TRANSACTION_ARGS)
+_PLAIN_THINK_BLOCK = "<think>Let me think.</think>"
+_PLAIN_THINK_PERSON = '{"name": "Ada", "age": 36}'
+_PLAIN_THINK_PERSON_SCHEMA = _strict_schema(schema=SchemaProvider.basic_person())
+_PLAIN_THINK_HELLO_CHOICE = NamedToolChoice(function=FunctionName(name="hello"))
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "tools", "response_format", "parallel_tool_calls", "content", "expected"),
+    [
+        # auto: a think block, then either an answer or tool calls.
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", True),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f" {_PLAIN_THINK_BLOCK}Hello!", True),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, "<think></think>Hello!", True),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL, _PLAIN_THINK_OTHER_CALL],
+            True,
+        ),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, "Hello!", False),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, [_PLAIN_THINK_HELLO_CALL], False),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello</think>!", False),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello<think>!", False),
+        # parallel_tool_calls=False allows a single call.
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            False,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            False,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL, _PLAIN_THINK_OTHER_CALL],
+            False,
+        ),
+        # required: a think block, then at least one tool call.
+        (
+            ToolChoiceEnum.required,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.required,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL, _PLAIN_THINK_OTHER_CALL],
+            True,
+        ),
+        (ToolChoiceEnum.required, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", False),
+        (ToolChoiceEnum.required, _PLAIN_THINK_TOOLS, ResponseFormat(), True, [_PLAIN_THINK_HELLO_CALL], False),
+        # named: only the chosen tool can be called.
+        (
+            _PLAIN_THINK_HELLO_CHOICE,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            _PLAIN_THINK_HELLO_CHOICE,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_OTHER_CALL],
+            False,
+        ),
+        (
+            _PLAIN_THINK_HELLO_CHOICE,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            f"{_PLAIN_THINK_BLOCK}Hello!",
+            False,
+        ),
+        # none: a think block, then an answer.
+        (ToolChoiceEnum.none, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", True),
+        (
+            ToolChoiceEnum.none,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            False,
+        ),
+        (ToolChoiceEnum.none, None, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", True),
+        # JSON without tools: the JSON document only, after optional whitespace.
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, _PLAIN_THINK_PERSON, True),
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, f" {_PLAIN_THINK_PERSON}", True),
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, '{"name": "Ada"}', False),
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, f"{_PLAIN_THINK_BLOCK}Hello!", False),
+        (ToolChoiceEnum.auto, None, _JSON_OBJECT, True, _PLAIN_THINK_PERSON, True),
+        # JSON with tools forces tool calls: the JSON document or a think block with tool calls.
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, _PLAIN_THINK_PERSON_SCHEMA, True, _PLAIN_THINK_PERSON, True),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            _PLAIN_THINK_PERSON_SCHEMA,
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            _PLAIN_THINK_PERSON_SCHEMA,
+            True,
+            f"{_PLAIN_THINK_BLOCK}Hello!",
+            False,
+        ),
+    ],
+)
+def test_plain_think_grammar(
+    tool_choice: ToolChoice,
+    tools: list[Tool] | None,
+    response_format: ResponseFormat,
+    parallel_tool_calls: bool,
+    content: str | list[Any],
+    expected: bool,
+) -> None:
+    r"""Explicitly passing the plain-text think template constrains v11 output to `<think>...</think>` blocks."""
+    version = TokenizerVersion.v11
+    factory = _factory_for(version=version)
+    request = _chat_request(
+        tools=tools, tool_choice=tool_choice, response_format=response_format, parallel_tool_calls=parallel_tool_calls
+    )
+    grammar = factory.get_grammar_for_chat_request(request=request, template=_PLAIN_THINK_TEMPLATE)
+    assert grammar is not None
+    assert _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content) is (
+        expected
+    )
