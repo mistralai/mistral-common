@@ -1351,14 +1351,14 @@ def test_get_lark_from_jinja_json_schema_with_tools_forces_required(version: Tok
 
 
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
-def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVersion) -> None:
-    r"""An empty schema renders no JSON branch, so it must not force the `required` branch either."""
+def test_get_lark_from_jinja_empty_json_schema_forces_required(version: TokenizerVersion) -> None:
+    r"""An empty schema allows any JSON value, so with tools it forces the `required` branch like any other schema."""
     factory = _factory_for(version=version)
 
-    def render(json_schema: dict[str, Any] | None) -> str:
+    def render(mode: ToolChoiceEnum, json_schema: dict[str, Any] | None) -> str:
         return factory.get_lark_from_jinja(
             template=factory.select_jinja_template(),
-            mode=ToolChoiceEnum.auto,
+            mode=mode,
             tools=[ToolProvider.make(name="get_weather")],
             json_schema=json_schema,
             parallel_tool_calls=True,
@@ -1366,7 +1366,46 @@ def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVe
             force_tool_names=False,
         )
 
-    assert render(json_schema={}) == render(json_schema=None)
+    assert render(mode=ToolChoiceEnum.auto, json_schema={}) == render(mode=ToolChoiceEnum.required, json_schema={})
+    assert render(mode=ToolChoiceEnum.auto, json_schema={}) != render(mode=ToolChoiceEnum.auto, json_schema=None)
+
+
+_EMPTY_SCHEMA_JSON_VALUES = ['{"a": 1}', "[1, 2]", '"s"', "3"]
+_EMPTY_SCHEMA_TEXT = "hello world"
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+def test_get_lark_for_json_schema_empty_schema(version: TokenizerVersion) -> None:
+    r"""`get_lark_for_json_schema` with `{}` accepts any JSON value and rejects plain text."""
+    factory = _factory_for(version=version)
+    grammar = factory.get_lark_for_json_schema(template=factory.select_jinja_template(), json_schema={})
+
+    def accepts(content: str | list[Any]) -> bool:
+        return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
+
+    assert all(accepts(content=value) for value in _EMPTY_SCHEMA_JSON_VALUES)
+    assert not accepts(content=_EMPTY_SCHEMA_TEXT)
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize("with_tools", [False, True])
+def test_strict_empty_json_schema_request(version: TokenizerVersion, with_tools: bool) -> None:
+    r"""A strict `json_schema` request with `{}` accepts any JSON value, or a tool call when tools are given."""
+    factory = _factory_for(version=version)
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice="auto",
+        tools=[ToolProvider.make(name="get_weather")] if with_tools else None,
+        response_format=_strict_schema(schema={}),
+        parallel_tool_calls=True,
+    )
+
+    def accepts(content: str | list[Any]) -> bool:
+        return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
+
+    assert all(accepts(content=value) for value in _EMPTY_SCHEMA_JSON_VALUES)
+    assert not accepts(content=_EMPTY_SCHEMA_TEXT)
+    assert accepts(content=[_tool_call(name="get_weather", arguments="{}")]) == with_tools
 
 
 @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
