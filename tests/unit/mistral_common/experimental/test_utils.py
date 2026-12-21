@@ -34,33 +34,24 @@ def v7_tokenizer() -> Tekkenizer:
     )
 
 
-def test_split_tokens_by_one_occurrence_control_token(v7_tokenizer: Tekkenizer) -> None:
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param([1, 2], [3, 4], id="in-the-middle"),
+        pytest.param([], [3, 4], id="at-start"),
+        pytest.param([], [], id="alone"),
+        pytest.param([1, 2], [], id="at-end"),
+    ],
+)
+def test_split_tokens_by_one_occurrence_control_token(
+    v7_tokenizer: Tekkenizer, before: list[int], after: list[int]
+) -> None:
     tool_calls_id = v7_tokenizer.get_special_token("[TOOL_CALLS]")
-    tokens = [1, 2, tool_calls_id, 3, 4]
+    tokens = [*before, tool_calls_id, *after]
     # The second segment starts with the control token itself.
     assert _split_tokens_by_one_occurrence_control_token(tokens, v7_tokenizer, "[TOOL_CALLS]") == (
-        [1, 2],
-        [tool_calls_id, 3, 4],
-    )
-
-
-def test_split_tokens_by_one_occurrence_control_token_at_start(v7_tokenizer: Tekkenizer) -> None:
-    tool_calls_id = v7_tokenizer.get_special_token("[TOOL_CALLS]")
-    assert _split_tokens_by_one_occurrence_control_token([tool_calls_id, 3, 4], v7_tokenizer, "[TOOL_CALLS]") == (
-        [],
-        [tool_calls_id, 3, 4],
-    )
-    assert _split_tokens_by_one_occurrence_control_token([tool_calls_id], v7_tokenizer, "[TOOL_CALLS]") == (
-        [],
-        [tool_calls_id],
-    )
-
-
-def test_split_tokens_by_one_occurrence_control_token_at_end(v7_tokenizer: Tekkenizer) -> None:
-    tool_calls_id = v7_tokenizer.get_special_token("[TOOL_CALLS]")
-    assert _split_tokens_by_one_occurrence_control_token([1, 2, tool_calls_id], v7_tokenizer, "[TOOL_CALLS]") == (
-        [1, 2],
-        [tool_calls_id],
+        before,
+        [tool_calls_id, *after],
     )
 
 
@@ -69,17 +60,17 @@ def test_split_tokens_by_one_occurrence_control_token_not_found(v7_tokenizer: Te
         _split_tokens_by_one_occurrence_control_token([1, 2, 3], v7_tokenizer, "[TOOL_CALLS]")
 
 
-def test_split_tokens_by_one_occurrence_control_token_duplicated(v7_tokenizer: Tekkenizer) -> None:
+@pytest.mark.parametrize(
+    ("before", "between"),
+    [
+        pytest.param([1], [2], id="duplicated-in-the-middle"),
+        pytest.param([], [1, 2], id="duplicated-at-start"),
+    ],
+)
+def test_split_tokens_by_one_occurrence_control_token_duplicated(
+    v7_tokenizer: Tekkenizer, before: list[int], between: list[int]
+) -> None:
     tool_calls_id = v7_tokenizer.get_special_token("[TOOL_CALLS]")
+    tokens = [*before, tool_calls_id, *between, tool_calls_id]
     with pytest.raises(ValueError, match=r"Control token \[TOOL_CALLS\] found more than once in the list of tokens."):
-        _split_tokens_by_one_occurrence_control_token(
-            [1, tool_calls_id, 2, tool_calls_id], v7_tokenizer, "[TOOL_CALLS]"
-        )
-
-
-def test_split_tokens_by_one_occurrence_control_token_duplicated_at_start(v7_tokenizer: Tekkenizer) -> None:
-    tool_calls_id = v7_tokenizer.get_special_token("[TOOL_CALLS]")
-    with pytest.raises(ValueError, match=r"Control token \[TOOL_CALLS\] found more than once in the list of tokens."):
-        _split_tokens_by_one_occurrence_control_token(
-            [tool_calls_id, 1, tool_calls_id, 2], v7_tokenizer, "[TOOL_CALLS]"
-        )
+        _split_tokens_by_one_occurrence_control_token(tokens, v7_tokenizer, "[TOOL_CALLS]")
