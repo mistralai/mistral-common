@@ -42,7 +42,12 @@ from mistral_common.tokens.tokenizers.audio import (
     SpecialAudioIDs,
     TranscriptionFormat,
 )
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import (
+    MediaEncodingPolicy,
+    SpecialTokenPolicy,
+    SpecialTokens,
+    TokenizerVersion,
+)
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV7
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer, load_audio_encoder
 from mistral_common.tokens.tokenizers.tekken import SpecialTokenInfo, Tekkenizer
@@ -324,7 +329,8 @@ def test_tokenize_user_assistant_message(tekkenizer: InstructTokenizerV7) -> Non
                 ),
                 AssistantMessage(content="c b d"),
             ],
-        )
+        ),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -368,7 +374,8 @@ def test_tokenize_user_message(tekkenizer: InstructTokenizerV7, audio_first: boo
             messages=[
                 UserMessage(content=chunks),
             ],
-        )
+        ),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -422,7 +429,8 @@ def test_tokenize_multi_turn(tekkenizer: InstructTokenizerV7) -> None:
                 AssistantMessage(content="g"),
                 UserMessage(content=chunks),
             ],
-        )
+        ),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -475,7 +483,7 @@ def test_tokenize_audio_raise(tekkenizer: InstructTokenizerV7) -> None:
     with pytest.raises(
         InvalidMessageStructureException, match="System messages are not yet allowed when audio is present"
     ):
-        tekkenizer.encode_instruct(request)
+        tekkenizer.encode_instruct(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
 @pytest.mark.parametrize(
@@ -509,7 +517,8 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
                     UserMessage(content=[audio_url_chunk]),
                     AssistantMessage(content="c b d"),
                 ],
-            )
+            ),
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -541,6 +550,62 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
         200,  # "d"
         EOS,
     ]
+
+
+@pytest.mark.usefixtures("forbid_media_io")
+def test_tokenize_audio_placeholder_skips_io_and_emits_single_audio_token(
+    tekkenizer: InstructTokenizerV7,
+) -> None:
+    r"""Emit one `[AUDIO]` token per audio chunk with zero I/O or decoding under `PLACEHOLDER`."""
+    tokenized = tekkenizer.encode_instruct(
+        InstructRequest(
+            messages=[
+                UserMessage(
+                    content=[
+                        TextChunk(text="a"),
+                        AudioChunk(input_audio=b"not-a-valid-audio"),
+                        AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/clip.wav")),
+                        AudioURLChunk(audio_url=AudioURL(url="file:///nonexistent/clip.wav")),
+                    ]
+                ),
+                AssistantMessage(content="c"),
+            ],
+        ),
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
+    assert BEGIN_AUDIO not in tokenized.tokens
+    assert tokenized.tokens == [
+        BOS,
+        BEGIN_INST,
+        197,  # "a"
+        AUDIO,
+        AUDIO,
+        AUDIO,
+        END_INST,
+        199,  # "c"
+        EOS,
+    ]
+    assert decode_keep(tekkenizer, tokenized) == "<s>[INST]a[AUDIO][AUDIO][AUDIO][/INST]c</s>"
+    assert tokenized.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER
+    assert tokenized.audios == []
+    assert tokenized.images == []
+
+
+@pytest.mark.parametrize(argnames="media_encoding_policy", argvalues=list(MediaEncodingPolicy))
+@pytest.mark.usefixtures("forbid_media_io")
+def test_tokenize_audio_requires_audio_encoder(media_encoding_policy: MediaEncodingPolicy) -> None:
+    r"""Reject audio chunks under both policies when no `AudioEncoder` is configured."""
+    tokenizer = load_bundled_v7_no_audio_tokenizer()
+    instruct_request: InstructRequest = InstructRequest(
+        messages=[UserMessage(content=[AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/clip.wav"))])]
+    )
+    with pytest.raises(expected_exception=AssertionError, match="audio encoder"):
+        tokenizer.instruct_tokenizer.encode_instruct(
+            instruct_request,
+            media_encoding_policy=media_encoding_policy,
+        )
 
 
 def _wav_bytes(audio: Audio) -> bytes:

@@ -57,7 +57,7 @@ from mistral_common.protocol.instruct.validator import (
     ValidationMode,
     get_validator,
 )
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import (
     InstructTokenizerV1,
     InstructTokenizerV2,
@@ -1372,7 +1372,9 @@ class TestToolCallPairingFromFirstMessage:
         ]
         request = ChatCompletionRequest(messages=messages, model="test")
 
-        tokens = tokenizer.encode_chat_completion(request).tokens
+        tokens = tokenizer.encode_chat_completion(
+            request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+        ).tokens
 
         assert tokenizer.decode(tokens, special_token_policy=SpecialTokenPolicy.KEEP) == (
             "<s>[INST][/INST][TOOL_CALLS]"
@@ -1489,7 +1491,10 @@ def _assert_validate_and_encode_raise(
         request_normalizer=get_normalizer(version, tekkenizer.model_settings_builder),
     )
     with pytest.raises(expected_exception, match=match):
-        mistral_tokenizer.encode_chat_completion(ChatCompletionRequest[ChatMessage](messages=messages, model="test"))
+        mistral_tokenizer.encode_chat_completion(
+            request=ChatCompletionRequest[ChatMessage](messages=messages, model="test"),
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
 
 
 def _end_for_mode(mode: ValidationMode, messages: _Messages) -> _Messages:

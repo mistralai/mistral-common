@@ -16,6 +16,7 @@ For our releases, we provide a tokenizer file that you can use to load a tokeniz
 ```python
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 tokenizer = MistralTokenizer.from_hf_hub("mistralai/Mistral-Small-3.1-24B-Instruct-2503", token="your_hf_token")
@@ -25,7 +26,7 @@ chat_completion = ChatCompletionRequest(
         UserMessage(role="user", content="Hello, how are you?"),
     ]
 )
-tokenizer.encode_chat_completion(chat_completion).tokens
+tokenizer.encode_chat_completion(chat_completion, media_encoding_policy=MediaEncodingPolicy.TOKENIZED).tokens
 # [1, 3, 22177, 1044, 2606, 1584, 1636, 1063, 4]
 ```
 

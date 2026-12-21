@@ -21,7 +21,7 @@ from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest, InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
 from mistral_common.protocol.instruct.validator import MistralRequestValidatorV13, ValidationMode
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
@@ -199,7 +199,14 @@ def test_redirect_to_docs(app_kind: str, request: pytest.FixtureRequest) -> None
 def test_tokenize_request(app_kind: str, request_format: str, request: pytest.FixtureRequest) -> None:
     client = _client(request, app_kind)
     chat_request = _chat_request(app_kind)
-    expected_tokens = _tokenizer_of(client).encode_chat_completion(chat_request).tokens
+    expected_tokens = (
+        _tokenizer_of(client)
+        .encode_chat_completion(
+            request=chat_request,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
+        .tokens
+    )
     if request_format == "mistral":
         body = jsonable_encoder(chat_request)
     else:
@@ -464,7 +471,10 @@ def test_generate(
     body, expected_request = _generate_request_body(request_shape)
     output_message, expected_decoded = _generate_output_case(output_id)
     output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(output_message, False)  # type: ignore[attr-defined]
-    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(expected_request).tokens
+    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(
+        request=expected_request,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    ).tokens
 
     with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
         mock_generate.return_value = MockResponse(200, {"tokens": output_tokens})

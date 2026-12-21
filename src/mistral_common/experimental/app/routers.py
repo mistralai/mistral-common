@@ -17,7 +17,7 @@ from mistral_common.experimental.tools import _decode_tool_calls, _split_content
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, Tokenized, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, Tokenized, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 
 main_router = APIRouter(tags=["app"])
@@ -47,7 +47,10 @@ def tokenize_request(
     if request.messages == []:
         raise HTTPException(status_code=400, detail="Messages list cannot be empty.")
 
-    tokenized = settings.tokenizer.encode_chat_completion(request)
+    tokenized = settings.tokenizer.encode_chat_completion(
+        request=request,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
     assert isinstance(tokenized, Tokenized), type(tokenized)
     return tokenized.tokens
 

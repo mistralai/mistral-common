@@ -15,7 +15,7 @@ from mistral_common.protocol.instruct.request import (
     ResponseFormats,
 )
 from mistral_common.protocol.instruct.validator import ValidationMode
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.chat_recipes import (
     build_function_tool,
@@ -233,7 +233,10 @@ class TestV15ResponseFormat:
 
         assert (
             encode_hf_tokens(hf_tokenizer=hf_tokenizer, chat_request=request_)
-            == mistral_tokenizer.encode_chat_completion(request=request_).tokens
+            == mistral_tokenizer.encode_chat_completion(
+                request=request_,
+                media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+            ).tokens
         )
 
     def test_response_format_missing_schema_raises_in_transformers(self) -> None:

@@ -17,7 +17,12 @@ from mistral_common.tokens.tokenizers.audio import (
     AudioSpectrogramConfig,
     SpecialAudioIDs,
 )
-from mistral_common.tokens.tokenizers.base import SpecialTokens, Tokenized, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import (
+    MediaEncodingPolicy,
+    SpecialTokens,
+    Tokenized,
+    TokenizerVersion,
+)
 from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD, ImageConfig, ImageEncoder, SpecialImageIDs
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV11
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
@@ -99,11 +104,23 @@ _NON_ASCII_CALL_ARGUMENTS_TOKENS = [
 ]
 # fmt: on
 
-_ONE_CALL_WITHOUT_ID_EXPECTED = Tokenized(tokens=_ONE_CALL_WITHOUT_ID_TOKENS)
-_PREFIXED_TEXT_EXPECTED = Tokenized(tokens=_PREFIXED_TEXT_TOKENS, prefix_ids=_PREFIXED_TEXT_PREFIX_IDS)
-_TWO_CALLS_WITHOUT_ID_EXPECTED = Tokenized(tokens=_TWO_CALLS_WITHOUT_ID_TOKENS)
-_CALL_WITH_ID_BEFORE_LAST_USER_EXPECTED = Tokenized(tokens=_CALL_WITH_ID_BEFORE_LAST_USER_TOKENS)
-_NON_ASCII_CALL_ARGUMENTS_EXPECTED = Tokenized(tokens=_NON_ASCII_CALL_ARGUMENTS_TOKENS)
+_ONE_CALL_WITHOUT_ID_EXPECTED = Tokenized(
+    tokens=_ONE_CALL_WITHOUT_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIXED_TEXT_EXPECTED = Tokenized(
+    tokens=_PREFIXED_TEXT_TOKENS,
+    prefix_ids=_PREFIXED_TEXT_PREFIX_IDS,
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_TWO_CALLS_WITHOUT_ID_EXPECTED = Tokenized(
+    tokens=_TWO_CALLS_WITHOUT_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_CALL_WITH_ID_BEFORE_LAST_USER_EXPECTED = Tokenized(
+    tokens=_CALL_WITH_ID_BEFORE_LAST_USER_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_NON_ASCII_CALL_ARGUMENTS_EXPECTED = Tokenized(
+    tokens=_NON_ASCII_CALL_ARGUMENTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _ONE_CALL_WITHOUT_ID_TEXT = '<s>[INST]a[/INST][TOOL_CALLS]a_a_a[ARGS]"blabla"</s>'
 _PREFIXED_TEXT_TEXT = '<s>[INST]a[/INST]"blabla"'
@@ -260,25 +277,55 @@ _SYSTEM_TOOLS_AND_CALL_TOKENS = [
 ]
 # fmt: on
 
-_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS)
-_TOOLS_SINGLETURN_EXPECTED = Tokenized(tokens=_TOOLS_SINGLETURN_TOKENS)
-_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_TOOLS_MULTITURN_TOKENS)
-_SYSTEM_MESSAGE_EXPECTED = Tokenized(tokens=_SYSTEM_MESSAGE_TOKENS)
-_SYSTEM_MESSAGE_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_MESSAGE_MULTITURN_TOKENS)
-_SYSTEM_MESSAGE_PREFIXED_FINAL_EXPECTED = Tokenized(tokens=_SYSTEM_MESSAGE_PREFIXED_FINAL_TOKENS, prefix_ids=[200])
-_SYSTEM_MESSAGE_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_MESSAGE_TOOLS_MULTITURN_TOKENS)
-_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TOOL_MESSAGE_TOKENS)
-_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(tokens=_ASSISTANT_TOOL_CALLS_TOKENS)
-_ASSISTANT_LIST_CONTENT_EXPECTED = Tokenized(tokens=_ASSISTANT_LIST_CONTENT_TOKENS)
-_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(tokens=_TRAILING_SPACES_KEPT_TOKENS)
-_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(tokens=_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS, prefix_ids=[198])
-_PREFIX_CHUNK_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
-    tokens=_PREFIX_CHUNK_TRAILING_SPACES_KEPT_TOKENS, prefix_ids=[198, 132, 132]
+_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_TOOLS_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_SYSTEM_AND_USER_WORDS_EXPECTED = Tokenized(tokens=_SYSTEM_AND_USER_WORDS_TOKENS)
-_TRUNCATION_LAST_USER_AT_LIMIT_EXPECTED = Tokenized(tokens=_TRUNCATION_LAST_USER_AT_LIMIT_TOKENS)
-_ARBITRARY_TOOL_CALL_ID_X_EXPECTED = Tokenized(tokens=_ARBITRARY_TOOL_CALL_ID_X_TOKENS)
-_ARBITRARY_TOOL_CALL_ID_CALL_ID_EXPECTED = Tokenized(tokens=_ARBITRARY_TOOL_CALL_ID_CALL_ID_TOKENS)
+_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_MESSAGE_EXPECTED = Tokenized(tokens=_SYSTEM_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_SYSTEM_MESSAGE_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_MESSAGE_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_MESSAGE_PREFIXED_FINAL_EXPECTED = Tokenized(
+    tokens=_SYSTEM_MESSAGE_PREFIXED_FINAL_TOKENS, prefix_ids=[200], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_MESSAGE_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_MESSAGE_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TOOL_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(
+    tokens=_ASSISTANT_TOOL_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ASSISTANT_LIST_CONTENT_EXPECTED = Tokenized(
+    tokens=_ASSISTANT_LIST_CONTENT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_TRAILING_SPACES_KEPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(
+    tokens=_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS,
+    prefix_ids=[198],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_PREFIX_CHUNK_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_PREFIX_CHUNK_TRAILING_SPACES_KEPT_TOKENS,
+    prefix_ids=[198, 132, 132],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_SYSTEM_AND_USER_WORDS_EXPECTED = Tokenized(
+    tokens=_SYSTEM_AND_USER_WORDS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRUNCATION_LAST_USER_AT_LIMIT_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_LAST_USER_AT_LIMIT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ARBITRARY_TOOL_CALL_ID_X_EXPECTED = Tokenized(
+    tokens=_ARBITRARY_TOOL_CALL_ID_X_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ARBITRARY_TOOL_CALL_ID_CALL_ID_EXPECTED = Tokenized(
+    tokens=_ARBITRARY_TOOL_CALL_ID_CALL_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _NORMAL_TEXT = "<s>[INST]a[/INST]b</s>[INST]c[/INST]d</s>"
 _TOOLS_SINGLETURN_TEXT = (
@@ -391,36 +438,90 @@ _MULTITURN_IMAGE_TOKENS = [1, 3, 10, 10, 12, 10, 10, 13, 4, 198, 2, 3, 10, 10, 1
 _MULTI_AUDIO_USER_TOKENS = [1, 3, 25, 24, 24, 25, 24, 24, 4]
 _MULTITURN_AUDIO_TOKENS = [1, 3, 25, 24, 24, 4, 198, 2, 3, 25, 24, 24, 4, 200, 2]
 
-_IMAGE_USER_EXPECTED = Tokenized(tokens=_IMAGE_USER_TOKENS, images=[_RED_4X4_IMAGE])
-_AUDIO_USER_EXPECTED = Tokenized(tokens=_AUDIO_USER_TOKENS, audios=[_SILENT_AUDIO])
-_TEXT_THEN_AUDIO_USER_EXPECTED = Tokenized(tokens=_TEXT_THEN_AUDIO_USER_TOKENS, audios=[_SILENT_AUDIO])
-_MULTI_IMAGE_USER_EXPECTED = Tokenized(tokens=_MULTI_IMAGE_USER_TOKENS, images=[_RED_4X4_IMAGE, _BLUE_4X4_IMAGE])
-_MULTITURN_IMAGE_EXPECTED = Tokenized(tokens=_MULTITURN_IMAGE_TOKENS, images=[_RED_4X4_IMAGE, _RED_4X4_IMAGE])
-_MULTI_AUDIO_USER_EXPECTED = Tokenized(tokens=_MULTI_AUDIO_USER_TOKENS, audios=[_SILENT_AUDIO, _SILENT_AUDIO])
-_MULTITURN_AUDIO_EXPECTED = Tokenized(tokens=_MULTITURN_AUDIO_TOKENS, audios=[_SILENT_AUDIO, _SILENT_AUDIO])
-_SYSTEM_AUDIO_EXPECTED = Tokenized(tokens=_SYSTEM_AUDIO_TOKENS, audios=[_SILENT_AUDIO])
-_USER_AUDIO_URL_EXPECTED = Tokenized(tokens=_USER_AUDIO_URL_TOKENS, audios=[_SILENT_AUDIO])
-_USER_IMAGE_URL_EXPECTED = Tokenized(tokens=_USER_IMAGE_URL_TOKENS, images=[_RED_4X4_IMAGE])
+_IMAGE_USER_EXPECTED = Tokenized(
+    tokens=_IMAGE_USER_TOKENS, images=[_RED_4X4_IMAGE], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_AUDIO_USER_EXPECTED = Tokenized(
+    tokens=_AUDIO_USER_TOKENS, audios=[_SILENT_AUDIO], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEXT_THEN_AUDIO_USER_EXPECTED = Tokenized(
+    tokens=_TEXT_THEN_AUDIO_USER_TOKENS, audios=[_SILENT_AUDIO], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_MULTI_IMAGE_USER_EXPECTED = Tokenized(
+    tokens=_MULTI_IMAGE_USER_TOKENS,
+    images=[_RED_4X4_IMAGE, _BLUE_4X4_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_MULTITURN_IMAGE_EXPECTED = Tokenized(
+    tokens=_MULTITURN_IMAGE_TOKENS,
+    images=[_RED_4X4_IMAGE, _RED_4X4_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_MULTI_AUDIO_USER_EXPECTED = Tokenized(
+    tokens=_MULTI_AUDIO_USER_TOKENS,
+    audios=[_SILENT_AUDIO, _SILENT_AUDIO],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_MULTITURN_AUDIO_EXPECTED = Tokenized(
+    tokens=_MULTITURN_AUDIO_TOKENS,
+    audios=[_SILENT_AUDIO, _SILENT_AUDIO],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_SYSTEM_AUDIO_EXPECTED = Tokenized(
+    tokens=_SYSTEM_AUDIO_TOKENS, audios=[_SILENT_AUDIO], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_USER_AUDIO_URL_EXPECTED = Tokenized(
+    tokens=_USER_AUDIO_URL_TOKENS, audios=[_SILENT_AUDIO], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_USER_IMAGE_URL_EXPECTED = Tokenized(
+    tokens=_USER_IMAGE_URL_TOKENS, images=[_RED_4X4_IMAGE], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
-_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_EXPECTED = Tokenized(tokens=_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TOKENS)
-_TRUNCATION_DROP_FIRST_ASSISTANT_EXPECTED = Tokenized(tokens=_TRUNCATION_DROP_FIRST_ASSISTANT_TOKENS)
-_TRUNCATION_START_WITH_ASSISTANT_EXPECTED = Tokenized(tokens=_TRUNCATION_START_WITH_ASSISTANT_TOKENS)
-_TRUNCATION_DROP_BY_CHUNK_1_EXPECTED = Tokenized(tokens=_TRUNCATION_DROP_BY_CHUNK_1_TOKENS)
-_TRUNCATION_DROP_BY_CHUNK_2_EXPECTED = Tokenized(tokens=_TRUNCATION_DROP_BY_CHUNK_2_TOKENS)
-_TRUNCATION_FULL_CONVO_EXPECTED = Tokenized(tokens=_TRUNCATION_FULL_CONVO_TOKENS)
+_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRUNCATION_DROP_FIRST_ASSISTANT_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_DROP_FIRST_ASSISTANT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRUNCATION_START_WITH_ASSISTANT_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_START_WITH_ASSISTANT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRUNCATION_DROP_BY_CHUNK_1_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_DROP_BY_CHUNK_1_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRUNCATION_DROP_BY_CHUNK_2_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_DROP_BY_CHUNK_2_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRUNCATION_FULL_CONVO_EXPECTED = Tokenized(
+    tokens=_TRUNCATION_FULL_CONVO_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 _EMPTY_CONTENT_ONE_CALL_EXPECTED = Tokenized(
-    tokens=_EMPTY_CONTENT_ONE_CALL_TOKENS, prefix_ids=_EMPTY_CONTENT_ONE_CALL_PREFIX_IDS
+    tokens=_EMPTY_CONTENT_ONE_CALL_TOKENS,
+    prefix_ids=_EMPTY_CONTENT_ONE_CALL_PREFIX_IDS,
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
 _NONE_CONTENT_ONE_CALL_EXPECTED = Tokenized(
-    tokens=_NONE_CONTENT_ONE_CALL_TOKENS, prefix_ids=_NONE_CONTENT_ONE_CALL_PREFIX_IDS
+    tokens=_NONE_CONTENT_ONE_CALL_TOKENS,
+    prefix_ids=_NONE_CONTENT_ONE_CALL_PREFIX_IDS,
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
 _PREFIXED_TOOL_CALL_AND_CONTENT_EXPECTED = Tokenized(
-    tokens=_PREFIXED_TOOL_CALL_AND_CONTENT_TOKENS, prefix_ids=_PREFIXED_TOOL_CALL_AND_CONTENT_PREFIX_IDS
+    tokens=_PREFIXED_TOOL_CALL_AND_CONTENT_TOKENS,
+    prefix_ids=_PREFIXED_TOOL_CALL_AND_CONTENT_PREFIX_IDS,
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-_TOOL_CALL_AND_CONTENT_EXPECTED = Tokenized(tokens=_TOOL_CALL_AND_CONTENT_TOKENS)
-_TOOL_CALLS_WITH_TWO_RESULTS_EXPECTED = Tokenized(tokens=_TOOL_CALLS_WITH_TWO_RESULTS_TOKENS)
-_TOOL_RESULT_AFTER_HISTORY_EXPECTED = Tokenized(tokens=_TOOL_RESULT_AFTER_HISTORY_TOKENS)
-_SYSTEM_TOOLS_AND_CALL_EXPECTED = Tokenized(tokens=_SYSTEM_TOOLS_AND_CALL_TOKENS)
+_TOOL_CALL_AND_CONTENT_EXPECTED = Tokenized(
+    tokens=_TOOL_CALL_AND_CONTENT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_CALLS_WITH_TWO_RESULTS_EXPECTED = Tokenized(
+    tokens=_TOOL_CALLS_WITH_TWO_RESULTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_AFTER_HISTORY_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_AFTER_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_TOOLS_AND_CALL_EXPECTED = Tokenized(
+    tokens=_SYSTEM_TOOLS_AND_CALL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _IMAGE_USER_TEXT = "<s>[INST][IMG][IMG][IMG_BREAK][IMG][IMG][IMG_END]a[/INST]"
 _AUDIO_USER_TEXT = "<s>[INST][BEGIN_AUDIO][AUDIO][AUDIO][/INST]"
@@ -922,7 +1023,9 @@ def test_encode_instruct(
 ) -> None:
     r"""Preserve complete v11 instruct encodings for each configuration and request."""
     tokenizer: InstructTokenizerV11 = request.getfixturevalue(argname=f"{config}_tokenizer")
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -1037,16 +1140,18 @@ def test_encode_instruct(
         ),
     ],
 )
+@pytest.mark.parametrize(argnames="media_encoding_policy", argvalues=list(MediaEncodingPolicy))
 def test_encode_instruct_rejected(
     request: pytest.FixtureRequest,
     config: str,
     request_builder: Callable[[], InstructRequest[ChatMessage, Tool]],
     expected_exception: type[Exception],
     expected_message: str | None,
+    media_encoding_policy: MediaEncodingPolicy,
 ) -> None:
-    r"""Preserve direct v11 exception types and specified messages."""
+    r"""Preserve direct v11 exception types and specified messages across media encoding policies."""
     tokenizer: InstructTokenizerV11 = request.getfixturevalue(argname=f"{config}_tokenizer")
     instruct_request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=instruct_request)
+        tokenizer.encode_instruct(request=instruct_request, media_encoding_policy=media_encoding_policy)
