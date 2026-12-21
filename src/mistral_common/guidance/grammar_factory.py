@@ -280,7 +280,9 @@ def _convert_tool_calls(
         " | ".join(f"({part})" for part in grammar_parts) if len(grammar_parts) > 1 else grammar_parts[0]
     )
 
-    return f"({grammar_tool_call})+" if parallel_tool_calls else grammar_tool_call
+    if parallel_tool_calls:
+        return f"({grammar_tool_call})+"
+    return f"({grammar_tool_call})" if len(grammar_parts) > 1 else grammar_tool_call
 
 
 class GrammarFactory:

@@ -1064,11 +1064,26 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.auto,
             False,
             False,
-            " | ".join(
+            "("
+            + " | ".join(
                 "(" + _expected_fcall(name=f'"{name}"', schema=_STRICT_PAYMENT_SCHEMA) + ")"
                 for name in ("retrieve_payment_date", "retrieve_payment_status")
-            ),
+            )
+            + ")",
             id="auto_strict",
+        ),
+        pytest.param(
+            ToolProvider.payments(strict=True),
+            _GrammarMode.auto,
+            True,
+            False,
+            "("
+            + " | ".join(
+                "(" + _expected_fcall(name=f'"{name}"', schema=_STRICT_PAYMENT_SCHEMA) + ")"
+                for name in ("retrieve_payment_date", "retrieve_payment_status")
+            )
+            + ")+",
+            id="auto_strict_parallel",
         ),
         pytest.param(
             [Tool(function=Function(name="empty_fn", parameters={}, strict=True))],
@@ -1437,3 +1452,51 @@ def test_get_grammar_for_chat_request_no_default_kwargs() -> None:
     signature = inspect.signature(GrammarFactory.get_grammar_for_chat_request)
 
     assert all(parameter.default is inspect.Parameter.empty for parameter in signature.parameters.values())
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize(
+    ("tool_choice", "response_format"),
+    [
+        pytest.param(ToolChoiceEnum.auto, ResponseFormat(), id="text_auto"),
+        pytest.param(ToolChoiceEnum.required, ResponseFormat(), id="text_required"),
+        pytest.param(ToolChoiceEnum.auto, _strict_schema(schema=SchemaProvider.basic_person()), id="json_schema_auto"),
+    ],
+)
+def test_single_call_strict_alternation_with_preceding_text(
+    version: TokenizerVersion, tool_choice: ToolChoiceEnum, response_format: ResponseFormat
+) -> None:
+    r"""With `parallel_tool_calls=False` and a strict tool, text before a call allows every declared tool."""
+    factory = _factory_for(version=version)
+    tools = [
+        ToolProvider.make(name="check", strict=False),
+        ToolProvider.payment(name="retrieve_payment_status", strict=True),
+    ]
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice=tool_choice,
+        tools=tools,
+        response_format=response_format,
+        parallel_tool_calls=False,
+    )
+    first_call = _tool_call(name="check", arguments="{}")
+    second_call = _tool_call(name="retrieve_payment_status", arguments=_TRANSACTION_ARGS)
+
+    def accepts(content: str | list[Any]) -> bool:
+        return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
+
+    assert accepts(content=[first_call])
+    assert accepts(content=[second_call])
+
+    text_before_call_allowed = version >= TokenizerVersion.v13 or (
+        tool_choice == ToolChoiceEnum.auto and response_format.type == ResponseFormats.text
+    )
+    assert accepts(content=[TextChunk(text="Checking now."), first_call]) == text_before_call_allowed
+    assert accepts(content=[TextChunk(text="Checking now."), second_call]) == text_before_call_allowed
+    if version >= TokenizerVersion.v13:
+        assert accepts(content=[ThinkChunk(thinking="plan"), TextChunk(text="Checking now."), first_call])
+        assert accepts(content=[ThinkChunk(thinking="plan"), TextChunk(text="Checking now."), second_call])
+
+    assert not accepts(content=[first_call, second_call])
+    assert not accepts(content=[second_call, first_call])
+    assert not accepts(content=[TextChunk(text="Checking now."), first_call, second_call])
