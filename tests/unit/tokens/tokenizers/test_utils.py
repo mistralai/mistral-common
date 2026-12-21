@@ -205,7 +205,6 @@ def test_download_tokenizer_from_hf_hub_local_files_only_uses_cache_dir(custom_c
 def test_download_tokenizer_from_hf_hub_local_files_only_skips_hf_hub_download(
     mock_hf_hub_download: MagicMock, revision: str | None, custom_cache: Path
 ) -> None:
-    # `hf_hub_download` can send a request to the Hub even with `local_files_only=True`.
     tokenizer_path = download_tokenizer_from_hf_hub(
         repo_id=_REPO_ID, cache_dir=custom_cache, revision=revision, local_files_only=True
     )
