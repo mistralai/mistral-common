@@ -175,7 +175,7 @@ def _json_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec:
         match choice:
             case ToolChoiceEnum.auto | ToolChoiceEnum.none:
                 pass
-            case ToolChoiceEnum.any | ToolChoiceEnum.required:
+            case ToolChoiceEnum.required:
                 raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
             case NamedToolChoice():
                 raise InvalidRequestException("No tools provided for named tool choice.")
