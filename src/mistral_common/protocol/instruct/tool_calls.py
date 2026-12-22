@@ -119,8 +119,8 @@ class ToolChoiceEnum(StrEnum):
 
     @classmethod
     def _missing_(cls, value: object) -> "ToolChoiceEnum | None":
-        # Coerce legacy `"any"` to `required` for backwards compatibility without
-        # exposing it as an enum member or in JSON schemas.
+        # Coerce `"any"` to `required` for SDK compatibility without exposing it
+        # as an enum member or in JSON schemas.
         if value == "any":
             return cls.required
         return None
