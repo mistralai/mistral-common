@@ -439,6 +439,20 @@ class TestV7ToolCalls:
         assert "Let me check the weather for you." in output
         assert "[TOOL_CALLS]" in output
 
+    @pytest.mark.parametrize("image", [False, True])
+    @pytest.mark.parametrize(("content", "expected"), [("", ""), ("Sunny", " Sunny"), (" ", "  ")])
+    def test_v7_spm_tool_result_space_only_before_content(self, image: bool, content: str, expected: str) -> None:
+        template = build_test_template(TestConfig(version=TokenizerVersion.v7, spm=True, image=image))
+        request = build_tool_call_request(
+            tool_name="get_weather",
+            call_id="abc123def",
+            arguments="{}",
+            result_content=content,
+        )
+
+        output = render_template(template, **build_render_args(request))
+        assert output.endswith(f"[TOOL_RESULTS] abc123def[TOOL_CONTENT]{expected}[/TOOL_RESULTS]")
+
     @pytest.mark.parametrize(
         ("version", "spm"),
         [
