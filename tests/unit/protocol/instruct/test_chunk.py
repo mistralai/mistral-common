@@ -1,7 +1,9 @@
 import base64
 import io
+import warnings
 from collections.abc import Callable
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -13,11 +15,13 @@ from openai.types.chat.chat_completion_content_part_image_param import (
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
+import mistral_common.deprecation
 from mistral_common.exceptions import InvalidRequestException
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURL,
     AudioURLChunk,
+    AudioURLType,
     ImageChunk,
     ImageURL,
     ImageURLChunk,
@@ -182,11 +186,96 @@ def test_audio_url_chunk_conversion_preserves_url(url: str, representation: str)
     assert AudioURLChunk.from_openai(openai_chunk) == canonical_chunk
 
 
+@pytest.mark.parametrize(
+    ("url", "redacted_tokens"),
+    [
+        pytest.param(
+            "htps://user:secret@example.com/audio.wav?token=xyz",
+            ("htps", "secret", "example.com", "token=xyz"),
+            id="mistyped-scheme",
+        ),
+        pytest.param(
+            "s3://private-bucket/audio.wav",
+            ("s3", "private-bucket", "audio.wav"),
+            id="s3-scheme",
+        ),
+        pytest.param(
+            "ftp://user:pass@files.example.com/audio.wav",
+            ("ftp", "pass", "files.example.com", "audio.wav"),
+            id="ftp-scheme",
+        ),
+    ],
+)
+def test_audio_url_chunk_url_type_rejects_unsupported_schemes(url: str, redacted_tokens: tuple[str, ...]) -> None:
+    with pytest.raises(InvalidRequestException) as exc_info:
+        AudioURLChunk(audio_url=url).get_url_type()
+
+    message = str(exc_info.value)
+    assert message == "Unsupported audio URL scheme: expected http, https, file, or data."
+    assert url not in message
+    for token in redacted_tokens:
+        assert token not in message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("UklGRiQAAABXQVZF", id="wav"),
+        pytest.param("//uQxAAAAAAA", id="mp3-starts-with-slashes"),
+        pytest.param("-_8=", id="urlsafe"),
+    ],
+)
+def test_audio_url_chunk_url_type_keeps_base64(url: str) -> None:
+    assert AudioURLChunk(audio_url=url).get_url_type() == AudioURLType.base64
+
+
 def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
     openai_chunk = {"type": "audio_url", "audio_url": {"url": 42}}
 
     with pytest.raises(ValidationError, match="url"):
         AudioURLChunk.from_openai(openai_chunk)
+
+
+_BARE_PATH_WARNING = (
+    "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
+    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
+)
+
+
+def _get_url_type_with_warnings(url: str) -> tuple[AudioURLType, list[str]]:
+    mistral_common.deprecation._warned_keys.discard(_BARE_PATH_WARNING)
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            url_type = AudioURLChunk(audio_url=url).get_url_type()
+    finally:
+        mistral_common.deprecation._warned_keys.discard(_BARE_PATH_WARNING)
+    for warning in caught:
+        assert warning.category is FutureWarning
+        assert warning.filename == __file__
+    return url_type, [str(warning.message) for warning in caught]
+
+
+def test_audio_url_chunk_bare_file_path_is_deprecated(tmp_path: Path) -> None:
+    audio_path = tmp_path / "audio.wav"
+    audio_path.write_bytes(b"")
+
+    assert _get_url_type_with_warnings(str(audio_path)) == (AudioURLType.file, [_BARE_PATH_WARNING])
+    assert _get_url_type_with_warnings(audio_path.as_uri()) == (AudioURLType.file_uri, [])
+
+
+@pytest.mark.parametrize(
+    ("url", "url_type"),
+    [
+        pytest.param("https://example.com/audio.wav", AudioURLType.url, id="https"),
+        pytest.param("http://example.com/audio.wav", AudioURLType.url, id="http"),
+        pytest.param("file:///path/to/audio.wav", AudioURLType.file_uri, id="file-uri"),
+        pytest.param("data:audio/wav;base64,UklGRg==", AudioURLType.base64, id="data-url"),
+        pytest.param("UklGRg==", AudioURLType.base64, id="base64"),
+    ],
+)
+def test_audio_url_chunk_non_path_urls_do_not_warn(url: str, url_type: AudioURLType) -> None:
+    assert _get_url_type_with_warnings(url) == (url_type, [])
 
 
 @pytest.mark.parametrize(
@@ -312,3 +401,92 @@ def test_image_url_chunk_conversion(
 def test_image_url_chunk_from_openai_rejects_missing_image_url() -> None:
     with pytest.raises(InvalidRequestException, match="image_url must be provided for image_url chunks."):
         ImageURLChunk.from_openai({"type": "image_url"})
+
+
+def _png_b64() -> str:
+    r"""Encode a 1x1 PNG as base64."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode("utf-8")
+
+
+def _wav_b64() -> str:
+    r"""Encode 100 ms of silence as base64 WAV."""
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.zeros(1600, dtype=np.float32), samplerate=16000, format="wav")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def test_image_chunk_accepts_data_url_string() -> None:
+    r"""Accept a base64 data URL string where a PIL image is expected."""
+    chunk = ImageChunk(image=f"data:image/png;base64,{_png_b64()}")  # type: ignore[arg-type]
+    assert chunk.image.size == (1, 1)
+
+
+def test_image_chunk_rejects_malformed_data_url() -> None:
+    r"""Fail fast at validation, not later at decode time, on a malformed data URL."""
+    with pytest.raises(ValidationError, match="Invalid base64 data URL"):
+        ImageChunk(image="data:text/plain,hello")  # type: ignore[arg-type]
+
+
+def test_image_chunk_model_dump_add_format_prefix_round_trips() -> None:
+    r"""Serialize with the `data:image/png;base64,` prefix and validate it back."""
+    chunk = ImageChunk(image=Image.new("RGB", (4, 4), "red"))
+    dumped = chunk.model_dump(context={"add_format_prefix": True})
+    assert dumped["image"].startswith("data:image/png;base64,")
+    assert ImageChunk.model_validate(dumped).image.size == (4, 4)
+
+
+@pytest.mark.parametrize(
+    "subtype",
+    [
+        pytest.param("image/x-icon", id="x-icon"),
+        pytest.param("image/svg+xml", id="svg-xml"),
+        pytest.param("image/vnd.microsoft.icon", id="vnd-microsoft-icon"),
+    ],
+)
+def test_image_chunk_from_openai_strips_data_url_with_non_word_subtype(subtype: str) -> None:
+    r"""Strip the data URL prefix for RFC 6838 subtypes containing `-`, `+` or `.`."""
+    chunk = ImageChunk.from_openai({"type": "image_url", "image_url": {"url": f"data:{subtype};base64,{_png_b64()}"}})
+    assert chunk.image.size == (1, 1)
+
+
+def test_image_chunk_from_openai_rejects_malformed_data_url() -> None:
+    r"""Reject a malformed data URL in an OpenAI image chunk."""
+    openai_chunk = {"type": "image_url", "image_url": {"url": "data:text/plain,hello"}}
+    with pytest.raises(ValueError, match="Invalid base64 data URL"):
+        ImageChunk.from_openai(openai_chunk)
+
+
+def test_audio_chunk_to_openai_strips_data_url_with_non_word_subtype() -> None:
+    r"""Strip the data URL prefix for an audio subtype containing `-`."""
+    b64 = _wav_b64()
+    chunk = AudioChunk(input_audio=f"data:audio/x-wav;base64,{b64}")
+
+    result = chunk.to_openai()
+
+    assert result["input_audio"] == {"format": "wav", "data": b64}
+
+
+def test_audio_chunk_to_openai_strips_data_url_with_media_type_parameter() -> None:
+    r"""Treat media-type parameters as part of the data URL header."""
+    b64 = _wav_b64()
+    chunk = AudioChunk(input_audio=f"data:audio/wav;charset=utf-8;base64,{b64}")
+
+    result = chunk.to_openai()
+
+    assert result["input_audio"] == {"format": "wav", "data": b64}
+
+
+def test_audio_chunk_to_openai_rejects_malformed_data_url() -> None:
+    r"""Reject a malformed data URL when serializing to OpenAI."""
+    chunk = AudioChunk(input_audio="data:text/plain,hello")
+    with pytest.raises(ValueError, match="Invalid base64 data URL"):
+        chunk.to_openai()
+
+
+def test_audio_chunk_to_openai_rejects_invalid_base64() -> None:
+    r"""Reject a payload that is not valid base64 when serializing to OpenAI."""
+    chunk = AudioChunk(input_audio="aGVsbG8")  # bad padding
+    with pytest.raises(ValueError, match="base64 decoding failed"):
+        chunk.to_openai()

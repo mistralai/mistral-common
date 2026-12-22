@@ -1,4 +1,5 @@
 import argparse
+from collections.abc import Sequence
 
 from mistral_common.integrations.chat_templates.chat_templates import (
     convert_tokenizer_to_chat_template,
@@ -8,7 +9,7 @@ from mistral_common.integrations.chat_templates.template_generator import MODEL_
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     r"""Generate a chat template and save it to a file."""
     parser = argparse.ArgumentParser(description="Generate a Mistral chat template")
     parser.add_argument(
@@ -70,7 +71,16 @@ def main() -> None:
         action="store_true",
         help="Embed literal BOS/EOS values instead of using bos_token/eos_token variables",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--no_generation_blocks",
+        action="store_true",
+        help=(
+            "Leave out the generation blocks around assistant turns, which only Transformers' "
+            "return_assistant_tokens_mask uses, for Jinja engines that do not parse the generation tag. "
+            "The rendered text is the same."
+        ),
+    )
+    args = parser.parse_args(argv)
 
     if args.plain_thinking and args.no_plain_thinking:
         parser.error("--plain_thinking and --no_plain_thinking are mutually exclusive")
@@ -104,6 +114,7 @@ def main() -> None:
                 system_prompt=args.default_system_prompt,
                 use_special_token_variables=not args.no_special_token_variables,
                 plain_thinking_support=plain_thinking_support,
+                use_generation_blocks=not args.no_generation_blocks,
             )
         except ValueError as e:
             parser.error(str(e))
@@ -140,6 +151,7 @@ def main() -> None:
                 model_settings_fields=model_settings_fields,
                 reasoning_effort_values=reasoning_effort_values,
                 reasoning_effort_default=args.reasoning_effort_default,
+                use_generation_blocks=not args.no_generation_blocks,
             )
         except ValueError as e:
             parser.error(str(e))

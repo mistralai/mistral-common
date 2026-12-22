@@ -138,7 +138,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
             case ToolChoiceEnum.any | ToolChoiceEnum.required:
                 raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
             case NamedToolChoice():
-                raise InvalidRequestException(f"No tools provided for tool choice `{choice.function.name}`")
+                raise InvalidRequestException("No tools provided for named tool choice.")
             case _ as unreachable:
                 assert_never(unreachable)
         force_tool_names = False
@@ -148,7 +148,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
                 name = choice.function.name
                 available = [tool.function.name for tool in tools]
                 if name not in available:
-                    raise InvalidRequestException(f"Tool choice `{name}` not found in available tools: {available}.")
+                    raise InvalidRequestException("Specified named tool choice was not found in the provided tools.")
                 tools = [tool for tool in tools if tool.function.name == name]
                 mode = _GrammarMode.required
                 force_tool_names = True
@@ -280,7 +280,9 @@ def _convert_tool_calls(
         " | ".join(f"({part})" for part in grammar_parts) if len(grammar_parts) > 1 else grammar_parts[0]
     )
 
-    return f"({grammar_tool_call})+" if parallel_tool_calls else grammar_tool_call
+    if parallel_tool_calls:
+        return f"({grammar_tool_call})+"
+    return f"({grammar_tool_call})" if len(grammar_parts) > 1 else grammar_tool_call
 
 
 class GrammarFactory:
@@ -421,8 +423,9 @@ class GrammarFactory:
                 ignored when mode is none.
             json_schema: Optional JSON schema additionally allowed by the grammar,
                 unioned with tool call and text alternatives. If `None`, no JSON
-                section is added. With tools and a mode other than `none`, the
-                `required` branch is rendered so plain text cannot replace the JSON
+                section is added; an empty schema `{}` allows any JSON value. With
+                tools and a mode other than `none`, the `required` branch is
+                rendered so plain text cannot replace the JSON
                 answer; think templates still allow text that does not start
                 like JSON before a tool call.
             parallel_tool_calls: If `True`, the grammar allows one or more tool
@@ -465,7 +468,7 @@ class GrammarFactory:
         if mode == _GrammarMode.required and not tools:
             raise ValueError(f"A forced tool call requires tools, please ensure to pass tools, got {tools=}.")
 
-        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema else None
+        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema is not None else None
         if json_schema_str is not None and tools and not json_only and mode == _GrammarMode.auto:
             # Free text before a tool call would also match the JSON answer and defeat the schema,
             # so the union with tools only allows JSON or tool calls.

@@ -1,5 +1,7 @@
 import builtins
 import logging
+import sys
+import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib.machinery import ModuleSpec
@@ -30,7 +32,6 @@ from mistral_common.imports import (
 _AVAILABILITY_CHECKS = (
     ("hf-hub", "huggingface_hub", is_hf_hub_installed),
     ("jinja2", "jinja2", is_jinja2_installed),
-    ("llguidance", "llguidance", is_llguidance_installed),
     ("sentencepiece", "sentencepiece", is_sentencepiece_installed),
     ("soundfile", "soundfile", is_soundfile_installed),
     ("soxr", "soxr", is_soxr_installed),
@@ -159,6 +160,38 @@ def test_is_package_installed(
 
 
 @pytest.mark.parametrize(
+    "delete_spec",
+    [
+        pytest.param(False, id="spec-is-none"),
+        pytest.param(True, id="spec-not-set"),
+    ],
+)
+def test_is_package_installed_when_module_in_sys_modules_has_no_spec(
+    monkeypatch: pytest.MonkeyPatch, delete_spec: bool
+) -> None:
+    package_name = "fake_mid_import_pkg"
+    module = types.ModuleType(package_name)
+    module.__spec__ = None
+    if delete_spec:
+        del module.__spec__
+    monkeypatch.setitem(sys.modules, package_name, module)
+
+    assert is_package_installed(package_name) is True
+
+
+@patch("importlib.util.find_spec", side_effect=ValueError("invalid spec"))
+def test_is_package_installed_returns_false_on_value_error_when_not_in_sys_modules(
+    mock_find_spec: MagicMock,
+) -> None:
+    package_name = "not_in_sys_modules_pkg"
+    assert package_name not in sys.modules
+
+    assert is_package_installed(package_name) is False
+
+    mock_find_spec.assert_called_once_with(package_name)
+
+
+@pytest.mark.parametrize(
     ("package_name", "is_installed", "error_message", "expected_error_message"),
     [
         pytest.param("package_name", True, None, None, id="package-present"),
@@ -204,6 +237,58 @@ def test_assert_package_installed(
     mock_is_package_installed.assert_called_once_with(package_name)
 
 
+def test_is_llguidance_installed_when_import_succeeds() -> None:
+    with patch.dict("sys.modules", {"llguidance": Mock()}):
+        assert is_llguidance_installed() is True
+
+
+@pytest.mark.parametrize(
+    ("import_error", "spec"),
+    [
+        pytest.param(ModuleNotFoundError("No module named 'llguidance'"), None, id="not-installed"),
+        pytest.param(
+            ImportError("libc.so.6: version 'GLIBC_2.31' not found"),
+            ModuleSpec(name="llguidance", loader=None),
+            id="unloadable-extension",
+        ),
+    ],
+)
+def test_is_llguidance_installed_when_import_fails(import_error: ImportError, spec: ModuleSpec | None) -> None:
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "llguidance":
+            raise import_error
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("importlib.util.find_spec", return_value=spec),
+        patch("builtins.__import__", side_effect=fake_import),
+    ):
+        assert is_llguidance_installed() is False
+
+
+def test_assert_llguidance_installed_when_installed_but_fails_to_import() -> None:
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "llguidance":
+            raise ImportError("libc.so.6: version 'GLIBC_2.31' not found")
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("importlib.util.find_spec", return_value=ModuleSpec(name="llguidance", loader=None)),
+        patch("builtins.__import__", side_effect=fake_import),
+        pytest.raises(ImportError) as exc_info,
+    ):
+        assert_llguidance_installed()
+
+    assert str(exc_info.value) == (
+        "`llguidance` is installed but `import llguidance` fails. "
+        "Please reinstall it with `pip install mistral-common[guidance]`"
+    )
+
+
 def test_is_opencv_installed_when_cv2_import_succeeds() -> None:
     with patch.dict("sys.modules", {"cv2": Mock()}):
         assert is_opencv_installed() is True
@@ -240,6 +325,33 @@ def test_is_opencv_installed_logs_broken_install_diagnostic(caplog: pytest.LogCa
 
 
 @pytest.mark.parametrize(
+    "import_error",
+    [
+        pytest.param(ImportError("numpy.core.multiarray failed to import"), id="import-error"),
+        pytest.param(RuntimeError("broken cv2"), id="other-error"),
+    ],
+)
+def test_assert_opencv_installed_when_cv2_is_installed_but_fails_to_import(import_error: Exception) -> None:
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "cv2":
+            raise import_error
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("mistral_common.imports.is_package_installed", return_value=True),
+        patch("builtins.__import__", side_effect=fake_import),
+        pytest.raises(ImportError) as exc_info,
+    ):
+        assert_opencv_installed()
+
+    assert str(exc_info.value) == (
+        "`opencv` is installed but `import cv2` fails. Please reinstall it with `pip install mistral-common[opencv]`"
+    )
+
+
+@pytest.mark.parametrize(
     ("is_installed_fn", "package_name", "expected_installed"),
     _AVAILABILITY_CASES,
 )
@@ -261,6 +373,7 @@ def test_dependency_availability_reports_package_state(
     ("package_name", "assert_installed_fn", "is_installed", "expected_error_message"),
     _ASSERTION_CASES,
 )
+@patch.dict("sys.modules", {"cv2": Mock(), "llguidance": Mock()})
 @patch("mistral_common.imports.is_package_installed")
 def test_dependency_assertion_reports_package_state(
     mock_is_package_installed: MagicMock,
@@ -284,14 +397,17 @@ def test_dependency_assertion_reports_package_state(
 def test_import_caches_are_cleared_after_a_case_fails() -> None:
     with pytest.raises(RuntimeError, match="simulated test failure"):
         with _isolated_import_caches():
-            with patch("mistral_common.imports.is_package_installed", return_value=True):
+            with (
+                patch.dict("sys.modules", {"cv2": Mock(), "llguidance": Mock()}),
+                patch("mistral_common.imports.is_package_installed", return_value=True),
+            ):
+                is_opencv_installed()
+                is_llguidance_installed()
                 for _, _, availability_check in _AVAILABILITY_CHECKS:
                     availability_check()
                 for _, _, assertion_check, _ in _ASSERTION_CHECKS:
                     assertion_check()
                 assert_opencv_installed()
-            with patch.dict("sys.modules", {"cv2": Mock()}):
-                is_opencv_installed()
 
             assert all(cached_check.cache_info().currsize == 1 for cached_check in _CACHED_IMPORT_CHECKS)
             raise RuntimeError("simulated test failure")

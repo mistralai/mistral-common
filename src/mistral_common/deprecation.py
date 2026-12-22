@@ -19,16 +19,14 @@ def deprecated_import(old_path: str, new_module: str, name: str, version: str) -
     Returns:
         The imported symbol from the new module.
     """
-    key = f"import:{old_path}.{name}"
-    if key not in _warned_keys:
-        _warned_keys.add(key)
-        warnings.warn(
-            f"Importing {name} from {old_path} is deprecated. "
-            f"Use {new_module}.{name} instead. "
-            f"Will be removed in {version}.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
+    warn_once(
+        f"import:{old_path}.{name}",
+        f"Importing {name} from {old_path} is deprecated. "
+        f"Use {new_module}.{name} instead. "
+        f"Will be removed in {version}.",
+        DeprecationWarning,
+        stacklevel=4,
+    )
     mod = importlib.import_module(new_module)
     return getattr(mod, name)
 

@@ -926,6 +926,14 @@ def build_system_then_audio_user_request(
     )
 
 
+def build_system_then_audio_url_user_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a request with a text-only system message followed by a user message with an audio URL."""
+    return InstructRequest[ChatMessage, Tool](
+        messages=[SystemMessage(content="hello"), UserMessage(content=[build_silent_audio_url_chunk()])],
+        settings=settings or ModelSettings.none(),
+    )
+
+
 # --- System message content variants ---
 
 
@@ -1014,6 +1022,24 @@ def build_assistant_text_chunk_request(*, settings: ModelSettings | None) -> Ins
     r"""Build an assistant turn containing one text chunk."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(content=[TextChunk(text="A1")]), settings=settings
+    )
+
+
+def build_trailing_spaces_assistant_request(
+    *, prefix: bool, settings: ModelSettings | None
+) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build an assistant turn whose text content ends with two spaces."""
+    return build_user_then_assistant_request(
+        assistant=AssistantMessage(content="b  ", prefix=prefix), settings=settings
+    )
+
+
+def build_trailing_spaces_assistant_chunk_request(
+    *, prefix: bool, settings: ModelSettings | None
+) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build an assistant turn whose single text chunk ends with two spaces."""
+    return build_user_then_assistant_request(
+        assistant=AssistantMessage(content=[TextChunk(text="b  ")], prefix=prefix), settings=settings
     )
 
 

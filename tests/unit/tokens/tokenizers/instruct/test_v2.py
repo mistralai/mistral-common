@@ -15,7 +15,7 @@ from mistral_common.protocol.instruct.messages import (
 )
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, Tokenized
+from mistral_common.tokens.tokenizers.base import InstructTokenizer, MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_arbitrary_tool_call_id_request,
@@ -33,8 +33,9 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_tool_message_request,
     build_tools_multiturn_request,
     build_tools_singleturn_request,
+    build_trailing_spaces_assistant_request,
 )
-from tests.utils import assert_tokenized_equal, decode_keep
+from tests.utils.tokenized import assert_tokenized_equal, decode_keep
 
 # fmt: off
 _NORMAL_TOKENS = [1, 3, 1032, 4, 1055, 2, 3, 1045, 4, 1049, 2]
@@ -90,7 +91,8 @@ _NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS = [
     1501, 7567, 1629, 2032, 1113, 29490, 1316, 1113, 17452, 2032, 10598, 29512, 2032, 1113, 29565, 29507, 1743,
     29561, 2, 8, 1501, 7567, 1629, 2032, 1113, 29490, 1316, 1113, 4557, 2032, 1113, 29565, 29507, 10925, 9
 ]
-_TRAILING_SPACES_STRIPPED_TOKENS = [1, 3, 1032, 4, 1055, 2]
+_TRAILING_SPACES_KEPT_TOKENS = [1, 3, 1032, 4, 1055, 1027, 2]
+_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS = [1, 3, 1032, 4, 1055]
 _RESULTS_RESET_AT_CALL_TURN_TOKENS = [
     1, 3, 1032, 4, 5, 1501, 7567, 1629, 2032, 1113, 29490, 1316, 1113, 17452, 2032, 1139, 1743, 29561, 2, 8,
     1501, 7567, 1629, 2032, 1113, 29490, 1316, 1113, 4557, 2032, 1113, 29480, 29507, 10925, 9, 5, 1501, 7567,
@@ -111,29 +113,70 @@ _ARBITRARY_TOOL_CALL_ID_TOKENS = [
 ]
 # fmt: on
 
-_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS)
-_SYSTEM_SINGLETURN_EXPECTED = Tokenized(tokens=_SYSTEM_SINGLETURN_TOKENS)
-_SYSTEM_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_MULTITURN_TOKENS)
-_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(tokens=_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1049])
-_TOOLS_SINGLETURN_EXPECTED = Tokenized(tokens=_TOOLS_SINGLETURN_TOKENS)
-_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_TOOLS_MULTITURN_TOKENS)
-_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_TOOLS_MULTITURN_TOKENS)
-_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(tokens=_ASSISTANT_TOOL_CALLS_TOKENS)
-_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TOOL_MESSAGE_TOKENS)
-_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_EXPECTED = Tokenized(
-    tokens=_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_TOKENS
+_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_SYSTEM_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_TOOL_RESULT_PLAIN_STRING_EXPECTED = Tokenized(tokens=_TOOL_RESULT_PLAIN_STRING_TOKENS)
-_TOOL_RESULT_JSON_OBJECT_STRING_EXPECTED = Tokenized(tokens=_TOOL_RESULT_JSON_OBJECT_STRING_TOKENS)
-_TOOL_RESULT_TEXT_CHUNK_LIST_EXPECTED = Tokenized(tokens=_TOOL_RESULT_TEXT_CHUNK_LIST_TOKENS)
-_TOOL_RESULT_WITHOUT_CALL_TURN_EXPECTED = Tokenized(tokens=_TOOL_RESULT_WITHOUT_CALL_TURN_TOKENS)
-_MULTIPLE_RESULTS_IN_HISTORY_EXPECTED = Tokenized(tokens=_MULTIPLE_RESULTS_IN_HISTORY_TOKENS)
-_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(tokens=_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS)
-_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(tokens=_TRAILING_SPACES_STRIPPED_TOKENS)
-_RESULTS_RESET_AT_CALL_TURN_EXPECTED = Tokenized(tokens=_RESULTS_RESET_AT_CALL_TURN_TOKENS)
-_RESULTS_RESET_AT_USER_EXPECTED = Tokenized(tokens=_RESULTS_RESET_AT_USER_TOKENS)
-_RESULTS_WITHOUT_USER_EXPECTED = Tokenized(tokens=_RESULTS_WITHOUT_USER_TOKENS)
-_ARBITRARY_TOOL_CALL_ID_EXPECTED = Tokenized(tokens=_ARBITRARY_TOOL_CALL_ID_TOKENS)
+_SYSTEM_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1049], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOLS_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(
+    tokens=_ASSISTANT_TOOL_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TOOL_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_EXPECTED = Tokenized(
+    tokens=_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_PLAIN_STRING_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_PLAIN_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_JSON_OBJECT_STRING_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_JSON_OBJECT_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_TEXT_CHUNK_LIST_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_TEXT_CHUNK_LIST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_WITHOUT_CALL_TURN_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_WITHOUT_CALL_TURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_MULTIPLE_RESULTS_IN_HISTORY_EXPECTED = Tokenized(
+    tokens=_MULTIPLE_RESULTS_IN_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(
+    tokens=_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_TRAILING_SPACES_KEPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(
+    tokens=_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS,
+    prefix_ids=[1055],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_RESULTS_RESET_AT_CALL_TURN_EXPECTED = Tokenized(
+    tokens=_RESULTS_RESET_AT_CALL_TURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_RESULTS_RESET_AT_USER_EXPECTED = Tokenized(
+    tokens=_RESULTS_RESET_AT_USER_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_RESULTS_WITHOUT_USER_EXPECTED = Tokenized(
+    tokens=_RESULTS_WITHOUT_USER_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ARBITRARY_TOOL_CALL_ID_EXPECTED = Tokenized(
+    tokens=_ARBITRARY_TOOL_CALL_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _NORMAL_TEXT = "<s>[INST]▁a[/INST]▁b</s>[INST]▁c[/INST]▁d</s>"
 _SYSTEM_SINGLETURN_TEXT = "<s>[INST]▁SYSTEM<0x0A><0x0A>a[/INST]"
@@ -181,7 +224,8 @@ _NON_ASCII_TOOLS_CALLS_AND_RESULTS_TEXT = (
     '][/AVAILABLE_TOOLS][INST]▁a[/INST][TOOL_CALLS]▁[{"name":▁"f",▁"arguments":▁{"x":▁"é"}}]</s>'
     '[TOOL_RESULTS]▁[{"name":▁"f",▁"content":▁"é"}][/TOOL_RESULTS]'
 )
-_TRAILING_SPACES_STRIPPED_TEXT = "<s>[INST]▁a[/INST]▁b</s>"
+_TRAILING_SPACES_KEPT_TEXT = "<s>[INST]▁a[/INST]▁b▁▁</s>"
+_PREFIX_TRAILING_SPACES_STRIPPED_TEXT = "<s>[INST]▁a[/INST]▁b"
 _RESULTS_RESET_AT_CALL_TURN_TEXT = (
     '<s>[INST]▁a[/INST][TOOL_CALLS]▁[{"name":▁"f",▁"arguments":▁{}}]</s>'
     '[TOOL_RESULTS]▁[{"name":▁"f",▁"content":▁"r"}][/TOOL_RESULTS]'
@@ -294,11 +338,6 @@ def _build_non_ascii_tools_calls_and_results_request() -> InstructRequest[ChatMe
             ToolMessage(name="f", content="é"),
         ],
     )
-
-
-def _build_trailing_spaces_stripped_request() -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a v2 request with trailing assistant-content spaces."""
-    return InstructRequest[ChatMessage, Tool](messages=[UserMessage(content="a"), AssistantMessage(content="b  ")])
 
 
 def _build_results_reset_at_call_turn_request() -> InstructRequest[ChatMessage, Tool]:
@@ -461,10 +500,16 @@ def _build_parallel_results_request() -> InstructRequest[ChatMessage, Tool]:
             id="non-ascii-tools-calls-and-results",
         ),
         pytest.param(
-            _build_trailing_spaces_stripped_request,
-            _TRAILING_SPACES_STRIPPED_EXPECTED,
-            _TRAILING_SPACES_STRIPPED_TEXT,
-            id="trailing-spaces-stripped",
+            partial(build_trailing_spaces_assistant_request, prefix=False, settings=None),
+            _TRAILING_SPACES_KEPT_EXPECTED,
+            _TRAILING_SPACES_KEPT_TEXT,
+            id="shared-trailing-spaces-kept",
+        ),
+        pytest.param(
+            partial(build_trailing_spaces_assistant_request, prefix=True, settings=None),
+            _PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED,
+            _PREFIX_TRAILING_SPACES_STRIPPED_TEXT,
+            id="shared-prefix-trailing-spaces-stripped",
         ),
         pytest.param(
             _build_results_reset_at_call_turn_request,
@@ -505,7 +550,9 @@ def test_encode_instruct(
     expected_text: str,
 ) -> None:
     r"""Preserve complete v2 instruct encodings for each request shape."""
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -558,7 +605,7 @@ def test_encode_instruct_rejected(
     request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=request)
+        tokenizer.encode_instruct(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
 def test_rejects_multiple_results_for_one_v2_turn(tokenizer: InstructTokenizer) -> None:
@@ -569,4 +616,4 @@ def test_rejects_multiple_results_for_one_v2_turn(tokenizer: InstructTokenizer) 
         expected_exception=UnsupportedTokenizerFeatureException,
         match=_PARALLEL_RESULTS_MESSAGE,
     ):
-        tokenizer.encode_instruct(request=request)
+        tokenizer.encode_instruct(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)

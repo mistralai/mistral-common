@@ -319,7 +319,7 @@ def test_from_openai_imports_image_chunk_dump(image_prefix: str) -> None:
         pytest.param({"type": "image"}, r"image\n  Field required", id="missing-image"),
         pytest.param(
             {"type": "image", "image": "data:image/png;base64"},
-            r"Invalid base64 data URL data:image/png;base64",
+            r"Invalid base64 data URL: expected the form",
             id="malformed-data-url",
         ),
     ],
@@ -407,6 +407,16 @@ def test_finetuning_assistant_message_openai_round_trip_omits_weight() -> None:
             {"role": "assistant", "content": "Hi", "reasoning_content": "Only reasoning"},
             AssistantMessage(content=[ThinkChunk(thinking="Only reasoning", closed=True), TextChunk(text="Hi")]),
             id="reasoning-content-before-string-content",
+        ),
+        pytest.param(
+            {"role": "assistant", "content": "Hi", "reasoning": ""},
+            AssistantMessage(content="Hi"),
+            id="empty-reasoning-is-dropped",
+        ),
+        pytest.param(
+            {"role": "assistant", "content": "Hi", "reasoning_content": ""},
+            AssistantMessage(content="Hi"),
+            id="empty-reasoning-content-is-dropped",
         ),
     ],
 )
@@ -640,6 +650,36 @@ def test_to_openai_does_not_warn_without_think_chunks() -> None:
         result = message.to_openai()
 
     assert result == {"role": "assistant", "content": "Plain text"}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param([ThinkChunk(thinking="Still thinking", closed=False)], id="single-open"),
+        pytest.param(
+            [ThinkChunk(thinking="Done", closed=True), ThinkChunk(thinking="Still thinking", closed=False)],
+            id="closed-then-open",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "reasoning_field_format",
+    [None, ReasoningFieldFormat.reasoning, ReasoningFieldFormat.reasoning_content],
+)
+def test_to_openai_rejects_open_think_chunk_in_flat_reasoning_format(
+    content: list[Any],
+    reasoning_field_format: ReasoningFieldFormat | None,
+) -> None:
+    message = AssistantMessage(content=content, prefix=True)
+    with pytest.raises(InvalidAssistantMessageException, match="closed=False"):
+        message.to_openai(reasoning_field_format=reasoning_field_format)
+
+
+def test_to_openai_round_trip_preserves_open_think_chunk_with_thinking_chunks() -> None:
+    message = AssistantMessage(content=[ThinkChunk(thinking="Still thinking", closed=False)], prefix=True)
+    exported = message.to_openai(reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
+    rebuilt = AssistantMessage.from_openai(exported)
+    assert rebuilt.content == [ThinkChunk(thinking="Still thinking", closed=False)]
 
 
 def test_to_openai_does_not_warn_with_none_content() -> None:

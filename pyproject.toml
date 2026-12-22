@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=42", "wheel", "build"]
+requires = ["setuptools>=77.0.3", "build"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "mistral_common"
-version = "1.13.1"
+version = "2.0.0rc1"
 description = "Mistral-common is a library of common utilities for Mistral AI."
 authors = [{name = "Mistral AI", email = "oss@mistral.ai"}]
 license = "Apache-2.0"
@@ -19,13 +19,12 @@ dependencies = [
     "tiktoken>=0.12.0; python_version >= '3.14'",
     "pillow>=10.3.0",
     "requests>=2.0.0",
-    "numpy>=1.25,<2.4; python_version <= '3.12'",
-    "numpy>=1.25; python_version > '3.12'",
+    "numpy>=1.25,<3.0",
     "pydantic-extra-types[pycountry]>=2.10.5",
 ]
 
 [project.optional-dependencies]
-opencv = ["opencv-python-headless>=4.0.0"]
+opencv = ["opencv-python-headless>=4.10.0.84"]
 sentencepiece = ["sentencepiece>=0.2.0"]
 soundfile = ["soundfile>=0.12.1"]
 soxr = ["soxr>=0.5.0"]
@@ -75,6 +74,7 @@ docs = [
 test-integrations = [
     "transformers>=5.0.0",
     "regex>=2025.10.22",
+    "minijinja>=3.1.0",
 ]
 
 
@@ -99,11 +99,20 @@ warn_unused_ignores = true
 exclude = ["docs", "tools", "build"]
 
 [[tool.mypy.overrides]]
-module = ["sentencepiece.*", "cv2", "cv2.*","soxr", "soundfile", "llguidance", "llguidance.*", "jinja2", "jinja2.*", "tokenizers", "tokenizers.*", "transformers", "transformers.*"]
+module = ["sentencepiece.*", "cv2", "cv2.*","soxr", "soundfile", "llguidance", "llguidance.*", "jinja2", "jinja2.*", "minijinja", "minijinja.*", "tokenizers", "tokenizers.*", "transformers", "transformers.*", "vllm", "vllm.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["./tests"]
+# Downstream tests need an external runtime (latest vLLM / Transformers) and are
+# ignored by default; run them via scripts/run_downstream_tests.py, which passes
+# `-o addopts=""` to lift this ignore.
+addopts = "--ignore=tests/integration/downstream"
+markers = [
+    "downstream: tests that need an external runtime (latest vLLM / Transformers); run via scripts/run_downstream_tests.py",
+    "vllm: downstream tests requiring vLLM",
+    "transformers: downstream tests requiring Transformers",
+]
 
 [tool.coverage.run]
 omit = ["tests", "*src/mistral_common/data*"]
@@ -113,6 +122,3 @@ skip_covered = true
 
 [tool.setuptools]
 include-package-data = true
-
-[tool.setuptools.packages.find]
-where = ["src"]
