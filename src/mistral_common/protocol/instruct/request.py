@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from enum import StrEnum, auto
-from typing import Any, ClassVar, Generic
+from typing import Any, ClassVar, Generic, assert_never
 
 from pydantic import ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
@@ -18,7 +18,7 @@ from mistral_common.protocol.instruct.messages import (
     ChatMessageType,
     ReasoningFieldFormat,
 )
-from mistral_common.protocol.instruct.tool_calls import Tool, ToolChoice, ToolChoiceEnum, ToolType
+from mistral_common.protocol.instruct.tool_calls import NamedToolChoice, Tool, ToolChoice, ToolChoiceEnum, ToolType
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 _CONTINUE_FINAL_MESSAGE_ERROR = "continue_final_message=True requires final message to be an assistant."
@@ -365,8 +365,10 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             match self.tool_choice:
                 case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.required:
                     openai_tool_choice = self.tool_choice
-                case _:
+                case NamedToolChoice():
                     openai_tool_choice = self.tool_choice.model_dump()
+                case _:
+                    assert_never(self.tool_choice)
 
             openai_request["tool_choice"] = openai_tool_choice
 

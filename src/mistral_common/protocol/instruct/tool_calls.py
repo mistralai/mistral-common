@@ -102,9 +102,6 @@ class ToolTypes(StrEnum):
 class ToolChoiceEnum(StrEnum):
     r"""Enum controlling how the model selects tools.
 
-    The legacy value `"any"` is coerced to `required` on lookup and
-    deserialization for backwards compatibility, but is not an enum member.
-
     Attributes:
         auto: Model automatically decides whether to call tools.
         none: Model will not call any tools.
@@ -122,6 +119,8 @@ class ToolChoiceEnum(StrEnum):
 
     @classmethod
     def _missing_(cls, value: object) -> "ToolChoiceEnum | None":
+        # Coerce legacy `"any"` to `required` for backwards compatibility without
+        # exposing it as an enum member or in JSON schemas.
         if value == "any":
             return cls.required
         return None
