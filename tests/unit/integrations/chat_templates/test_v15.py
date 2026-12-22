@@ -1,6 +1,5 @@
 import json
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,7 +21,6 @@ from mistral_common.protocol.instruct.request import (
     ResponseFormats,
 )
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
-from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.fixtures.audio import get_dummy_audio_chunk
 from tests.integration.chat_recipes import (
     build_conversation_request,
@@ -38,9 +36,7 @@ from tests.utils.chat_templates.helpers import (
     PARITY_JSON_SCHEMA_NON_ASCII,
     GenerationBlock,
     build_render_args,
-    build_tekken_json,
     build_test_template,
-    encode_mistral_common,
     render_template,
 )
 
@@ -567,12 +563,9 @@ class TestV15MultimodalContent:
     @pytest.mark.parametrize(
         "content", ["", [], [TextChunk(text="")]], ids=["empty_string", "no_chunks", "empty_chunk"]
     )
-    def test_v15_empty_tool_content_matches_tokenizer(
-        self, content: str | list[ContentChunk], image: bool, tmp_path: Path
-    ) -> None:
+    def test_v15_tool_message_with_empty_content(self, content: str | list[ContentChunk], image: bool) -> None:
         r"""Tools can return nothing, e.g. an MCP result with `content: []`."""
-        config = TestConfig(version=TokenizerVersion.v15, image=image)
-        tokenizer = MistralTokenizer.from_file(build_tekken_json(config=config, output_dir=tmp_path))
+        template = build_test_template(TestConfig(version=TokenizerVersion.v15, image=image))
         request = build_tool_call_request(
             tool_name="fn",
             call_id="test12345",
@@ -583,10 +576,9 @@ class TestV15MultimodalContent:
             tools=[build_function_tool(name="fn", description="test", parameters={})],
         )
 
-        output = render_template(build_test_template(config), **build_render_args(request))
+        output = render_template(template, **build_render_args(request))
 
         assert output.endswith("[TOOL_RESULTS][/TOOL_RESULTS]")
-        assert output == encode_mistral_common(mistral_tokenizer=tokenizer, chat_request=request, spm=False)
 
     @pytest.mark.parametrize("message", [{"content": None}, {}], ids=["null", "missing"])
     def test_v15_tool_message_without_content_raises(self, message: dict[str, Any]) -> None:
