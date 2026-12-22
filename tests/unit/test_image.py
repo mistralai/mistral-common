@@ -295,3 +295,83 @@ def test_image_from_chunk_rejects_invalid_base64_payload() -> None:
     chunk = ImageURLChunk(image_url="data:image/png;base64,aGVsbG8")  # bad padding
     with pytest.raises(ValueError, match="payload is not valid base64"):
         image_from_chunk(chunk=chunk)
+
+
+def _noise_image(mode: str = "RGB", size: tuple[int, int] = (32, 32)) -> Image.Image:
+    rng = np.random.default_rng(seed=0)
+    channels = len(Image.new(mode=mode, size=(1, 1)).getbands())
+    pixels = rng.integers(low=0, high=256, size=(*size, channels), dtype=np.uint8)
+    return Image.fromarray(pixels.squeeze(axis=-1) if channels == 1 else pixels, mode=mode)
+
+
+def _encoded_b64(image: Image.Image, image_format: str, **save_kwargs: Any) -> str:
+    buffer = BytesIO()
+    image.save(buffer, format=image_format, **save_kwargs)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _decoded_pixels(b64_or_data_url: str) -> np.ndarray:
+    return np.asarray(maybe_load_image_from_str_or_bytes(b64_or_data_url))
+
+
+@pytest.mark.parametrize(
+    ("image_format", "save_kwargs"),
+    [
+        pytest.param("JPEG", {"quality": 100}, id="jpeg"),
+        pytest.param("WEBP", {"lossless": True}, id="webp-lossless"),
+        pytest.param("WEBP", {"quality": 90}, id="webp-lossy"),
+    ],
+)
+def test_serialize_image_does_not_recompress_lossy_formats(image_format: str, save_kwargs: dict[str, Any]) -> None:
+    source = _encoded_b64(image=_noise_image(), image_format=image_format, **save_kwargs)
+    chunk = ImageChunk(image=source)  # type: ignore[arg-type]
+
+    serialized = chunk.model_dump(context={"add_format_prefix": True})["image"]
+
+    assert serialized.startswith("data:image/png;base64,")
+    np.testing.assert_array_equal(_decoded_pixels(serialized), _decoded_pixels(source))
+
+
+@pytest.mark.parametrize("image_format", ["PNG", "GIF", "BMP", "TIFF"])
+def test_serialize_image_keeps_lossless_formats(image_format: str) -> None:
+    source = _encoded_b64(image=_noise_image(mode="P" if image_format == "GIF" else "RGB"), image_format=image_format)
+    chunk = ImageChunk(image=source)  # type: ignore[arg-type]
+
+    serialized = chunk.model_dump(context={"add_format_prefix": True})["image"]
+
+    assert serialized.startswith(f"data:image/{image_format.lower()};base64,")
+    np.testing.assert_array_equal(_decoded_pixels(serialized), _decoded_pixels(source))
+
+
+def test_image_chunk_to_openai_does_not_recompress_jpeg() -> None:
+    source = _encoded_b64(image=_noise_image(), image_format="JPEG", quality=100)
+
+    url = ImageChunk(image=source).to_openai()["image_url"]["url"]  # type: ignore[arg-type]
+
+    np.testing.assert_array_equal(_decoded_pixels(url), _decoded_pixels(source))
+
+
+def test_serialize_image_handles_read_only_format() -> None:
+    # Pillow reads XPM but cannot write it.
+    xpm = b'/* XPM */\nstatic char *x[] = {\n"2 1 2 1",\n"a c #FF0000",\n"b c #0000FF",\n"ab"\n};\n'
+    chunk = ImageChunk(image=xpm)  # type: ignore[arg-type]
+    assert chunk.image.format == "XPM"
+
+    serialized = chunk.model_dump(context={"add_format_prefix": True})["image"]
+
+    assert serialized.startswith("data:image/png;base64,")
+    np.testing.assert_array_equal(
+        np.asarray(maybe_load_image_from_str_or_bytes(serialized).convert("RGB")),
+        np.asarray(chunk.image.convert("RGB")),
+    )
+
+
+def test_serialize_image_converts_modes_png_cannot_store() -> None:
+    source = _encoded_b64(image=_noise_image(mode="CMYK"), image_format="JPEG", quality=100)
+    chunk = ImageChunk(image=source)  # type: ignore[arg-type]
+    assert chunk.image.mode == "CMYK"
+
+    serialized = chunk.model_dump(context={"add_format_prefix": True})["image"]
+
+    assert serialized.startswith("data:image/png;base64,")
+    np.testing.assert_array_equal(_decoded_pixels(serialized), np.asarray(chunk.image.convert("RGBA")))
