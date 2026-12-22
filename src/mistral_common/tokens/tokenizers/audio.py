@@ -863,7 +863,7 @@ class AudioEncoder:
     def _encode_audio_url_chunk(self, content: AudioURLChunk) -> AudioEncoding:
         url_type = content.get_url_type()
 
-        if url_type in {AudioURLType.file, AudioURLType.file_uri}:
+        if url_type == AudioURLType.file_uri:
             audio = Audio.from_file(content.url)
         elif url_type == AudioURLType.url:
             audio = Audio.from_url(content.url, strict=True, timeout=None)

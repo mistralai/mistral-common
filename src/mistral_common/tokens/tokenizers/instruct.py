@@ -76,18 +76,6 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
         self.audio_encoder = audio_encoder
         super().__init__(tokenizer, image_encoder, audio_encoder)
 
-    @property
-    def mm_encoder(self) -> ImageEncoder | None:
-        r"""Deprecated alias for `image_encoder`.
-
-        Returns:
-            The image encoder, or `None` if image support is not configured.
-        """
-        # this function is deprecated, use image_encoder instead
-        # TODO(Patrick) - throw a deprecation warning once
-        # changes applied to vllm and transformers
-        return self.image_encoder
-
     def start(self) -> list[int]:
         r"""Return the start tokens of every encoded request.
 

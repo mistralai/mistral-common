@@ -2,14 +2,12 @@ import base64
 import io
 from collections.abc import Mapping
 from enum import StrEnum, auto
-from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from mistral_common.base import MistralBase
-from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import InvalidRequestException
 from mistral_common.image import SerializableImage
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
@@ -63,7 +61,7 @@ class ChunkTypes(StrEnum):
         image: An image provided as raw data (PIL image, base64, URL or path).
         image_url: An image referenced by URL or base64 data URL.
         input_audio: Audio provided inline as base64 or raw bytes.
-        audio_url: Audio referenced by URL, file path, file URI or base64.
+        audio_url: Audio referenced by URL, file URI or base64.
         thinking: A reasoning/thinking chunk from the assistant.
 
     Examples:
@@ -284,32 +282,23 @@ class AudioURLType(StrEnum):
         url: An http(s) URL.
         base64: A base64-encoded audio string. May be prefixed with
             `data:audio/<format>;base64,`.
-        file: A local file path without a scheme (e.g., /path/to/file). Deprecated and will be
-            removed in 2.0.0: use a file URI instead.
         file_uri: A file URI (e.g., `file:///path/to/file`).
     """
 
     url = auto()
     base64 = auto()
-    file = auto()
     file_uri = auto()
 
 
-_BARE_AUDIO_PATH_DEPRECATION = (
-    "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
-    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
-)
-
-
 class AudioURLChunk(BaseContentChunk):
-    r"""Audio content referenced by URL, path, file URI or base64.
+    r"""Audio content referenced by URL, file URI or base64.
 
     The URL kind is resolved lazily by `get_url_type`; the audio itself is
     loaded at tokenization time.
 
     Attributes:
         audio_url: The audio reference. Either an AudioURL instance or a
-            plain string (URL, file URI, base64, or a local file path, which is deprecated).
+            plain string (URL, file URI, or base64).
 
     Examples:
         >>> audio_url_chunk = AudioURLChunk(audio_url="https://example.com/audio.mp3")
@@ -335,9 +324,8 @@ class AudioURLChunk(BaseContentChunk):
         Note:
             URLs should be either:
             - a valid URL (http:// or https://)
-            - a valid file path (e.g. /path/to/file); deprecated and will be removed in 2.0.0, use a file URI
             - a valid file URI (e.g. file:///path/to/file)
-            - a base64 encoded audio. It is assumed to be base64 encoded if it is not a valid URL or file path.
+            - a base64 encoded audio. It is assumed to be base64 encoded if it is not a valid URL or file URI.
 
         Returns:
             The detected AudioURLType for this chunk's URL.
@@ -353,24 +341,7 @@ class AudioURLChunk(BaseContentChunk):
         elif url_scheme == "file":
             return AudioURLType.file_uri
 
-        try:
-            url_path = Path(self.url)
-            exist_path = url_path.exists()
-        except OSError:  # File name too long
-            exist_path = False
-
-        if exist_path:
-            # Warn here so that the warning points at the caller of `get_url_type`.
-            warn_once(
-                key=_BARE_AUDIO_PATH_DEPRECATION,
-                message=_BARE_AUDIO_PATH_DEPRECATION,
-                category=FutureWarning,
-                stacklevel=3,
-            )
-            return AudioURLType.file
-
-        # Reject explicit unsupported URL schemes (single-letter schemes exclude Windows drive paths like C:\...).
-        if url_scheme and len(url_scheme) > 1:
+        if url_scheme:
             raise InvalidRequestException("Unsupported audio URL scheme: expected http, https, file, or data.")
 
         return AudioURLType.base64

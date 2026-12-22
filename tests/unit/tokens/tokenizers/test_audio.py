@@ -546,15 +546,17 @@ def test_audio_encoder_chunk_dispatch_inline_bytes() -> None:
     assert np.allclose(encoding.audio.audio_array, source.audio_array, atol=1e-3)
 
 
-def test_audio_encoder_chunk_dispatch_local_path(tmp_path: Path) -> None:
+def test_audio_encoder_chunk_dispatch_file_uri_and_rejects_bare_path(tmp_path: Path) -> None:
     audio = Audio(audio_array=_sin_wave(24_000, 1.0), sampling_rate=24_000, format="wav")
     wav_path = tmp_path / "sample.wav"
     _write_wav(wav_path, audio.audio_array, audio.sampling_rate)
 
-    for url in (str(wav_path), wav_path.as_uri()):
-        encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
-        assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
+    encoding = _audio_encoder()(AudioURLChunk(audio_url=wav_path.as_uri()))
+    assert encoding.audio is not None
+    assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
+
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        _audio_encoder()(AudioURLChunk(audio_url=str(wav_path)))
 
 
 def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
