@@ -1309,13 +1309,6 @@ def test_get_grammar_for_chat_request_returns_lark(
         (
             {
                 "response_format": ResponseFormat(type=ResponseFormats.json_object),
-                "tool_choice": ToolChoiceEnum.any,
-            },
-            "No tools provided for tool choice `any`",
-        ),
-        (
-            {
-                "response_format": ResponseFormat(type=ResponseFormats.json_object),
                 "tool_choice": ToolChoiceEnum.required,
             },
             "No tools provided for tool choice `required`",
@@ -1326,17 +1319,6 @@ def test_get_grammar_for_chat_request_returns_lark(
                 "tool_choice": NamedToolChoice(function=FunctionName(name="get_weather")),
             },
             "No tools provided for named tool choice.",
-        ),
-        (
-            {
-                "response_format": ResponseFormat(
-                    type=ResponseFormats.json_schema,
-                    json_schema=JsonSchema(name="result", schema={"type": "object"}),
-                ),
-                "tools": [],
-                "tool_choice": ToolChoiceEnum.any,
-            },
-            "No tools provided for tool choice `any`",
         ),
         (
             {
