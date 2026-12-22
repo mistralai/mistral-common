@@ -1,5 +1,6 @@
 r"""Registry, recipe and tokenizer-configuration invariants for public chat cases."""
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from importlib import import_module
@@ -23,7 +24,11 @@ from tests.integration.chat_recipes import ChatRecipe
 from tests.integration.chat_registry import ALL_PUBLIC_CASES, ALL_SUCCESS_CASES
 from tests.integration.chat_v3_cases import PairedChatCase
 from tests.integration.chat_v7_cases import V7_DIRECT_EQUALITY_CASES, V7DirectEqualityCase
-from tests.integration.expected_results import _EXPECTED_ROOT
+from tests.integration.expected_results import (
+    _EXPECTED_ROOT,
+    EXPECTED_MANIFEST_FILENAME,
+    EXPECTED_PLACEHOLDER_MANIFEST_FILENAME,
+)
 from tests.integration.tokenizer_configurations import (
     BUNDLED_SPM_V1_TEST,
     BUNDLED_TEKKEN_V3_MM_PATCH2_TEST,
@@ -273,6 +278,20 @@ def test_expected_manifest_directories_match_success_cases() -> None:
     success_case_ids.update(case.case_id for case in SPEECH_SUCCESS_CASES)
 
     assert manifest_directories == success_case_ids
+
+
+def test_expected_placeholder_manifests_match_media_cases() -> None:
+    r"""Verify every media-bearing chat case (and only those) has a sibling `expected_placeholder.json` manifest."""
+    placeholder_case_ids = {
+        path.parent.name for path in _EXPECTED_ROOT.glob(f"*/{EXPECTED_PLACEHOLDER_MANIFEST_FILENAME}")
+    }
+    media_chat_case_ids: set[str] = set()
+    for case in ALL_SUCCESS_CASES:
+        manifest = json.loads((_EXPECTED_ROOT / case.case_id / EXPECTED_MANIFEST_FILENAME).read_text())
+        if manifest["images"] or manifest["audios"]:
+            media_chat_case_ids.add(case.case_id)
+
+    assert placeholder_case_ids == media_chat_case_ids
 
 
 def test_missing_pinned_tokenizer_names_provisioning_script(tmp_path: Path) -> None:

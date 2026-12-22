@@ -1,5 +1,7 @@
 import base64
+import errno
 import logging
+import os
 from dataclasses import dataclass
 from enum import StrEnum, auto
 from io import BytesIO
@@ -7,7 +9,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from mistral_common.image import (
     SerializableImage,
@@ -73,34 +75,43 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         The image as a PIL Image object.
 
     Raises:
-        ValueError: If the URL scheme is unsupported, a file URI points to a non-local host,
-            or a data URL is malformed, its payload is not valid base64, or its payload is not a decodable image.
+        ValueError: If the URL scheme is unsupported, a file URI points to a non-local host or to a file
+            that cannot be read or is not a decodable image, or a data URL is malformed, its payload is not
+            valid base64, or its payload is not a decodable image.
+        ImageDecodeException: If downloading or decoding the image from an HTTP(S) URL fails.
     """
     if isinstance(chunk, ImageChunk):
         return chunk.image
     url = chunk.get_url()
-    if url.startswith("data:"):
+    if url[:5].lower() == "data:":
         data = maybe_strip_base64_data_url_prefix(url)
         try:
             image_data = base64.b64decode(data)
         except ValueError as e:
-            raise ValueError(f"Invalid image data URL {url[:64]}: payload is not valid base64.") from e
+            raise ValueError("Invalid image data URL: payload is not valid base64.") from e
         try:
             return Image.open(BytesIO(image_data))
         except Exception as e:
-            raise ValueError(f"Invalid image data URL {url[:64]}: payload is not a decodable image.") from e
+            raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
     if url.startswith("file://"):
         parsed = urlparse(url)
         if parsed.netloc not in ("", "localhost"):
-            raise ValueError(f"Unsupported file URI host {parsed.netloc!r}: only local files are supported.")
-        with open(url2pathname(parsed.path), "rb") as file:
-            image = Image.open(file)
-            image.load()
+            raise ValueError("Unsupported file URI host: only local files are supported.")
+        try:
+            with open(url2pathname(parsed.path), "rb") as file:
+                image = Image.open(file)
+                image.load()
+        except UnidentifiedImageError:
+            raise ValueError("Invalid image file URI: file is not a decodable image.") from None
+        except OSError as e:
+            if isinstance(e.errno, int) and e.errno in errno.errorcode:
+                raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
+            raise ValueError("Invalid image file URI: cannot load file.") from None
         return image
-    if url.startswith("http"):
+    if url.startswith(("http://", "https://")):
         return download_image(url=url, timeout=None)
 
-    raise ValueError(f"Unsupported image url scheme {url}")
+    raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
 
 
 DATASET_MEAN = (0.48145466, 0.4578275, 0.40821073)  # RGB
@@ -159,13 +170,18 @@ class ImageConfig:
 def _convert_to_rgb(image: Image.Image) -> Image.Image:
     r"""Convert a PIL image to RGB.
 
-    Transparent areas become white: RGBA images are composited over a white
-    background before the final RGB conversion.
+    Transparent areas become white: RGBA images, and RGB images with a color-key
+    transparency (a PNG `tRNS` chunk), are composited over a white background
+    before the final RGB conversion.
 
     Returns:
         The image in RGB mode, or the input unchanged if already RGB.
     """
-    if image.mode == "RGB":
+    key = image.info.get("transparency")
+    # Pillow reports a PNG `tRNS` color key for RGB images as an int triple. Ignore other values: a text chunk
+    # named `transparency` is a str, and the key of a 16-bit PNG is not in the 8-bit range of the converted pixels.
+    has_color_key = isinstance(key, tuple) and len(key) == 3 and all(isinstance(c, int) and 0 <= c <= 255 for c in key)
+    if image.mode == "RGB" and not has_color_key:
         return image
     if image.mode != "RGBA":
         image = image.convert("RGBA")
@@ -212,8 +228,9 @@ def normalize(
 def transform_image(image: Image.Image, new_size: tuple[int, int]) -> np.ndarray:
     r"""Resize and normalize an image for the model.
 
-    Converts to RGB (transparent backgrounds become white), resizes with cubic
-    interpolation, then normalizes with the dataset statistics.
+    Converts to RGB (transparent backgrounds become white), resizes with area
+    interpolation (`cv2.INTER_AREA`), then normalizes with the dataset
+    statistics.
 
     Args:
         image: PIL image to transform.
@@ -227,7 +244,7 @@ def transform_image(image: Image.Image, new_size: tuple[int, int]) -> np.ndarray
     """
     assert_opencv_installed()
 
-    np_image = cv2.resize(np.array(_convert_to_rgb(image), dtype=np.float32), new_size, interpolation=cv2.INTER_CUBIC)
+    np_image = cv2.resize(np.array(_convert_to_rgb(image), dtype=np.float32), new_size, interpolation=cv2.INTER_AREA)
     return normalize(np_image, DATASET_MEAN, DATASET_STD)
 
 
@@ -251,18 +268,6 @@ class ImageEncoder:
         """
         self.image_config = image_config
         self.special_ids = special_ids
-
-    @property
-    def mm_config(self) -> ImageConfig:
-        r"""Deprecated alias for `image_config`.
-
-        Returns:
-            The image config.
-        """
-        # this property is deprecated, use image_config instead
-        # TODO(Patrick) - throw deprecation warning once
-        # changes implemented into vLLM and transformers
-        return self.image_config
 
     def _image_to_num_tokens(self, img: Image.Image) -> tuple[int, int]:
         w: int | float

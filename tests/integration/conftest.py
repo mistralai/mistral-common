@@ -11,8 +11,18 @@ from collections.abc import Callable
 
 import pytest
 
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.tokenizer_configurations import TokenizerConfiguration
+
+
+@pytest.fixture(params=list(MediaEncodingPolicy), ids=lambda policy: policy.value)
+def media_encoding_policy(request: pytest.FixtureRequest) -> MediaEncodingPolicy:
+    """Parametrize public chat tests over `MediaEncodingPolicy`, forbidding media I/O under `PLACEHOLDER`."""
+    policy: MediaEncodingPolicy = request.param
+    if policy is MediaEncodingPolicy.PLACEHOLDER:
+        request.getfixturevalue("forbid_media_io")
+    return policy
 
 
 @pytest.fixture(scope="session")

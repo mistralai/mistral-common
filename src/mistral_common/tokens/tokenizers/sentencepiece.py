@@ -1,11 +1,10 @@
 import os
 from functools import cached_property
 from pathlib import Path
-from typing import Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard
 
 import numpy as np
 
-from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import TokenizerException
 from mistral_common.imports import assert_sentencepiece_installed, is_sentencepiece_installed
 from mistral_common.tokens.tokenizers.base import (
@@ -180,10 +179,8 @@ class SentencePieceTokenizer(Tokenizer):
 
         # reload tokenizer
         assert os.path.isfile(model_path), model_path
-        # SentencePiece is optional and conditionally imported, so narrow its dynamic result to this local protocol.
-        self._model: _SentencePieceModel = cast(
-            _SentencePieceModel,
-            SentencePieceProcessor(model_file=model_path if isinstance(model_path, str) else model_path.as_posix()),
+        self._model: _SentencePieceModel = SentencePieceProcessor(
+            model_file=model_path if isinstance(model_path, str) else model_path.as_posix()
         )
 
         assert self._model.vocab_size() == self._model.get_piece_size()
@@ -270,16 +267,6 @@ class SentencePieceTokenizer(Tokenizer):
             return self._model.IsControl(token_int)
         else:
             raise TypeError(f"Expected int or str, got {type(token).__name__}")
-
-    @cached_property
-    def _control_tokens(self) -> set[int]:
-        warn_once(
-            key="_control_tokens",
-            message="`_control_tokens` is deprecated. Make use of `is_special` or `special_ids` instead.",
-            category=FutureWarning,
-            stacklevel=4,  # cached_property adds a frame between the caller and this getter.
-        )
-        return self.special_ids
 
     @cached_property
     def special_ids(self) -> set[int]:

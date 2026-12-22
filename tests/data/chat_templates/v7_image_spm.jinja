@@ -5,12 +5,12 @@
 {{- bos_token }}
 
 
-{#- Reject an empty conversation, as the tokenizer does. #}
+{#- Reject an empty conversation. #}
 {%- if messages | length == 0 %}
     {{- raise_exception('Conversation must have at least one message') }}
 {%- endif %}
 
-{#- A single message must be a user or system message, as the tokenizer requires. #}
+{#- A single message must be a user or system message. #}
 {%- if messages | length == 1 and messages[0]['role'] not in ['user', 'system', 'developer'] %}
     {{- raise_exception('Conversation must start with a user message or system message') }}
 {%- endif %}
@@ -42,8 +42,30 @@
     {%- if content is string -%}
         {{- content -}}
     {%- elif content -%}
+        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}
+        {%- if support_images -%}
+            {#- When content has one trailing image preceded only by text blocks, put image first. #}
+            {%- for block in content -%}
+                {%- if block['type'] == 'text' -%}
+                    {%- if block['text'] -%}
+                        {%- if _ns_img.img is not none -%}
+                            {%- set _ns_img.valid = false -%}
+                        {%- else -%}
+                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}
+                        {%- endif -%}
+                    {%- endif -%}
+                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}
+                    {%- set _ns_img.img = block -%}
+                {%- else -%}
+                    {%- set _ns_img.valid = false -%}
+                {%- endif -%}
+            {%- endfor -%}
+            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}
+                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}
+            {%- endif -%}
+        {%- endif -%}
         {%- set _ns = namespace(prev_img=initial_prev_img) -%}
-        {%- for block in content -%}
+        {%- for block in _ns_img.blocks -%}
             {%- if _ns.prev_img and block['type'] == 'text' -%}
                 {{- ' ' -}}
             {%- endif -%}
@@ -62,11 +84,12 @@
     {%- endif -%}
 {%- endmacro -%}
 
-{#- Aggregate consecutive messages with the same role except system and tool. #}
+{#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none) %}
+{%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
-    {#- Read the developer role as system, as the tokenizer does. #}
+    {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
     {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
         {%- if ns_agg.current_role == 'tool' %}
@@ -107,8 +130,18 @@
             {%- else %}
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}
             {%- endif %}
+            {%- if ns_agg.current_role == 'user' %}
+                {%- set ns_agg.max_idx_user = ns_agg.max_idx_user + 1 %}
+            {%- endif %}
         {%- endif %}
         {%- if message['role'] != '__sentinel__' %}
+            {%- if ns_agg.current_role is none %}
+                {%- if message['role'] not in ['user', 'system', 'assistant'] %}
+                    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ message['role'] ~ '.') }}
+                {%- endif %}
+            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}
+                {{- raise_exception('Unexpected role \'' ~ message['role'] ~ '\' after role \'' ~ ns_agg.current_role ~ '\'') }}
+            {%- endif %}
             {%- set ns_agg.current_group = [message] %}
             {%- set ns_agg.current_role = message['role'] %}
         {%- endif %}
@@ -118,63 +151,16 @@
 {%- endfor %}
 {%- set loop_messages = ns_agg.messages %}
 
-{#- Validates message ordering. #}
-{%- set ns = namespace(max_idx_user=-1, add_space=true) %}
-{%- if loop_messages | length > 0 and loop_messages[0]['role'] not in ['user', 'system', 'assistant'] %}
-    {{- raise_exception('Conversation must start with a user, system or assistant message, got ' ~ loop_messages[0]['role'] ~ '.') }}
-{%- endif %}
-{%- set ns_order = namespace(previous_role=none) %}
-{%- for message in loop_messages %}
-    {%- set current_role = message['role'] %}
-    {%- if ns_order.previous_role is not none %}
-        {%- if ns_order.previous_role == 'system' %}
-            {%- if current_role not in ['user', 'assistant', 'system'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- elif ns_order.previous_role == 'user' %}
-            {%- if current_role not in ['assistant', 'system', 'user'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- elif ns_order.previous_role == 'assistant' %}
-            {%- if current_role not in ['assistant', 'user', 'tool'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- elif ns_order.previous_role == 'tool' %}
-            {%- if current_role not in ['assistant', 'tool', 'user'] %}
-                {{- raise_exception('Unexpected role \'' ~ current_role ~ '\' after role \'' ~ ns_order.previous_role ~ '\'') }}
-            {%- endif %}
-        {%- endif %}
-    {%- endif %}
-    {%- if message.role == 'user' %}
-        {%- set ns.max_idx_user = ns.max_idx_user + 1 %}
-    {%- endif %}
-    {%- set ns_order.previous_role = current_role %}
-{%- endfor %}
-
-
-{%- set ns.index = 0 %}
 {#- Handle conversation messages. #}
+{%- set ns = namespace(max_idx_user=ns_agg.max_idx_user, index=0, add_space=true) %}
 {%- for message in loop_messages %}
     {#- User messages supports text, image and image_url content. #}
     {%- if message['role'] == 'user' %}
         {%- if (ns.index == ns.max_idx_user) and has_tools %}
             {{- available_tools }}
         {%- endif %}
-        {%- if message['content'] is not string and message['content'] %}
-            {#- When content has exactly one image and one text block, put image first. #}
-            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}
-                {%- set blocks = [message['content'][1], message['content'][0]] %}
-            {%- else %}
-                {%- set blocks = message['content'] %}
-            {%- endif %}
-            {%- set user_content = blocks %}
-            {%- set inst_tag = '[INST]' %}
-        {%- else %}
-            {%- set user_content = message['content'] %}
-            {%- set inst_tag = '[INST]' ~ (' ' if message['content'] else '') %}
-        {%- endif %}
-        {{- inst_tag -}}
-        {{- render_content(content=user_content, context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=not added_sp) -}}
+        {{- '[INST]' ~ (' ' if message['content'] is string and message['content'] else '') -}}
+        {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=not added_sp) -}}
         {{- '[/INST]' }}
         {%- if loop.index < loop.length %}
             {%- set ns.add_space=true %}
@@ -240,7 +226,7 @@
         {%- else %}
             {{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}
         {%- endif %}
-        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT] ' ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
+        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT]' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
         {%- set ns.prev_tool=true %}
         {%- set ns.add_space=true %}
 

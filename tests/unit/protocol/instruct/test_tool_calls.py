@@ -6,9 +6,9 @@ from openai.types.chat.chat_completion_message_tool_call_param import (
     ChatCompletionMessageToolCallParam as OpenAIToolCall,
 )
 from openai.types.chat.chat_completion_tool_param import ChatCompletionToolParam as OpenAITool
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
+from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall, ToolChoiceEnum
 
 
 @pytest.mark.parametrize(
@@ -174,3 +174,19 @@ def test_tool_call_from_openai_ignores_index(openai_tool_call: dict[str, Any], e
 def test_tool_call_from_openai_rejects_invalid_nested_function_call(openai_tool_call: dict[str, Any]) -> None:
     with pytest.raises(ValidationError, match="function"):
         ToolCall.from_openai(openai_tool_call)
+
+
+def test_tool_choice_enum_coerces_any_and_excludes_it_from_members_and_schema() -> None:
+    assert [member.value for member in ToolChoiceEnum] == ["auto", "none", "required"]
+    assert not hasattr(ToolChoiceEnum, "any")
+
+    assert ToolChoiceEnum("any") is ToolChoiceEnum.required
+    with pytest.raises(ValueError, match="not a valid ToolChoiceEnum"):
+        ToolChoiceEnum("invalid")
+
+    adapter = TypeAdapter(ToolChoiceEnum)
+    assert adapter.validate_python("any") is ToolChoiceEnum.required
+    assert adapter.validate_json('"any"') is ToolChoiceEnum.required
+    with pytest.raises(ValidationError):
+        adapter.validate_python("invalid")
+    assert adapter.json_schema()["enum"] == ["auto", "none", "required"]

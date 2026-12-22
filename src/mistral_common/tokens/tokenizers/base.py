@@ -1,13 +1,12 @@
 from abc import ABC, abstractmethod
 from enum import StrEnum, auto
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Generic, NoReturn, TypeVar
 
 import numpy as np
 from pydantic import ConfigDict, Field
 
 from mistral_common.base import MistralBase
-from mistral_common.deprecation import warn_once
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import ContentChunk
 from mistral_common.protocol.instruct.messages import SystemMessage, UserMessage
@@ -149,6 +148,29 @@ class SpecialTokenPolicy(StrEnum):
             raise ValueError(f"Invalid `special_token_policy` {policy!r}. Expected one of: {valid}.") from e
 
 
+class MediaEncodingPolicy(StrEnum):
+    r"""How to encode multimodal (image and audio) content chunks.
+
+    Attributes:
+        TOKENIZED: Load, decode, and encode media into expanded multimodal tokens
+            and populate `images`/`audios` on the returned `Tokenized` object.
+        PLACEHOLDER: Skip all media I/O and decoding, emit a single `[IMG]` or
+            `[AUDIO]` placeholder token per media chunk, and return empty
+            `images` and `audios` lists. Each single placeholder replaces the
+            full expanded media block produced under `TOKENIZED`: one `[IMG]`
+            replaces the full `[IMG]`/`[IMG_BREAK]`/`[IMG_END]` grid, and one
+            `[AUDIO]` replaces `[BEGIN_AUDIO]` followed by `[AUDIO]` * N.
+    """
+
+    TOKENIZED = auto()
+    PLACEHOLDER = auto()
+
+    @classmethod
+    def _missing_(cls, value: object) -> NoReturn:
+        valid = ", ".join(repr(p.value) for p in cls)
+        raise ValueError(f"Invalid {cls.__name__}. Expected one of: {valid}.")
+
+
 class TokenizerVersion(StrEnum):
     r"""Enum of tokenizer versions, ordered and comparable.
 
@@ -257,12 +279,25 @@ class Tokenized(MistralBase):
         prefix_ids: The token IDs of the prefix section, set for FIM requests.
             `None` for non-FIM requests.
         images: Loaded images referenced by the tokens, as arrays ready for
-            the model. Empty if the request has no images.
+            the model. Empty if the request has no images or was encoded with
+            `MediaEncodingPolicy.PLACEHOLDER`.
         audios: Loaded audio referenced by the tokens, as processed Audio
-            objects. Empty if the request has no audio.
+            objects. Empty if the request has no audio or was encoded with
+            `MediaEncodingPolicy.PLACEHOLDER`.
+        media_encoding_policy: The [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy]
+            used when encoding the request. Under `MediaEncodingPolicy.PLACEHOLDER`,
+            `images` and `audios` are intentionally empty; inspect this field
+            (or count `[IMG]` / `[AUDIO]` markers in `tokens`) to distinguish
+            placeholder outputs from text-only requests.
 
     Examples:
-        >>> tokenized = Tokenized(tokens=[1, 2, 3], prefix_ids=[1], images=[], audios=[])
+        >>> tokenized = Tokenized(
+        ...     tokens=[1, 2, 3],
+        ...     prefix_ids=[1],
+        ...     images=[],
+        ...     audios=[],
+        ...     media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        ... )
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -270,6 +305,7 @@ class Tokenized(MistralBase):
     prefix_ids: list[int] | None = None
     images: list[np.ndarray] = Field(default_factory=list)
     audios: list[Audio] = Field(default_factory=list)
+    media_encoding_policy: MediaEncodingPolicy
 
 
 class Tokenizer(ABC):
@@ -356,23 +392,6 @@ class Tokenizer(ABC):
     def get_special_token(self, s: str) -> int:
         r"""Get the id of a control token."""
 
-    def get_control_token(self, s: str) -> int:
-        r"""Get the token ID of a control token. Deprecated: use `get_special_token()` instead.
-
-        Args:
-            s: The string representation of the control token.
-
-        Returns:
-            The integer token ID for the control token.
-        """
-        warn_once(
-            key="get_control_token",
-            message="`get_control_token` is deprecated. Use `get_special_token` instead.",
-            category=FutureWarning,
-            stacklevel=3,
-        )
-        return self.get_special_token(s)
-
     @abstractmethod
     def is_special(self, token: int | np.integer | str) -> bool:
         r"""Check if token id or token str is a special token."""
@@ -439,11 +458,19 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         """
 
     @abstractmethod
-    def encode_instruct(self, request: InstructRequestType) -> TokenizedType:
+    def encode_instruct(
+        self,
+        request: InstructRequestType,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> TokenizedType:
         r"""Encode an instruct request into a Tokenized object.
 
         Args:
             request: The instruct request to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized instruct request.
@@ -516,6 +543,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         system_prompt: str | None = None,
         force_img_first: bool = False,
         settings: ModelSettings = ModelSettings.none(),
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode a user message.
 
@@ -531,6 +560,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
             force_img_first: If `True`, image tokens are placed before text
                 tokens within the message.
             settings: The model settings to encode into the token stream.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the
@@ -539,11 +571,19 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         ...
 
     @abstractmethod
-    def encode_system_message(self, message: SystemMessage) -> tuple[list[int], list[Audio]]:
+    def encode_system_message(
+        self,
+        message: SystemMessage,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
+    ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message.
 
         Args:
             message: The system message to encode.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, audios): the encoded token IDs and the loaded
@@ -558,6 +598,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         is_last: bool,
         system_prompt: str | None = None,
         force_img_first: bool = False,
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> tuple[list[int], list[np.ndarray], list[Audio]]:
         r"""Encode user content.
 
@@ -569,6 +611,9 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
                 on the tokenizer version.
             force_img_first: If `True`, image tokens are placed before text
                 tokens.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             A tuple of (tokens, images, audios): the encoded token IDs, the

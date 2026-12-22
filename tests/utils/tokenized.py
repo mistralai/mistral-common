@@ -15,7 +15,7 @@ TOKENIZED_ATOL: float = 1e-4
 TOKENIZED_RTOL: float = 0.0
 
 # Fields `assert_tokenized_equal` compares; a guard test fails when `Tokenized` gains or loses one.
-TOKENIZED_FIELDS: frozenset[str] = frozenset({"tokens", "prefix_ids", "images", "audios"})
+TOKENIZED_FIELDS: frozenset[str] = frozenset({"tokens", "prefix_ids", "images", "audios", "media_encoding_policy"})
 
 
 def decode_keep(tokenizer: InstructTokenizer | MistralTokenizer, tokenized: Tokenized) -> str:
@@ -118,7 +118,7 @@ def assert_tokenized_equal(
     atol: float = TOKENIZED_ATOL,
     rtol: float = TOKENIZED_RTOL,
 ) -> None:
-    r"""Compare `tokens`, `prefix_ids`, `images` and `audios`, ignoring the deprecated text.
+    r"""Compare `tokens`, `prefix_ids`, `images`, `audios` and `media_encoding_policy`, ignoring the deprecated text.
 
     Args:
         actual: The value produced by the tokenizer.
@@ -145,3 +145,9 @@ def assert_tokenized_equal(
         raise AssertionError(f"audios differ at index {index}: count {len(actual.audios)} != {len(expected.audios)}")
     for index, (actual_audio, expected_audio) in enumerate(zip(actual.audios, expected.audios)):
         _assert_audio_equal(index=index, actual=actual_audio, expected=expected_audio, atol=atol, rtol=rtol)
+
+    if actual.media_encoding_policy != expected.media_encoding_policy:
+        raise AssertionError(
+            f"media_encoding_policy differs: actual {actual.media_encoding_policy!r}, "
+            f"expected {expected.media_encoding_policy!r}"
+        )

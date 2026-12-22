@@ -86,6 +86,20 @@ def test_encode_audio_pads_to_whole_chunks(num_samples: int, expected_samples: i
     assert tokens == [_BEGIN_AUDIO] + [_AUDIO] * expected_audio_tokens
 
 
+def test_from_url_checks_soundfile_before_downloading(monkeypatch: pytest.MonkeyPatch) -> None:
+    def soundfile_missing() -> None:
+        raise ImportError("soundfile is not installed")
+
+    def download(*args: object, **kwargs: object) -> None:
+        pytest.fail("Audio.from_url downloaded the audio before checking for soundfile")
+
+    monkeypatch.setattr("mistral_common.tokens.tokenizers.audio.assert_soundfile_installed", soundfile_missing)
+    monkeypatch.setattr("mistral_common.tokens.tokenizers.audio._requests_lib.get", download)
+
+    with pytest.raises(ImportError, match="soundfile is not installed"):
+        Audio.from_url("https://example.com/audio.wav", strict=True, timeout=None)
+
+
 @pytest.mark.parametrize(
     ("num_samples", "expected_samples", "expected_audio_tokens"),
     [
@@ -113,8 +127,10 @@ def test_encode_audio_without_chunks_counts_spectrogram_frames(
     assert tokens == [_BEGIN_AUDIO] + [_AUDIO] * expected_audio_tokens
 
 
-def _sin_wave(sampling_rate: int, duration: float) -> np.ndarray:
-    return np.sin(np.ones([int(duration * sampling_rate)]))
+def _sin_wave(sampling_rate: int, duration: float, frequency: float = 440.0) -> np.ndarray:
+    num_samples = int(duration * sampling_rate)
+    t = np.arange(num_samples, dtype=np.float64) / sampling_rate
+    return np.sin(2.0 * np.pi * frequency * t).astype(np.float32)
 
 
 def _make_dummy_base64() -> str:
@@ -222,12 +238,92 @@ def test_audio_config_delay(rate: float, delay: int, num_delay_tokens: int) -> N
         assert audio_config_fn().get_num_delay_tokens() == num_delay_tokens
 
 
+def _streaming_audio_encoder() -> AudioEncoder:
+    spectrogram_config = AudioSpectrogramConfig(num_mel_bins=128, hop_length=160, window_size=400)
+    config = AudioConfig(
+        sampling_rate=16_000,
+        frame_rate=12.5,
+        encoding_config=spectrogram_config,
+        transcription_delay_ms=480.0,
+        transcription_format=TranscriptionFormat.STREAMING,
+        streaming_look_ahead_ms=2.5,
+        streaming_look_back_ms=52.5,
+        streaming_n_left_pad_tokens=16,
+    )
+    return AudioEncoder(
+        audio_config=config,
+        special_ids=SpecialAudioIDs(
+            audio=_AUDIO,
+            begin_audio=_BEGIN_AUDIO,
+            streaming_pad=39,
+            text_to_audio=None,
+            audio_to_text=None,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "delay_ms",
+    [
+        pytest.param(-1.0, id="minus-one"),
+        pytest.param(-80.0, id="minus-one-token"),
+        pytest.param(-480.0, id="minus-default-delay"),
+        pytest.param(-1000.0, id="large-negative"),
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="pos-inf"),
+        pytest.param(float("-inf"), id="neg-inf"),
+    ],
+)
+def test_streaming_delay_rejects_negative_and_non_finite_values(delay_ms: float) -> None:
+    encoder = _streaming_audio_encoder()
+    config = encoder.audio_config
+
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        config.delay_len(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        config.get_num_delay_tokens(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        config.n_right_pad_tokens(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        encoder.encode_streaming_tokens(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        encoder.get_padding_audio(transcription_delay_ms=delay_ms)
+    with pytest.raises(ValueError, match="transcription_delay_ms must be a non-negative finite number"):
+        encoder.pad(
+            audio_array=np.zeros(1600, dtype=np.float32),
+            sampling_rate=config.sampling_rate,
+            transcription_delay_ms=delay_ms,
+        )
+
+
+def test_streaming_delay_accepts_zero_and_none() -> None:
+    encoder = _streaming_audio_encoder()
+    config = encoder.audio_config
+
+    assert config.delay_len(transcription_delay_ms=0) == 0
+    assert config.get_num_delay_tokens(transcription_delay_ms=0) == 0
+    assert config.get_num_delay_tokens(transcription_delay_ms=None) == 6
+    assert encoder.encode_streaming_tokens(transcription_delay_ms=0) == [39] * 16
+    assert encoder.encode_streaming_tokens(transcription_delay_ms=None) == [39] * 22
+    left_zero, right_zero = encoder.get_padding_audio(transcription_delay_ms=0)
+    assert left_zero.audio_array.shape[0] == 16 * config.raw_audio_length_per_tok
+    assert (
+        right_zero.audio_array.shape[0]
+        == config.n_right_pad_tokens(transcription_delay_ms=0) * config.raw_audio_length_per_tok
+    )
+
+
 def test_audio_resample() -> None:
     sampling_rate = 44_000
-    original_array = _sin_wave(sampling_rate, 1)
+    duration = 1.0
+    low_freq = 440.0
+    high_freq = 15_000.0  # Above the 11_000 Hz Nyquist frequency after 2x downsampling.
+    original_array = 0.5 * _sin_wave(sampling_rate, duration, frequency=low_freq) + 0.5 * _sin_wave(
+        sampling_rate, duration, frequency=high_freq
+    )
 
     audio = Audio(
-        audio_array=original_array,
+        audio_array=original_array.copy(),
         sampling_rate=sampling_rate,
         format="wav",
     )
@@ -235,13 +331,25 @@ def test_audio_resample() -> None:
     audio.resample(sampling_rate)
     assert np.allclose(audio.audio_array, original_array, atol=1e-5)
 
-    audio.resample(sampling_rate // 2)
-    assert audio.sampling_rate == sampling_rate // 2
+    downsampled_rate = sampling_rate // 2
+    audio.resample(downsampled_rate)
+    assert audio.sampling_rate == downsampled_rate
     assert len(audio.audio_array) == len(original_array) // 2
-    # fmt: off
-    expected_resampled_array = [0.622, 0.907, 0.802, 0.870, 0.819, 0.860, 0.826, 0.854, 0.831, 0.850]
-    # fmt: on
-    assert np.allclose(audio.audio_array[:10], expected_resampled_array, atol=1e-3)
+    expected_downsampled = 0.5 * _sin_wave(downsampled_rate, duration, frequency=low_freq)
+    # Anti-aliasing attenuates the 15 kHz component while preserving the 440 Hz tone in the interior.
+    assert np.allclose(audio.audio_array[100:-100], expected_downsampled[100:-100], atol=1e-4)
+
+    # Upsampling 16 kHz -> 24 kHz reconstructs the 440 Hz tone accurately in the interior.
+    upsampled = Audio(
+        audio_array=_sin_wave(16_000, duration, frequency=low_freq),
+        sampling_rate=16_000,
+        format="wav",
+    )
+    upsampled.resample(24_000)
+    assert upsampled.sampling_rate == 24_000
+    assert len(upsampled.audio_array) == 24_000
+    expected_upsampled = _sin_wave(24_000, duration, frequency=low_freq)
+    assert np.allclose(upsampled.audio_array[100:-100], expected_upsampled[100:-100], atol=1e-4)
 
 
 def test_audio_resample_same_rate_is_noop() -> None:
@@ -261,17 +369,25 @@ def test_from_file(tmp_path: Path) -> None:
 
     audio_local = Audio.from_file(str(wav_path))
     assert isinstance(audio_local, Audio)
-    assert np.allclose(audio_local.audio_array, original_array, atol=1e-5)
+    # Default WAV encoding uses 16-bit PCM (max quantization error 1 / 32768 ~= 3.1e-5).
+    assert np.allclose(audio_local.audio_array, original_array, atol=1e-4)
     assert audio_local.sampling_rate == sampling_rate
 
     # file:// URIs are accepted and stripped
     audio_uri = Audio.from_file(wav_path.as_uri())
-    assert np.allclose(audio_uri.audio_array, original_array, atol=1e-5)
+    assert np.allclose(audio_uri.audio_array, original_array, atol=1e-4)
 
 
 def test_from_file_missing_path() -> None:
-    with pytest.raises(FileNotFoundError, match=r"file='invalid_file_path.wav' does not exist"):
+    with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
         Audio.from_file("invalid_file_path.wav")
+
+
+def test_from_file_rejects_undecodable(tmp_path: Path) -> None:
+    path = tmp_path / "not_audio.wav"
+    path.write_bytes(b"<html>this is not audio</html>")
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        Audio.from_file(str(path))
 
 
 def test_from_bytes_rejects_multichannel_strict() -> None:
@@ -301,7 +417,7 @@ def test_from_url_transport_failure() -> None:
         mock_get.side_effect = requests.RequestException("connection failed")
         with pytest.raises(
             AudioDecodeException,
-            match=r"^Could not download the audio from URL: https://example.com/invalid_audio.wav",
+            match=r"^Could not download the audio from the provided URL\.$",
         ):
             Audio.from_url("https://example.com/invalid_audio.wav", strict=True, timeout=None)
 
@@ -331,7 +447,7 @@ def test_from_url_valid_content(tmp_path: Path) -> None:
         mock_get.return_value = mock_response
         audio_url = Audio.from_url("https://fake-audio-url.com/sample.wav", strict=False, timeout=None)
         assert isinstance(audio_url, Audio)
-        assert np.allclose(audio_url.audio_array, audio_array, atol=1e-5)
+        assert np.allclose(audio_url.audio_array, audio_array, atol=1e-4)
         assert audio_url.sampling_rate == sampling_rate
         # timeout=None falls back to the default download timeout
         assert mock_get.call_args.kwargs.get("timeout") == 10.0
@@ -343,13 +459,13 @@ def test_from_url_passes_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(DOWNLOAD_TIMEOUT_ENV_KEY, "25")
     with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
         mock_get.side_effect = requests.RequestException("connection failed")
-        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from URL"):
+        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from the provided URL\.$"):
             Audio.from_url("https://example.com/a.wav", strict=True, timeout=None)
     assert mock_get.call_args.kwargs.get("timeout") == 25.0
 
     with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
         mock_get.side_effect = requests.RequestException("connection failed")
-        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from URL"):
+        with pytest.raises(AudioDecodeException, match=r"^Could not download the audio from the provided URL\.$"):
             Audio.from_url("https://example.com/a.wav", strict=True, timeout=3)
     assert mock_get.call_args.kwargs.get("timeout") == 3.0
 
@@ -384,12 +500,12 @@ def test_audio_base64_round_trip(format: str, prefix: bool) -> None:
 
     assert audio.sampling_rate == new_audio.sampling_rate
     if format == "wav":
-        # lossless: sample values survive the round trip
-        assert np.allclose(audio.audio_array, new_audio.audio_array, atol=1e-5)
+        # lossless 16-bit PCM WAV: sample values survive within PCM16 quantization (<= 3.1e-5)
+        assert np.allclose(audio.audio_array, new_audio.audio_array, atol=1e-4)
     else:
-        # lossy: codec-specific accuracy criterion (RMSE below 5e-3)
+        # lossy: codec-specific accuracy criterion (RMSE below 1e-2)
         rmse = float(np.sqrt(np.mean((audio.audio_array - new_audio.audio_array) ** 2)))
-        assert rmse < 5e-3
+        assert rmse < 1e-2
 
 
 def test_from_base64_rejects_invalid_base64() -> None:
@@ -450,15 +566,17 @@ def test_audio_encoder_chunk_dispatch_inline_bytes() -> None:
     assert np.allclose(encoding.audio.audio_array, source.audio_array, atol=1e-3)
 
 
-def test_audio_encoder_chunk_dispatch_local_path(tmp_path: Path) -> None:
+def test_audio_encoder_chunk_dispatch_file_uri_and_rejects_bare_path(tmp_path: Path) -> None:
     audio = Audio(audio_array=_sin_wave(24_000, 1.0), sampling_rate=24_000, format="wav")
     wav_path = tmp_path / "sample.wav"
     _write_wav(wav_path, audio.audio_array, audio.sampling_rate)
 
-    for url in (str(wav_path), wav_path.as_uri()):
-        encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
-        assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-5)
+    encoding = _audio_encoder()(AudioURLChunk(audio_url=wav_path.as_uri()))
+    assert encoding.audio is not None
+    assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
+
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        _audio_encoder()(AudioURLChunk(audio_url=str(wav_path)))
 
 
 def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
@@ -473,7 +591,7 @@ def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
             mock_get.return_value = mock_response
             encoding = _audio_encoder()(AudioURLChunk(audio_url=AudioURL(url=f"{scheme}://example.com/audio.wav")))
         assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-5)
+        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
 
 
 def test_audio_encoder_chunk_dispatch_base64_and_data_url() -> None:
@@ -482,7 +600,7 @@ def test_audio_encoder_chunk_dispatch_base64_and_data_url() -> None:
     for url in (base64_str, f"data:audio/wav;base64,{base64_str}"):
         encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
         assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-5)
+        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
 
 
 def test_audio_encoder_chunk_dispatch_transport_failure() -> None:
@@ -490,7 +608,7 @@ def test_audio_encoder_chunk_dispatch_transport_failure() -> None:
         mock_get.side_effect = requests.RequestException("connection failed")
         with pytest.raises(
             AudioDecodeException,
-            match=r"^Could not download the audio from URL: https://example.com/invalid_audio.wav",
+            match=r"^Could not download the audio from the provided URL\.$",
         ):
             _audio_encoder()(AudioURLChunk(audio_url="https://example.com/invalid_audio.wav"))
 
@@ -501,7 +619,7 @@ def test_audio_encoder_chunk_dispatch_invalid_base64() -> None:
 
 
 def test_audio_encoder_chunk_dispatch_missing_file() -> None:
-    with pytest.raises(FileNotFoundError, match=r"file='/invalid_file_path.wav' does not exist"):
+    with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
         _audio_encoder()(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 

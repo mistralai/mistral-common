@@ -95,9 +95,9 @@ class SpeechRequest(BaseCompletionRequest):
     def from_openai(cls, openai_request: dict[str, Any], strict: bool = False) -> "SpeechRequest":
         r"""Create a SpeechRequest from an OpenAI-compatible request dictionary.
 
-        Reference audio can be a BytesIO, a file-like object with a .file
-        attribute, raw bytes (decoded via Audio), or an already base64-encoded
-        string (used as-is). A dict voice ({"id": ...}) is normalized to a string.
+        Reference audio can be a BytesIO, an open binary stream, an object with a
+        .file attribute, raw bytes, or a base64-encoded string. Binary streams
+        are read from their current position. A dict voice ({"id": ...}) is normalized to a string.
 
         Args:
             openai_request: Dictionary matching OpenAI's speech request schema.
@@ -109,9 +109,15 @@ class SpeechRequest(BaseCompletionRequest):
 
         Raises:
             AssertionError: If decoded reference audio has no detectable format.
+            AudioDecodeException: If the reference audio bytes cannot be decoded,
+                or the audio is multi-channel and `strict` is `True`.
             ValidationError: If neither ref_audio nor voice is provided.
+            ValueError: If both "seed" and `random_seed` are specified, or if a
+                dict `voice` does not contain an "id" key.
         """
-        seed = openai_request.get("seed")
+        if "seed" in openai_request and "random_seed" in openai_request:
+            raise ValueError("Cannot specify both `seed` and `random_seed`.")
+
         converted_dict: dict[str, Any] = {
             k: v
             for k, v in openai_request.items()
@@ -123,6 +129,8 @@ class SpeechRequest(BaseCompletionRequest):
                 audio_bytes = ref_audio.getvalue()
             elif hasattr(ref_audio, "file"):
                 audio_bytes = ref_audio.file.read()
+            elif isinstance(ref_audio, (io.BufferedIOBase, io.RawIOBase)):
+                audio_bytes = ref_audio.read()
             else:
                 # Already a string (base64) or bytes
                 audio_bytes = ref_audio
@@ -137,8 +145,11 @@ class SpeechRequest(BaseCompletionRequest):
         # OAI uses "voice" as a string or object with "id"; normalize to string
         voice = openai_request.get("voice")
         if isinstance(voice, dict):
+            if "id" not in voice:
+                raise ValueError("Voice object must contain an 'id' key.")
             converted_dict["voice"] = voice["id"]
 
-        converted_dict["random_seed"] = seed
+        if "seed" in openai_request:
+            converted_dict["random_seed"] = openai_request["seed"]
 
         return cls(**converted_dict)

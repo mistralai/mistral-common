@@ -111,11 +111,17 @@ def build_user_content_request(*, content: list[ContentChunk]) -> ChatCompletion
     return ChatCompletionRequest[ChatMessage](messages=[UserMessage(content=content)])
 
 
-def build_two_tool_call_messages(*, tool_results: tuple[tuple[str, str], tuple[str, str]]) -> list[ChatMessage]:
+def build_two_tool_call_messages(
+    *,
+    tool_results: tuple[tuple[str, str], tuple[str, str]],
+    assistant_content: str | None = "A1",
+) -> list[ChatMessage]:
     r"""Build the shared two-call scaffold, preserving the supplied result order.
 
     Args:
         tool_results: Ordered pairs of result content and matching tool-call id.
+        assistant_content: Text content paired with the tool-call assistant turn,
+            or `None` for versions that disallow combining content with tool calls.
 
     Returns:
         Fresh system, user, tool-call, tool-result, assistant, and user messages.
@@ -124,7 +130,7 @@ def build_two_tool_call_messages(*, tool_results: tuple[tuple[str, str], tuple[s
         SystemMessage(content="S"),
         UserMessage(content="U1"),
         AssistantMessage(
-            content="A1",
+            content=assistant_content,
             tool_calls=[
                 ToolCall(id="123456789", function=FunctionCall(name="F1", arguments="{}")),
                 ToolCall(id="999999999", function=FunctionCall(name="F2", arguments="{}")),
@@ -227,6 +233,33 @@ def _build_system_think() -> ChatCompletionRequest[ChatMessage]:
     r"""Build the shared system-think request."""
     return ChatCompletionRequest[ChatMessage](
         messages=[SystemMessage(content=[ThinkChunk(thinking="Hi")]), UserMessage(content="Hello")]
+    )
+
+
+def _build_assistant_think() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a conversation with a thinking chunk in an assistant turn."""
+    return ChatCompletionRequest[ChatMessage](
+        messages=[
+            UserMessage(content="Hello"),
+            AssistantMessage(content=[ThinkChunk(thinking="Hi"), TextChunk(text="Answer")]),
+            UserMessage(content="Thanks"),
+        ]
+    )
+
+
+def _build_reversed_tool_results() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a two-call conversation whose tool results arrive in reverse call order."""
+    return ChatCompletionRequest[ChatMessage](
+        tools=[build_math_interpreter_tool()],
+        messages=build_two_tool_call_messages(tool_results=(("R2", "999999999"), ("R1", "123456789"))),
+    )
+
+
+def _build_mismatched_tool_call_ids() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a two-call conversation whose tool results match in count but carry unrelated call ids."""
+    return ChatCompletionRequest[ChatMessage](
+        tools=[build_math_interpreter_tool()],
+        messages=build_two_tool_call_messages(tool_results=(("R1", "aaaaaaaaa"), ("R2", "bbbbbbbbb"))),
     )
 
 
@@ -688,6 +721,9 @@ MISMATCHED_TOOL_RESULTS_FINETUNING = ChatRecipe(
 )
 PREFIXED_FINAL = ChatRecipe(recipe_id="prefixed-final", build=_build_prefixed_final_request)
 SYSTEM_THINK = ChatRecipe(recipe_id="released-system-think", build=_build_system_think)
+ASSISTANT_THINK = ChatRecipe(recipe_id="assistant-think", build=_build_assistant_think)
+REVERSED_TOOL_RESULTS = ChatRecipe(recipe_id="reversed-tool-results", build=_build_reversed_tool_results)
+MISMATCHED_TOOL_CALL_IDS = ChatRecipe(recipe_id="mismatched-tool-call-ids", build=_build_mismatched_tool_call_ids)
 
 
 def _build_system_then_audio_user() -> ChatCompletionRequest[ChatMessage]:

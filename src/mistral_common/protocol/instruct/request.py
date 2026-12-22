@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from enum import StrEnum, auto
-from typing import Any, Generic
+from typing import Any, Generic, assert_never
 
 from pydantic import ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
@@ -17,7 +17,7 @@ from mistral_common.protocol.instruct.messages import (
     ChatMessageType,
     ReasoningFieldFormat,
 )
-from mistral_common.protocol.instruct.tool_calls import Tool, ToolChoice, ToolChoiceEnum, ToolType
+from mistral_common.protocol.instruct.tool_calls import NamedToolChoice, Tool, ToolChoice, ToolChoiceEnum, ToolType
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 _CONTINUE_FINAL_MESSAGE_ERROR = "continue_final_message=True requires final message to be an assistant."
@@ -199,17 +199,17 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
     for a single chat completion including messages, tools, and model settings.
 
     Attributes:
-        model: Name of the model to use. Required in serving mode; optional in
-            other modes. If `None`, the default model will be used.
+        model: Name of the model to use. Whether a value is required depends on
+            the tokenizer's
+            [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode].
+            Not used during tokenization itself.
         messages: List of chat messages (user, assistant, system, tool). Must not be empty.
         response_format: Format of the response (text or JSON). Defaults to text.
         tools: List of available tools for the model to use. If `None`, no tools are available.
         tool_choice: Strategy for tool selection. Options: auto (model decides),
-            none (no tools), any/required (deprecated, use required). Default: auto.
+            none (no tools), required (model must call a tool). Default: auto.
         parallel_tool_calls: Whether the model may call multiple tools in one
             response. Defaults to `True`.
-        truncate_for_context_length: If `True`, automatically truncate messages to
-            fit within the model's context length. Default: `False`.
         reasoning_effort: Controls reasoning effort (one of "none", "minimal", "low", "medium", "high",
             "xhigh", or "max"). Requires tokenizer >= v15. If `None`, uses model default.
 
@@ -224,7 +224,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         ...     response_format=ResponseFormat(type=ResponseFormats.text),
         ...     tools=[Tool(type=ToolTypes.function, function=Function(name="get_weather", parameters={}))],
         ...     tool_choice=ToolChoiceEnum.auto,
-        ...     truncate_for_context_length=True,
         ... )
     """
 
@@ -234,7 +233,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
     tools: list[Tool] | None = None
     tool_choice: ToolChoice = ToolChoiceEnum.auto
     parallel_tool_calls: bool = True
-    truncate_for_context_length: bool = False
     reasoning_effort: ReasoningEffort | None = None
 
     def to_openai(
@@ -261,7 +259,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         Raises:
             InvalidAssistantMessageException: If an assistant message has interleaved thinking.
             ValueError: If kwargs contains duplicate or conflicting keys.
-            NotImplementedError: If `truncate_for_context_length` is `True` (not implemented).
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
@@ -292,7 +289,7 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
 
         # Handle messages and tools separately.
         openai_request: dict[str, Any] = self.model_dump(
-            exclude={"messages", "tools", "truncate_for_context_length", "tool_choice", "parallel_tool_calls"},
+            exclude={"messages", "tools", "tool_choice", "parallel_tool_calls"},
             exclude_none=True,
             by_alias=True,
         )
@@ -308,9 +305,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         )
         if reasoning_effort is not None:
             openai_request["reasoning_effort"] = reasoning_effort
-
-        if self.truncate_for_context_length:
-            raise NotImplementedError("Truncating for context length is not implemented for OpenAI requests.")
 
         for kwarg in kwargs:
             if kwarg in openai_request:
@@ -334,12 +328,12 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
 
             openai_tool_choice: str | dict[str, Any]
             match self.tool_choice:
-                case ToolChoiceEnum.auto | ToolChoiceEnum.none:
+                case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.required:
                     openai_tool_choice = self.tool_choice
-                case ToolChoiceEnum.required | ToolChoiceEnum.any:
-                    openai_tool_choice = ToolChoiceEnum.required.value
-                case _:
+                case NamedToolChoice():
                     openai_tool_choice = self.tool_choice.model_dump()
+                case _:
+                    assert_never(self.tool_choice)
 
             openai_request["tool_choice"] = openai_tool_choice
 
@@ -446,9 +440,6 @@ class InstructRequest(MistralBase, Generic[ChatMessageType, ToolType]):
         system_prompt: System prompt string, or `None` if no system prompt.
         available_tools: List of tools available to the assistant. If `None`, no tools
             are available. Tools are separate from messages here.
-        truncate_at_max_tokens: Maximum token count for truncation. If `None`, no
-            truncation is performed. If set, messages will be truncated from the
-            beginning to fit within this limit.
         settings: Model configuration settings. Defaults to all `None` values.
 
     Examples:
@@ -462,5 +453,4 @@ class InstructRequest(MistralBase, Generic[ChatMessageType, ToolType]):
     messages: list[ChatMessageType]
     system_prompt: str | None = None
     available_tools: list[ToolType] | None = None
-    truncate_at_max_tokens: int | None = None
     settings: ModelSettings = Field(default_factory=ModelSettings.none)

@@ -1,4 +1,5 @@
 import argparse
+from collections.abc import Sequence
 
 from mistral_common.integrations.chat_templates.chat_templates import (
     convert_tokenizer_to_chat_template,
@@ -8,7 +9,7 @@ from mistral_common.integrations.chat_templates.template_generator import MODEL_
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     r"""Generate a chat template and save it to a file."""
     parser = argparse.ArgumentParser(description="Generate a Mistral chat template")
     parser.add_argument(
@@ -79,7 +80,7 @@ def main() -> None:
             "The rendered text is the same."
         ),
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.plain_thinking and args.no_plain_thinking:
         parser.error("--plain_thinking and --no_plain_thinking are mutually exclusive")

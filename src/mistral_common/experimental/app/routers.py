@@ -17,7 +17,7 @@ from mistral_common.experimental.tools import _decode_tool_calls, _split_content
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, Tokenized, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, Tokenized, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 
 main_router = APIRouter(tags=["app"])
@@ -32,7 +32,7 @@ async def redirect_to_docs() -> RedirectResponse:
 
 
 @tokenize_router.post("/")
-async def tokenize_request(
+def tokenize_request(
     request: ChatCompletionRequest | OpenAIChatCompletionRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> list[int]:
@@ -47,13 +47,16 @@ async def tokenize_request(
     if request.messages == []:
         raise HTTPException(status_code=400, detail="Messages list cannot be empty.")
 
-    tokenized = settings.tokenizer.encode_chat_completion(request)
+    tokenized = settings.tokenizer.encode_chat_completion(
+        request=request,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
     assert isinstance(tokenized, Tokenized), type(tokenized)
     return tokenized.tokens
 
 
 @decode_router.post("/string")
-async def detokenize_to_string(
+def detokenize_to_string(
     settings: Annotated[Settings, Depends(get_settings)],
     tokens: list[int] = Body(default_factory=list),
     special_token_policy: SpecialTokenPolicy = Body(default=SpecialTokenPolicy.IGNORE),
@@ -81,7 +84,7 @@ async def detokenize_to_string(
 
 
 @decode_router.post("/")
-async def detokenize_to_assistant_message(
+def detokenize_to_assistant_message(
     settings: Annotated[Settings, Depends(get_settings)],
     tokens: list[int] = Body(default_factory=list),
 ) -> AssistantMessage:
@@ -159,7 +162,7 @@ async def detokenize_to_assistant_message(
 
 
 @main_router.post("/v1/chat/completions", tags=["chat", "completions"])
-async def generate(
+def generate(
     request: ChatCompletionRequest | OpenAIChatCompletionRequest,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AssistantMessage:
@@ -167,6 +170,7 @@ async def generate(
 
     The request is validated and tokenized locally, then forwarded to the
     engine, and the returned tokens are detokenized into an assistant message.
+    If an API key is set, it is sent to the engine as a bearer token.
 
     Args:
         request: The chat completion request, in Mistral or OpenAI format.
@@ -185,7 +189,7 @@ async def generate(
         request = ChatCompletionRequest.from_openai(**request.model_dump())
     else:
         extra_fields = {}
-    tokens_ids = await tokenize_request(request, settings)
+    tokens_ids = tokenize_request(request=request, settings=settings)
 
     exclude_fields = {"messages", "tools"}
 
@@ -208,6 +212,7 @@ async def generate(
                     "return_tokens": True,
                     **request_json,
                 },
+                headers={"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else None,
                 timeout=settings.timeout,
             )
         else:
@@ -224,4 +229,4 @@ async def generate(
         tokens = TypeAdapter(list[int]).validate_python(response.json()["tokens"], strict=True)
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(status_code=502, detail=f"Engine returned an invalid response: {e!r}")
-    return await detokenize_to_assistant_message(settings, tokens)
+    return detokenize_to_assistant_message(settings=settings, tokens=tokens)

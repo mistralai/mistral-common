@@ -10,7 +10,7 @@ to one matcher.
 import inspect
 import re
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import llguidance as llg
 import pytest
@@ -59,8 +59,6 @@ from mistral_common.tokens.tokenizers.tekken import Tekkenizer, is_tekkenizer
 from tests.utils.special_tokens import get_special_tokens, quick_vocab
 
 EMOJI_LARK_PATH = Path(__file__).parents[2] / "data" / "emoji.lark"
-
-Mode = Literal["auto", "any", "none", "required"]
 
 
 _NUM_SPECIAL_TOKENS = 100
@@ -222,7 +220,7 @@ class TestCase(BaseModel):
     __test__ = False
     model_config = ConfigDict(arbitrary_types_allowed=True)
     tokenizer: Tokenizer
-    mode: Mode | NamedToolChoice
+    mode: ToolChoice
     tokens: list[int]
     should_fail_on: int | None
     case_name: str
@@ -323,7 +321,7 @@ _NON_STRICT_SCHEMA = ResponseFormat(
 
 def _chat_grammar(
     factory: GrammarFactory,
-    tool_choice: ToolChoice | Mode,
+    tool_choice: ToolChoice,
     tools: list[Tool] | None,
     response_format: ResponseFormat,
     parallel_tool_calls: bool,
@@ -337,11 +335,10 @@ def _chat_grammar(
     added because with `auto` tool names are not forced, so the rendered grammar is
     identical to the tool-less one while still accepting calls to any tool name.
     """
-    choice = tool_choice if isinstance(tool_choice, NamedToolChoice) else ToolChoiceEnum(tool_choice)
-    if not tools and choice == ToolChoiceEnum.auto and response_format.type == ResponseFormats.text:
+    if not tools and tool_choice == ToolChoiceEnum.auto and response_format.type == ResponseFormats.text:
         tools = [ToolProvider.make(name="placeholder")]
     request = _chat_request(
-        tools=tools, tool_choice=choice, response_format=response_format, parallel_tool_calls=parallel_tool_calls
+        tools=tools, tool_choice=tool_choice, response_format=response_format, parallel_tool_calls=parallel_tool_calls
     )
     grammar = factory.get_grammar_for_chat_request(request=request, template=factory.select_jinja_template())
     assert grammar is not None
@@ -405,7 +402,7 @@ def _mode_cases(
     tokenizer: Tokenizer,
     case_name: str,
     tokens: list[int],
-    outcomes: dict[Mode, int | None],
+    outcomes: dict[ToolChoiceEnum, int | None],
     tools: list[Tool] | None = None,
     response_format: ResponseFormat | None = None,
     parallel_tool_calls: bool = True,
@@ -441,7 +438,10 @@ def _generate_text_cases(mistral_tokenizer: MistralTokenizer) -> list[TestCase]:
     for case_name, text in texts.items():
         tokens = _encode_content(instruct_tokenizer=instruct_tokenizer, content=text)
         cases += _mode_cases(
-            tokenizer=instruct_tokenizer.tokenizer, case_name=case_name, tokens=tokens, outcomes={"auto": None}
+            tokenizer=instruct_tokenizer.tokenizer,
+            case_name=case_name,
+            tokens=tokens,
+            outcomes={ToolChoiceEnum.auto: None},
         )
     return cases
 
@@ -462,7 +462,7 @@ def _generate_emoji_cases(mistral_tokenizer: MistralTokenizer) -> list[TestCase]
             tokens=tokenizer.encode(text, bos=False, eos=False),
             case_name=case_name,
             should_fail_on=should_fail_on,
-            mode="auto",
+            mode=ToolChoiceEnum.auto,
             raw_lark=emoji_lark,
         )
         for case_name, (text, should_fail_on) in items.items()
@@ -493,7 +493,7 @@ def _generate_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> list[TestC
             tokenizer=tokenizer,
             case_name=case_name,
             tokens=_encode_content(instruct_tokenizer=instruct_tokenizer, content=content),
-            outcomes={"auto": None, "none": 0},
+            outcomes={ToolChoiceEnum.auto: None, ToolChoiceEnum.none: 0},
         )
 
     text_len = len(tokenizer.encode("Hello!", bos=False, eos=False))
@@ -502,7 +502,10 @@ def _generate_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> list[TestC
         content=[TextChunk(text="Hello!"), _tool_call(name="hello", arguments=_HELLO_ARGS)],
     )
     cases += _mode_cases(
-        tokenizer=tokenizer, case_name="text_fcall", tokens=text_fcall, outcomes={"auto": None, "none": text_len}
+        tokenizer=tokenizer,
+        case_name="text_fcall",
+        tokens=text_fcall,
+        outcomes={ToolChoiceEnum.auto: None, ToolChoiceEnum.none: text_len},
     )
 
     call_prefix = [
@@ -515,7 +518,12 @@ def _generate_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> list[TestC
         "fcall_missing_args": [*call_prefix, tokenizer.get_special_token("[TOOL_CALLS]")],
     }
     for case_name, tokens in broken.items():
-        cases += _mode_cases(tokenizer=tokenizer, case_name=case_name, tokens=tokens, outcomes={"auto": -1, "none": 0})
+        cases += _mode_cases(
+            tokenizer=tokenizer,
+            case_name=case_name,
+            tokens=tokens,
+            outcomes={ToolChoiceEnum.auto: -1, ToolChoiceEnum.none: 0},
+        )
 
     single = _encode_content(
         instruct_tokenizer=instruct_tokenizer, content=[_tool_call(name="hello", arguments=_HELLO_ARGS)]
@@ -524,7 +532,7 @@ def _generate_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> list[TestC
         tokenizer=tokenizer,
         case_name="single_tool_call",
         tokens=single,
-        outcomes={"auto": None, "none": 0},
+        outcomes={ToolChoiceEnum.auto: None, ToolChoiceEnum.none: 0},
         parallel_tool_calls=False,
     )
     first_call = _encode_content(
@@ -538,7 +546,7 @@ def _generate_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> list[TestC
         tokenizer=tokenizer,
         case_name="multi_tool_call_disallowed",
         tokens=two_calls,
-        outcomes={"auto": len(first_call) - 1},
+        outcomes={ToolChoiceEnum.auto: len(first_call) - 1},
         parallel_tool_calls=False,
     )
     return cases
@@ -591,7 +599,9 @@ def _generate_strict_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> lis
     ]
     cases: list[TestCase] = []
     for case_name, tokens, should_fail_on, tools in rows:
-        outcomes: dict[Mode, int | None] = dict.fromkeys(("auto", "required"), should_fail_on)
+        outcomes: dict[ToolChoiceEnum, int | None] = dict.fromkeys(
+            (ToolChoiceEnum.auto, ToolChoiceEnum.required), should_fail_on
+        )
         cases += _mode_cases(
             tokenizer=instruct_tokenizer.tokenizer, case_name=case_name, tokens=tokens, outcomes=outcomes, tools=tools
         )
@@ -607,7 +617,7 @@ def _generate_strict_tool_call_cases(mistral_tokenizer: MistralTokenizer) -> lis
         tokenizer=instruct_tokenizer.tokenizer,
         case_name="text_then_strict_tool_call",
         tokens=text_then_call,
-        outcomes={"auto": None, "required": forced_outcome},
+        outcomes={ToolChoiceEnum.auto: None, ToolChoiceEnum.required: forced_outcome},
         tools=strict_date,
     )
     return cases
@@ -671,45 +681,57 @@ def _generate_thinking_cases(mistral_tokenizer: MistralTokenizer) -> list[TestCa
     def length(text: str) -> int:
         return len(tokenizer.encode(text, bos=False, eos=False))
 
-    rows: list[tuple[str, list[Any], dict[Mode, int | None]]]
+    rows: list[tuple[str, list[Any], dict[ToolChoiceEnum, int | None]]]
     if tokenizer.version >= TokenizerVersion.v13:
         # Think template: [THINK]...[/THINK] must be followed by an answer.
         think_len = len(_think_tokens(instruct_tokenizer=instruct_tokenizer, text="Hello!"))
         rows = [
-            ("plain_text", [TextChunk(text="Hello world!")], {"auto": None, "none": None}),
-            ("plain_think", [ThinkChunk(thinking="Hello!")], {"auto": -1, "none": -1}),
+            ("plain_text", [TextChunk(text="Hello world!")], {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None}),
+            ("plain_think", [ThinkChunk(thinking="Hello!")], {ToolChoiceEnum.auto: -1, ToolChoiceEnum.none: -1}),
             (
                 "plain_think_with_response",
                 [ThinkChunk(thinking="Hello!"), TextChunk(text="World!")],
-                {"auto": None, "none": None},
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None},
             ),
-            ("think_with_tool_call", [ThinkChunk(thinking="Hello!"), call], {"auto": None, "none": think_len}),
+            (
+                "think_with_tool_call",
+                [ThinkChunk(thinking="Hello!"), call],
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: think_len},
+            ),
             (
                 "think_text_tool_call",
                 [ThinkChunk(thinking="Hello!"), TextChunk(text="World!"), call],
-                {"auto": None, "none": think_len + length("World!")},
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: think_len + length("World!")},
             ),
         ]
     else:
         # Base template: a literal <think>...</think> is plain text content.
         rows = [
-            ("force_think", [TextChunk(text="Hello world!")], {"auto": None, "none": None}),
-            ("think_without_response", [TextChunk(text="<think>Hello!</think>")], {"auto": None, "none": None}),
-            ("unclosed_think", [TextChunk(text="<think>Hello!")], {"auto": None, "none": None}),
+            ("force_think", [TextChunk(text="Hello world!")], {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None}),
+            (
+                "think_without_response",
+                [TextChunk(text="<think>Hello!</think>")],
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None},
+            ),
+            (
+                "unclosed_think",
+                [TextChunk(text="<think>Hello!")],
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None},
+            ),
             (
                 "plain_think_with_response",
                 [TextChunk(text="<think>Hello!</think>World!")],
-                {"auto": None, "none": None},
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None},
             ),
             (
                 "think_with_tool_call",
                 [TextChunk(text="<think>Hello!</think>"), call],
-                {"auto": None, "none": length("<think>Hello!</think>")},
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: length("<think>Hello!</think>")},
             ),
             (
                 "think_with_text_and_tool_call",
                 [TextChunk(text="<think>Hello!</think>Ho!"), call],
-                {"auto": None, "none": length("<think>Hello!</think>Ho!")},
+                {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: length("<think>Hello!</think>Ho!")},
             ),
         ]
     cases: list[TestCase] = []
@@ -788,7 +810,7 @@ def _generate_json_schema_cases(mistral_tokenizer: MistralTokenizer) -> list[Tes
             tokenizer=tokenizer,
             case_name=case_name,
             tokens=tokens,
-            outcomes={"auto": should_fail_on},
+            outcomes={ToolChoiceEnum.auto: should_fail_on},
             response_format=_strict_schema(schema=json_schema),
         )
 
@@ -804,7 +826,7 @@ def _generate_json_schema_cases(mistral_tokenizer: MistralTokenizer) -> list[Tes
                 tokenizer=tokenizer,
                 case_name=f"{format_name}_{row_name}",
                 tokens=encode(content),
-                outcomes={"auto": should_fail_on},
+                outcomes={ToolChoiceEnum.auto: should_fail_on},
                 response_format=response_format,
             )
 
@@ -822,18 +844,22 @@ def _generate_json_schema_cases(mistral_tokenizer: MistralTokenizer) -> list[Tes
     # text at its first token; the think templates accept the text tokens but require a
     # call or JSON before EOS, so the EOS token is the rejected continuation.
     text_boundary = 0 if tokenizer.version < TokenizerVersion.v13 else len(text) - 1
-    with_tools: dict[str, tuple[list[int], dict[Mode, int | None], bool]] = {
-        "json_schema_with_tools": (single_call, {"auto": None, "none": 0}, True),
-        "json_schema_with_tools_json": (encode(valid_person), {"auto": None, "none": None}, True),
-        "json_schema_with_tools_text": (text, {"auto": text_boundary, "none": 0}, True),
+    with_tools: dict[str, tuple[list[int], dict[ToolChoiceEnum, int | None], bool]] = {
+        "json_schema_with_tools": (single_call, {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: 0}, True),
+        "json_schema_with_tools_json": (
+            encode(valid_person),
+            {ToolChoiceEnum.auto: None, ToolChoiceEnum.none: None},
+            True,
+        ),
+        "json_schema_with_tools_text": (text, {ToolChoiceEnum.auto: text_boundary, ToolChoiceEnum.none: 0}, True),
         "json_schema_with_tools_invalid_json": (
             invalid_person,
-            {"auto": swapped_boundary},
+            {ToolChoiceEnum.auto: swapped_boundary},
             True,
         ),
         "json_schema_with_tools_parallel_disallowed": (
             encode([call, call]),
-            {"auto": len(single_call) - 1},
+            {ToolChoiceEnum.auto: len(single_call) - 1},
             False,
         ),
     }
@@ -939,8 +965,6 @@ class TestGrammarFactory:
     @pytest.mark.parametrize(
         ("mode", "tools", "error_message"),
         [
-            (ToolChoiceEnum.any, None, "please ensure to pass tools"),
-            (ToolChoiceEnum.any, [], "please ensure to pass tools"),
             (ToolChoiceEnum.required, None, "please ensure to pass tools"),
             (ToolChoiceEnum.required, [], "please ensure to pass tools"),
             (
@@ -1064,11 +1088,26 @@ def _expected_fcall(name: str, schema: str = '{"type": "object"}') -> str:
             _GrammarMode.auto,
             False,
             False,
-            " | ".join(
+            "("
+            + " | ".join(
                 "(" + _expected_fcall(name=f'"{name}"', schema=_STRICT_PAYMENT_SCHEMA) + ")"
                 for name in ("retrieve_payment_date", "retrieve_payment_status")
-            ),
+            )
+            + ")",
             id="auto_strict",
+        ),
+        pytest.param(
+            ToolProvider.payments(strict=True),
+            _GrammarMode.auto,
+            True,
+            False,
+            "("
+            + " | ".join(
+                "(" + _expected_fcall(name=f'"{name}"', schema=_STRICT_PAYMENT_SCHEMA) + ")"
+                for name in ("retrieve_payment_date", "retrieve_payment_status")
+            )
+            + ")+",
+            id="auto_strict_parallel",
         ),
         pytest.param(
             [Tool(function=Function(name="empty_fn", parameters={}, strict=True))],
@@ -1138,7 +1177,6 @@ def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
         ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.auto}, True),
         ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.none}, True),
         ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.required}, True),
-        ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.any}, True),
         (
             {
                 "tools": [ToolProvider.make(name="get_weather")],
@@ -1162,6 +1200,20 @@ def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
                     type=ResponseFormats.json_schema,
                     json_schema=JsonSchema(name="result", schema={"type": "object"}, strict=False),
                 )
+            },
+            True,
+        ),
+        (
+            {"response_format": ResponseFormat(type=ResponseFormats.json_object), "tool_choice": ToolChoiceEnum.none},
+            True,
+        ),
+        (
+            {
+                "response_format": ResponseFormat(
+                    type=ResponseFormats.json_schema,
+                    json_schema=JsonSchema(name="result", schema={"type": "object"}),
+                ),
+                "tool_choice": ToolChoiceEnum.none,
             },
             True,
         ),
@@ -1223,26 +1275,17 @@ def test_get_grammar_for_chat_request_returns_lark(
 @pytest.mark.parametrize(
     ("kwargs", "error_message"),
     [
-        ({"tool_choice": ToolChoiceEnum.any}, "No tools provided for tool choice `any`"),
         ({"tool_choice": ToolChoiceEnum.required}, "No tools provided for tool choice `required`"),
         (
             {"tool_choice": NamedToolChoice(function=FunctionName(name="get_weather"))},
-            "No tools provided for tool choice `get_weather`",
+            "No tools provided for named tool choice.",
         ),
         (
             {
                 "tools": [ToolProvider.make(name="get_weather"), ToolProvider.make(name="get_time")],
                 "tool_choice": NamedToolChoice(function=FunctionName(name="missing")),
             },
-            "Tool choice `missing` not found in available tools: ['get_weather', 'get_time'].",
-        ),
-        (
-            {
-                "response_format": ResponseFormat(type=ResponseFormats.json_object),
-                "tools": [ToolProvider.make(name="get_weather")],
-                "tool_choice": ToolChoiceEnum.any,
-            },
-            "`json_object` response type with tools is only compatible with `tool_choice: auto`",
+            "Specified named tool choice was not found in the provided tools.",
         ),
         (
             {
@@ -1262,6 +1305,42 @@ def test_get_grammar_for_chat_request_returns_lark(
                 "tool_choice": NamedToolChoice(function=FunctionName(name="get_weather")),
             },
             "`json_schema` response type with tools is only compatible with `tool_choice: auto`",
+        ),
+        (
+            {
+                "response_format": ResponseFormat(type=ResponseFormats.json_object),
+                "tool_choice": ToolChoiceEnum.required,
+            },
+            "No tools provided for tool choice `required`",
+        ),
+        (
+            {
+                "response_format": ResponseFormat(type=ResponseFormats.json_object),
+                "tool_choice": NamedToolChoice(function=FunctionName(name="get_weather")),
+            },
+            "No tools provided for named tool choice.",
+        ),
+        (
+            {
+                "response_format": ResponseFormat(
+                    type=ResponseFormats.json_schema,
+                    json_schema=JsonSchema(name="result", schema={"type": "object"}),
+                ),
+                "tools": [],
+                "tool_choice": ToolChoiceEnum.required,
+            },
+            "No tools provided for tool choice `required`",
+        ),
+        (
+            {
+                "response_format": ResponseFormat(
+                    type=ResponseFormats.json_schema,
+                    json_schema=JsonSchema(name="result", schema={"type": "object"}),
+                ),
+                "tools": [],
+                "tool_choice": NamedToolChoice(function=FunctionName(name="get_weather")),
+            },
+            "No tools provided for named tool choice.",
         ),
     ],
 )
@@ -1283,7 +1362,7 @@ def test_get_grammar_for_chat_request_any_equals_required(version: TokenizerVers
 
     any_lark, required_lark = (
         factory.get_grammar_for_chat_request(request=_chat_request(tools=tools, tool_choice=choice), template=template)
-        for choice in (ToolChoiceEnum.any, ToolChoiceEnum.required)
+        for choice in ("any", ToolChoiceEnum.required)
     )
 
     assert any_lark == required_lark
@@ -1332,18 +1411,18 @@ def test_get_lark_from_jinja_json_schema_with_tools_forces_required(version: Tok
             force_tool_names=False,
         )
 
-    assert render(mode=ToolChoiceEnum.auto) == render(mode=ToolChoiceEnum.required) == render(mode=ToolChoiceEnum.any)
+    assert render(mode=ToolChoiceEnum.auto) == render(mode=ToolChoiceEnum.required)
 
 
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
-def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVersion) -> None:
-    r"""An empty schema renders no JSON branch, so it must not force the `required` branch either."""
+def test_get_lark_from_jinja_empty_json_schema_forces_required(version: TokenizerVersion) -> None:
+    r"""An empty schema allows any JSON value, so with tools it forces the `required` branch like any other schema."""
     factory = _factory_for(version=version)
 
-    def render(json_schema: dict[str, Any] | None) -> str:
+    def render(mode: ToolChoiceEnum, json_schema: dict[str, Any] | None) -> str:
         return factory.get_lark_from_jinja(
             template=factory.select_jinja_template(),
-            mode=ToolChoiceEnum.auto,
+            mode=mode,
             tools=[ToolProvider.make(name="get_weather")],
             json_schema=json_schema,
             parallel_tool_calls=True,
@@ -1351,7 +1430,46 @@ def test_get_lark_from_jinja_empty_json_schema_is_no_schema(version: TokenizerVe
             force_tool_names=False,
         )
 
-    assert render(json_schema={}) == render(json_schema=None)
+    assert render(mode=ToolChoiceEnum.auto, json_schema={}) == render(mode=ToolChoiceEnum.required, json_schema={})
+    assert render(mode=ToolChoiceEnum.auto, json_schema={}) != render(mode=ToolChoiceEnum.auto, json_schema=None)
+
+
+_EMPTY_SCHEMA_JSON_VALUES = ['{"a": 1}', "[1, 2]", '"s"', "3"]
+_EMPTY_SCHEMA_TEXT = "hello world"
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+def test_get_lark_for_json_schema_empty_schema(version: TokenizerVersion) -> None:
+    r"""`get_lark_for_json_schema` with `{}` accepts any JSON value and rejects plain text."""
+    factory = _factory_for(version=version)
+    grammar = factory.get_lark_for_json_schema(template=factory.select_jinja_template(), json_schema={})
+
+    def accepts(content: str | list[Any]) -> bool:
+        return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
+
+    assert all(accepts(content=value) for value in _EMPTY_SCHEMA_JSON_VALUES)
+    assert not accepts(content=_EMPTY_SCHEMA_TEXT)
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize("with_tools", [False, True])
+def test_strict_empty_json_schema_request(version: TokenizerVersion, with_tools: bool) -> None:
+    r"""A strict `json_schema` request with `{}` accepts any JSON value, or a tool call when tools are given."""
+    factory = _factory_for(version=version)
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice=ToolChoiceEnum.auto,
+        tools=[ToolProvider.make(name="get_weather")] if with_tools else None,
+        response_format=_strict_schema(schema={}),
+        parallel_tool_calls=True,
+    )
+
+    def accepts(content: str | list[Any]) -> bool:
+        return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
+
+    assert all(accepts(content=value) for value in _EMPTY_SCHEMA_JSON_VALUES)
+    assert not accepts(content=_EMPTY_SCHEMA_TEXT)
+    assert accepts(content=[_tool_call(name="get_weather", arguments="{}")]) == with_tools
 
 
 @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
@@ -1360,7 +1478,7 @@ def test_json_schema_with_tools_think_grammar(version: TokenizerVersion) -> None
     factory = _factory_for(version=version)
     grammar = _chat_grammar(
         factory=factory,
-        tool_choice="auto",
+        tool_choice=ToolChoiceEnum.auto,
         tools=[ToolProvider.make(name="get_weather")],
         response_format=_strict_schema(schema=SchemaProvider.basic_person()),
         parallel_tool_calls=True,
@@ -1390,7 +1508,7 @@ def test_json_schema_with_tools_think_grammar(version: TokenizerVersion) -> None
     ids=["v11", "v13", "v15"],
 )
 def test_get_lark_from_jinja_forced_tool_call(version: TokenizerVersion, text_before_call_allowed: bool) -> None:
-    r"""`required` and the deprecated `any` render the same `required` template branch."""
+    r"""`required` renders the `required` template branch."""
     factory = _factory_for(version=version)
 
     def render(mode: ToolChoiceEnum) -> str:
@@ -1410,7 +1528,6 @@ def test_get_lark_from_jinja_forced_tool_call(version: TokenizerVersion, text_be
     def accepts(content: str | list[Any]) -> bool:
         return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
 
-    assert grammar == render(mode=ToolChoiceEnum.any)
     assert accepts(content=[call])
     assert not accepts(content="plain text")
     assert accepts(content=[TextChunk(text="before"), call]) == text_before_call_allowed
@@ -1424,7 +1541,7 @@ def test_get_lark_for_json_schema_matches_request_path(version: TokenizerVersion
     direct = factory.get_lark_for_json_schema(template=factory.select_jinja_template(), json_schema=schema)
     via_request = _chat_grammar(
         factory=factory,
-        tool_choice="auto",
+        tool_choice=ToolChoiceEnum.auto,
         tools=None,
         response_format=_strict_schema(schema=schema),
         parallel_tool_calls=True,
@@ -1437,3 +1554,207 @@ def test_get_grammar_for_chat_request_no_default_kwargs() -> None:
     signature = inspect.signature(GrammarFactory.get_grammar_for_chat_request)
 
     assert all(parameter.default is inspect.Parameter.empty for parameter in signature.parameters.values())
+
+
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize(
+    ("tool_choice", "response_format"),
+    [
+        pytest.param(ToolChoiceEnum.auto, ResponseFormat(), id="text_auto"),
+        pytest.param(ToolChoiceEnum.required, ResponseFormat(), id="text_required"),
+        pytest.param(ToolChoiceEnum.auto, _strict_schema(schema=SchemaProvider.basic_person()), id="json_schema_auto"),
+    ],
+)
+def test_single_call_strict_alternation_with_preceding_text(
+    version: TokenizerVersion, tool_choice: ToolChoiceEnum, response_format: ResponseFormat
+) -> None:
+    r"""With `parallel_tool_calls=False` and a strict tool, text before a call allows every declared tool."""
+    factory = _factory_for(version=version)
+    tools = [
+        ToolProvider.make(name="check", strict=False),
+        ToolProvider.payment(name="retrieve_payment_status", strict=True),
+    ]
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice=tool_choice,
+        tools=tools,
+        response_format=response_format,
+        parallel_tool_calls=False,
+    )
+    first_call = _tool_call(name="check", arguments="{}")
+    second_call = _tool_call(name="retrieve_payment_status", arguments=_TRANSACTION_ARGS)
+
+    def accepts(content: str | list[Any]) -> bool:
+        return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
+
+    assert accepts(content=[first_call])
+    assert accepts(content=[second_call])
+
+    text_before_call_allowed = version >= TokenizerVersion.v13 or (
+        tool_choice == ToolChoiceEnum.auto and response_format.type == ResponseFormats.text
+    )
+    assert accepts(content=[TextChunk(text="Checking now."), first_call]) == text_before_call_allowed
+    assert accepts(content=[TextChunk(text="Checking now."), second_call]) == text_before_call_allowed
+    if version >= TokenizerVersion.v13:
+        assert accepts(content=[ThinkChunk(thinking="plan"), TextChunk(text="Checking now."), first_call])
+        assert accepts(content=[ThinkChunk(thinking="plan"), TextChunk(text="Checking now."), second_call])
+
+    assert not accepts(content=[first_call, second_call])
+    assert not accepts(content=[second_call, first_call])
+    assert not accepts(content=[TextChunk(text="Checking now."), first_call, second_call])
+
+
+_PLAIN_THINK_TEMPLATE = JINJA_PATHS[_GrammarVariant.plain_think].read_text(encoding="utf-8")
+_PLAIN_THINK_TOOLS = [ToolProvider.make(name="hello"), ToolProvider.make(name="retrieve_payment_date")]
+_PLAIN_THINK_HELLO_CALL = _tool_call(name="hello", arguments=_HELLO_ARGS)
+_PLAIN_THINK_OTHER_CALL = _tool_call(name="retrieve_payment_date", arguments=_TRANSACTION_ARGS)
+_PLAIN_THINK_BLOCK = "<think>Let me think.</think>"
+_PLAIN_THINK_PERSON = '{"name": "Ada", "age": 36}'
+_PLAIN_THINK_PERSON_SCHEMA = _strict_schema(schema=SchemaProvider.basic_person())
+_PLAIN_THINK_HELLO_CHOICE = NamedToolChoice(function=FunctionName(name="hello"))
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "tools", "response_format", "parallel_tool_calls", "content", "expected"),
+    [
+        # auto: a think block, then either an answer or tool calls.
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", True),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f" {_PLAIN_THINK_BLOCK}Hello!", True),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, "<think></think>Hello!", True),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL, _PLAIN_THINK_OTHER_CALL],
+            True,
+        ),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, "Hello!", False),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, [_PLAIN_THINK_HELLO_CALL], False),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello</think>!", False),
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello<think>!", False),
+        # parallel_tool_calls=False allows a single call.
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            False,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            False,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL, _PLAIN_THINK_OTHER_CALL],
+            False,
+        ),
+        # required: a think block, then at least one tool call.
+        (
+            ToolChoiceEnum.required,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.required,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL, _PLAIN_THINK_OTHER_CALL],
+            True,
+        ),
+        (ToolChoiceEnum.required, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", False),
+        (ToolChoiceEnum.required, _PLAIN_THINK_TOOLS, ResponseFormat(), True, [_PLAIN_THINK_HELLO_CALL], False),
+        # named: only the chosen tool can be called.
+        (
+            _PLAIN_THINK_HELLO_CHOICE,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            _PLAIN_THINK_HELLO_CHOICE,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_OTHER_CALL],
+            False,
+        ),
+        (
+            _PLAIN_THINK_HELLO_CHOICE,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            f"{_PLAIN_THINK_BLOCK}Hello!",
+            False,
+        ),
+        # none: a think block, then an answer.
+        (ToolChoiceEnum.none, _PLAIN_THINK_TOOLS, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", True),
+        (
+            ToolChoiceEnum.none,
+            _PLAIN_THINK_TOOLS,
+            ResponseFormat(),
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            False,
+        ),
+        (ToolChoiceEnum.none, None, ResponseFormat(), True, f"{_PLAIN_THINK_BLOCK}Hello!", True),
+        # JSON without tools: the JSON document only, after optional whitespace.
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, _PLAIN_THINK_PERSON, True),
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, f" {_PLAIN_THINK_PERSON}", True),
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, '{"name": "Ada"}', False),
+        (ToolChoiceEnum.auto, None, _PLAIN_THINK_PERSON_SCHEMA, True, f"{_PLAIN_THINK_BLOCK}Hello!", False),
+        (ToolChoiceEnum.auto, None, _JSON_OBJECT, True, _PLAIN_THINK_PERSON, True),
+        # JSON with tools forces tool calls: the JSON document or a think block with tool calls.
+        (ToolChoiceEnum.auto, _PLAIN_THINK_TOOLS, _PLAIN_THINK_PERSON_SCHEMA, True, _PLAIN_THINK_PERSON, True),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            _PLAIN_THINK_PERSON_SCHEMA,
+            True,
+            [TextChunk(text=_PLAIN_THINK_BLOCK), _PLAIN_THINK_HELLO_CALL],
+            True,
+        ),
+        (
+            ToolChoiceEnum.auto,
+            _PLAIN_THINK_TOOLS,
+            _PLAIN_THINK_PERSON_SCHEMA,
+            True,
+            f"{_PLAIN_THINK_BLOCK}Hello!",
+            False,
+        ),
+    ],
+)
+def test_plain_think_grammar(
+    tool_choice: ToolChoice,
+    tools: list[Tool] | None,
+    response_format: ResponseFormat,
+    parallel_tool_calls: bool,
+    content: str | list[Any],
+    expected: bool,
+) -> None:
+    r"""Explicitly passing the plain-text think template constrains v11 output to `<think>...</think>` blocks."""
+    version = TokenizerVersion.v11
+    factory = _factory_for(version=version)
+    request = _chat_request(
+        tools=tools, tool_choice=tool_choice, response_format=response_format, parallel_tool_calls=parallel_tool_calls
+    )
+    grammar = factory.get_grammar_for_chat_request(request=request, template=_PLAIN_THINK_TEMPLATE)
+    assert grammar is not None
+    assert _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content) is (
+        expected
+    )

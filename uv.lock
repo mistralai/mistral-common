@@ -1588,7 +1588,7 @@ wheels = [
 
 [[package]]
 name = "mistral-common"
-version = "1.13.1"
+version = "2.0.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },

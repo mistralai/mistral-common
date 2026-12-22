@@ -17,7 +17,13 @@ from mistral_common.protocol.instruct.chunk import ImageChunk, TextChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage, ChatMessage, SystemMessage, UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from tests.integration.chat_cases import PublicChatSuccessCase
-from tests.integration.chat_recipes import ChatRecipe, build_red_image, build_user_content_request
+from tests.integration.chat_recipes import (
+    ChatRecipe,
+    build_math_interpreter_tool,
+    build_red_image,
+    build_two_tool_call_messages,
+    build_user_content_request,
+)
 from tests.integration.tokenizer_configurations import (
     BUNDLED_TEKKEN_V3_MM_PATCH2_TEST,
     BUNDLED_TEKKEN_V3_MM_TEST,
@@ -317,9 +323,29 @@ LEADING_IMAGE_CASE = PublicChatSuccessCase(
 
 ORDERING_CASES: tuple[PublicChatSuccessCase, ...] = (*MULTI_IMAGE_ORDER_CASES, TRAILING_IMAGE_CASE, LEADING_IMAGE_CASE)
 
+
+def _build_reversed_tool_results() -> ChatCompletionRequest[ChatMessage]:
+    return ChatCompletionRequest[ChatMessage](
+        tools=[build_math_interpreter_tool()],
+        messages=build_two_tool_call_messages(
+            tool_results=(("R2", "999999999"), ("R1", "123456789")),
+            assistant_content=None,
+        ),
+    )
+
+
+_REVERSED_TOOL_RESULTS = ChatRecipe(recipe_id="v3-reversed-tool-results", build=_build_reversed_tool_results)
+
+V3_REVERSED_RESULTS_CASE = PublicChatSuccessCase(
+    case_id="chat-v3-reversed-results",
+    recipe=_REVERSED_TOOL_RESULTS,
+    configuration=_T3,
+)
+
 V3_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = tuple(
     [case for pair in AGREEMENT_PAIRS for case in (pair.first, pair.second)]
     + [case for pair in SWAP_PAIRS for case in (pair.first, pair.second)]
     + list(IMAGE_CASES)
     + list(ORDERING_CASES)
+    + [V3_REVERSED_RESULTS_CASE]
 )

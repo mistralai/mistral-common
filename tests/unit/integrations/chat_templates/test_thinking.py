@@ -88,6 +88,18 @@ class TestReasoningContentConversion:
         assert "R loses" not in output
 
     @pytest.mark.parametrize(("version", "image", "audio"), THINK_CONFIGS)
+    def test_null_reasoning_content_falls_back_to_reasoning(
+        self, version: TokenizerVersion, image: bool, audio: bool
+    ) -> None:
+        template = build_test_template(TestConfig(version=version, image=image, audio=audio, think=True))
+        messages = [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "reasoning_content": None, "reasoning": "R", "content": "Hello!"},
+        ]
+
+        assert "[THINK]R[/THINK]Hello!" in render_template(template, messages)
+
+    @pytest.mark.parametrize(("version", "image", "audio"), THINK_CONFIGS)
     def test_reasoning_content_only_no_text_content(self, version: TokenizerVersion, image: bool, audio: bool) -> None:
         template = build_test_template(TestConfig(version=version, image=image, audio=audio, think=True))
         request = build_thinking_assistant_request(user_content="Hi", thinking="Just thinking...", text="")

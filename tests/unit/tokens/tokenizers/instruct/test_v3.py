@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from mistral_common.exceptions import TokenizerException
-from mistral_common.protocol.instruct.chunk import ContentChunk, ImageChunk, TextChunk
+from mistral_common.protocol.instruct.chunk import ContentChunk, ImageChunk, ImageURL, ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
@@ -18,7 +18,7 @@ from mistral_common.protocol.instruct.messages import (
 )
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, Tokenized
+from mistral_common.tokens.tokenizers.base import InstructTokenizer, MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.image import DATASET_MEAN, DATASET_STD
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.unit.tokens.tokenizers.instruct.request_builders import (
@@ -250,73 +250,163 @@ _BLUE_16X16_IMAGE = np.broadcast_to(
     shape=(3, 16, 16),
 )
 
-_SPM_NORMAL_EXPECTED = Tokenized(tokens=_SPM_NORMAL_TOKENS)
-_TEKKEN_NORMAL_EXPECTED = Tokenized(tokens=_TEKKEN_NORMAL_TOKENS)
-_SPM_SYSTEM_SINGLETURN_EXPECTED = Tokenized(tokens=_SPM_SYSTEM_SINGLETURN_TOKENS)
-_TEKKEN_SYSTEM_SINGLETURN_EXPECTED = Tokenized(tokens=_TEKKEN_SYSTEM_SINGLETURN_TOKENS)
-_SPM_SYSTEM_MULTITURN_EXPECTED = Tokenized(tokens=_SPM_SYSTEM_MULTITURN_TOKENS)
-_TEKKEN_SYSTEM_MULTITURN_EXPECTED = Tokenized(tokens=_TEKKEN_SYSTEM_MULTITURN_TOKENS)
-_SPM_TOOLS_SINGLETURN_EXPECTED = Tokenized(tokens=_SPM_TOOLS_SINGLETURN_TOKENS)
-_TEKKEN_TOOLS_SINGLETURN_EXPECTED = Tokenized(tokens=_TEKKEN_TOOLS_SINGLETURN_TOKENS)
-_SPM_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_SPM_TOOLS_MULTITURN_TOKENS)
-_TEKKEN_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_TEKKEN_TOOLS_MULTITURN_TOKENS)
-_SPM_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_SPM_SYSTEM_TOOLS_MULTITURN_TOKENS)
-_TEKKEN_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_TEKKEN_SYSTEM_TOOLS_MULTITURN_TOKENS)
-_SPM_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(tokens=_SPM_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1049])
-_TEKKEN_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(tokens=_TEKKEN_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1100])
-_SPM_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(tokens=_SPM_TRAILING_SPACES_KEPT_TOKENS)
+_SPM_NORMAL_EXPECTED = Tokenized(tokens=_SPM_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_TEKKEN_NORMAL_EXPECTED = Tokenized(tokens=_TEKKEN_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_SPM_SYSTEM_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_SPM_SYSTEM_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_SYSTEM_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_TEKKEN_SYSTEM_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_SYSTEM_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SPM_SYSTEM_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_SYSTEM_MULTITURN_EXPECTED = Tokenized(
+    tokens=_TEKKEN_SYSTEM_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOLS_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_SPM_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOLS_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SPM_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SPM_SYSTEM_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_TEKKEN_SYSTEM_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_SPM_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1049], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_TEKKEN_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1100], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_SPM_TRAILING_SPACES_KEPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 _SPM_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(
-    tokens=_SPM_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS, prefix_ids=[1055]
+    tokens=_SPM_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS,
+    prefix_ids=[1055],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-_TEKKEN_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(tokens=_TEKKEN_TRAILING_SPACES_KEPT_TOKENS)
+_TEKKEN_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TRAILING_SPACES_KEPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 _TEKKEN_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(
-    tokens=_TEKKEN_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS, prefix_ids=[1098]
+    tokens=_TEKKEN_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS,
+    prefix_ids=[1098],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-_SPM_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(tokens=_SPM_ASSISTANT_TOOL_CALLS_TOKENS)
-_TEKKEN_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(tokens=_TEKKEN_ASSISTANT_TOOL_CALLS_TOKENS)
-_SPM_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_SPM_TOOL_MESSAGE_TOKENS)
-_TEKKEN_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TEKKEN_TOOL_MESSAGE_TOKENS)
+_SPM_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(
+    tokens=_SPM_ASSISTANT_TOOL_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(
+    tokens=_TEKKEN_ASSISTANT_TOOL_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_SPM_TOOL_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOL_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 _SPM_TOOL_MESSAGE_MULTIPLE_SHOTS_WITH_HISTORY_EXPECTED = Tokenized(
-    tokens=_SPM_TOOL_MESSAGE_MULTIPLE_SHOTS_WITH_HISTORY_TOKENS
+    tokens=_SPM_TOOL_MESSAGE_MULTIPLE_SHOTS_WITH_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
 _TEKKEN_TOOL_MESSAGE_MULTIPLE_SHOTS_WITH_HISTORY_EXPECTED = Tokenized(
-    tokens=_TEKKEN_TOOL_MESSAGE_MULTIPLE_SHOTS_WITH_HISTORY_TOKENS
+    tokens=_TEKKEN_TOOL_MESSAGE_MULTIPLE_SHOTS_WITH_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_SPM_TOOL_MESSAGE_MULTIPLE_CALLS_EXPECTED = Tokenized(tokens=_SPM_TOOL_MESSAGE_MULTIPLE_CALLS_TOKENS)
-_TEKKEN_TOOL_MESSAGE_MULTIPLE_CALLS_EXPECTED = Tokenized(tokens=_TEKKEN_TOOL_MESSAGE_MULTIPLE_CALLS_TOKENS)
-_SPM_TOOL_MESSAGE_PLAIN_STRING_EXPECTED = Tokenized(tokens=_SPM_TOOL_MESSAGE_PLAIN_STRING_TOKENS)
-_TEKKEN_TOOL_MESSAGE_PLAIN_STRING_EXPECTED = Tokenized(tokens=_TEKKEN_TOOL_MESSAGE_PLAIN_STRING_TOKENS)
-_SPM_TOOL_MESSAGE_JSON_OBJECT_STRING_EXPECTED = Tokenized(tokens=_SPM_TOOL_MESSAGE_JSON_OBJECT_STRING_TOKENS)
-_TEKKEN_TOOL_MESSAGE_JSON_OBJECT_STRING_EXPECTED = Tokenized(tokens=_TEKKEN_TOOL_MESSAGE_JSON_OBJECT_STRING_TOKENS)
-_SPM_TOOL_MESSAGE_TEXT_CHUNK_LIST_EXPECTED = Tokenized(tokens=_SPM_TOOL_MESSAGE_TEXT_CHUNK_LIST_TOKENS)
-_TEKKEN_TOOL_MESSAGE_TEXT_CHUNK_LIST_EXPECTED = Tokenized(tokens=_TEKKEN_TOOL_MESSAGE_TEXT_CHUNK_LIST_TOKENS)
-_SPM_TOOL_CALL_WITHOUT_ID_EXPECTED = Tokenized(tokens=_SPM_TOOL_CALL_WITHOUT_ID_TOKENS)
-_TEKKEN_TOOL_CALL_WITHOUT_ID_EXPECTED = Tokenized(tokens=_TEKKEN_TOOL_CALL_WITHOUT_ID_TOKENS)
-_SPM_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(tokens=_SPM_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS)
-_TEKKEN_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(tokens=_TEKKEN_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS)
-_TEKKEN_USER_TEXT_CHUNKS_EXPECTED = Tokenized(tokens=_TEKKEN_USER_TEXT_CHUNKS_TOKENS)
-_TEKKEN_USER_TEXT_CHUNKS_SYSTEM_PROMPT_EXPECTED = Tokenized(tokens=_TEKKEN_USER_TEXT_CHUNKS_SYSTEM_PROMPT_TOKENS)
-_TEKKEN_SYSTEM_PROMPT_LAST_USER_ONLY_EXPECTED = Tokenized(tokens=_TEKKEN_SYSTEM_PROMPT_LAST_USER_ONLY_TOKENS)
+_SPM_TOOL_MESSAGE_MULTIPLE_CALLS_EXPECTED = Tokenized(
+    tokens=_SPM_TOOL_MESSAGE_MULTIPLE_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOL_MESSAGE_MULTIPLE_CALLS_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOL_MESSAGE_MULTIPLE_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOL_MESSAGE_PLAIN_STRING_EXPECTED = Tokenized(
+    tokens=_SPM_TOOL_MESSAGE_PLAIN_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOL_MESSAGE_PLAIN_STRING_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOL_MESSAGE_PLAIN_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOL_MESSAGE_JSON_OBJECT_STRING_EXPECTED = Tokenized(
+    tokens=_SPM_TOOL_MESSAGE_JSON_OBJECT_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOL_MESSAGE_JSON_OBJECT_STRING_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOL_MESSAGE_JSON_OBJECT_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOL_MESSAGE_TEXT_CHUNK_LIST_EXPECTED = Tokenized(
+    tokens=_SPM_TOOL_MESSAGE_TEXT_CHUNK_LIST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOL_MESSAGE_TEXT_CHUNK_LIST_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOL_MESSAGE_TEXT_CHUNK_LIST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_TOOL_CALL_WITHOUT_ID_EXPECTED = Tokenized(
+    tokens=_SPM_TOOL_CALL_WITHOUT_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_TOOL_CALL_WITHOUT_ID_EXPECTED = Tokenized(
+    tokens=_TEKKEN_TOOL_CALL_WITHOUT_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(
+    tokens=_SPM_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(
+    tokens=_TEKKEN_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_USER_TEXT_CHUNKS_EXPECTED = Tokenized(
+    tokens=_TEKKEN_USER_TEXT_CHUNKS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_USER_TEXT_CHUNKS_SYSTEM_PROMPT_EXPECTED = Tokenized(
+    tokens=_TEKKEN_USER_TEXT_CHUNKS_SYSTEM_PROMPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_SYSTEM_PROMPT_LAST_USER_ONLY_EXPECTED = Tokenized(
+    tokens=_TEKKEN_SYSTEM_PROMPT_LAST_USER_ONLY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 _TEKKEN_MM_TEXT_THEN_IMAGE_EXPECTED = Tokenized(
     tokens=_TEKKEN_MM_TEXT_THEN_IMAGE_TOKENS,
     images=[_RED_16X16_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
 _TEKKEN_MM_TEXT_THEN_IMAGE_SYSTEM_PROMPT_EXPECTED = Tokenized(
     tokens=_TEKKEN_MM_TEXT_THEN_IMAGE_SYSTEM_PROMPT_TOKENS,
     images=[_RED_16X16_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-_TEKKEN_MM_IMAGE_USER_EXPECTED = Tokenized(tokens=_TEKKEN_MM_IMAGE_USER_TOKENS, images=[_RED_16X16_IMAGE])
+_TEKKEN_MM_IMAGE_USER_EXPECTED = Tokenized(
+    tokens=_TEKKEN_MM_IMAGE_USER_TOKENS, images=[_RED_16X16_IMAGE], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 _TEKKEN_MM_MULTI_IMAGE_USER_EXPECTED = Tokenized(
-    tokens=_TEKKEN_MM_MULTI_IMAGE_USER_TOKENS, images=[_RED_16X16_IMAGE, _BLUE_16X16_IMAGE]
+    tokens=_TEKKEN_MM_MULTI_IMAGE_USER_TOKENS,
+    images=[_RED_16X16_IMAGE, _BLUE_16X16_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
 _TEKKEN_MM_MULTITURN_IMAGE_EXPECTED = Tokenized(
-    tokens=_TEKKEN_MM_MULTITURN_IMAGE_TOKENS, images=[_RED_16X16_IMAGE, _RED_16X16_IMAGE]
+    tokens=_TEKKEN_MM_MULTITURN_IMAGE_TOKENS,
+    images=[_RED_16X16_IMAGE, _RED_16X16_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-_SPM_ARBITRARY_TOOL_CALL_ID_X_EXPECTED = Tokenized(tokens=_SPM_ARBITRARY_TOOL_CALL_ID_X_TOKENS)
-_SPM_ARBITRARY_TOOL_CALL_ID_CALL_ID_EXPECTED = Tokenized(tokens=_SPM_ARBITRARY_TOOL_CALL_ID_CALL_ID_TOKENS)
-_TEKKEN_ARBITRARY_TOOL_CALL_ID_X_EXPECTED = Tokenized(tokens=_TEKKEN_ARBITRARY_TOOL_CALL_ID_X_TOKENS)
-_TEKKEN_ARBITRARY_TOOL_CALL_ID_CALL_ID_EXPECTED = Tokenized(tokens=_TEKKEN_ARBITRARY_TOOL_CALL_ID_CALL_ID_TOKENS)
-_TEKKEN_MM_USER_IMAGE_URL_EXPECTED = Tokenized(tokens=_TEKKEN_MM_USER_IMAGE_URL_TOKENS, images=[_RED_16X16_IMAGE])
+_SPM_ARBITRARY_TOOL_CALL_ID_X_EXPECTED = Tokenized(
+    tokens=_SPM_ARBITRARY_TOOL_CALL_ID_X_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SPM_ARBITRARY_TOOL_CALL_ID_CALL_ID_EXPECTED = Tokenized(
+    tokens=_SPM_ARBITRARY_TOOL_CALL_ID_CALL_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_ARBITRARY_TOOL_CALL_ID_X_EXPECTED = Tokenized(
+    tokens=_TEKKEN_ARBITRARY_TOOL_CALL_ID_X_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_ARBITRARY_TOOL_CALL_ID_CALL_ID_EXPECTED = Tokenized(
+    tokens=_TEKKEN_ARBITRARY_TOOL_CALL_ID_CALL_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TEKKEN_MM_USER_IMAGE_URL_EXPECTED = Tokenized(
+    tokens=_TEKKEN_MM_USER_IMAGE_URL_TOKENS,
+    images=[_RED_16X16_IMAGE],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
 
 _SPM_NORMAL_TEXT = "<s>[INST]▁a[/INST]▁b</s>[INST]▁c[/INST]▁d</s>"
 _TEKKEN_NORMAL_TEXT = "<s>[INST]a[/INST]b</s>[INST]c[/INST]d</s>"
@@ -1025,7 +1115,9 @@ def test_encode_instruct(
 ) -> None:
     r"""Preserve complete v3 instruct encodings for each backend and request."""
     tokenizer: InstructTokenizer = request.getfixturevalue(argname=f"{backend}_tokenizer")
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -1061,7 +1153,12 @@ def test_encodes_unloadable_json_as_string(request: pytest.FixtureRequest, backe
         ]
     )
 
-    text = decode_keep(tokenizer=tokenizer, tokenized=tokenizer.encode_instruct(request=instruct_request))
+    text = decode_keep(
+        tokenizer=tokenizer,
+        tokenized=tokenizer.encode_instruct(
+            request=instruct_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+        ),
+    )
 
     assert text.count(json.dumps(payload)) == 2
 
@@ -1160,18 +1257,80 @@ def test_encodes_unloadable_json_as_string(request: pytest.FixtureRequest, backe
             r"^Make sure to define a audio encoder at init$",
             id="tekken-audio-user-without-audio-encoder",
         ),
+        pytest.param(
+            "spm",
+            lambda: InstructRequest[ChatMessage, Tool](
+                messages=[
+                    UserMessage(
+                        content=[ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/image.png"))]
+                    )
+                ]
+            ),
+            AssertionError,
+            r"^Make sure to define a image encoder at init$",
+            id="spm-image-user-without-image-encoder",
+        ),
     ],
 )
+@pytest.mark.parametrize(argnames="media_encoding_policy", argvalues=list(MediaEncodingPolicy))
 def test_encode_instruct_rejected(
     request: pytest.FixtureRequest,
     backend: str,
     request_builder: Callable[[], InstructRequest[ChatMessage, Tool]],
     expected_exception: type[Exception],
     expected_message: str | None,
+    media_encoding_policy: MediaEncodingPolicy,
 ) -> None:
-    r"""Preserve direct v3 exception types and specified messages."""
+    r"""Preserve direct v3 exception types and specified messages across media encoding policies."""
     tokenizer: InstructTokenizer = request.getfixturevalue(argname=f"{backend}_tokenizer")
     instruct_request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=instruct_request)
+        tokenizer.encode_instruct(request=instruct_request, media_encoding_policy=media_encoding_policy)
+
+
+def test_encode_instruct_rejects_invalid_media_encoding_policy(spm_tokenizer: InstructTokenizer) -> None:
+    r"""Reject invalid `media_encoding_policy` values on `encode_instruct`."""
+    instruct_request = InstructRequest[ChatMessage, Tool](messages=[UserMessage(content="a")])
+    with pytest.raises(expected_exception=ValueError, match=r"Invalid MediaEncodingPolicy"):
+        spm_tokenizer.encode_instruct(
+            request=instruct_request,
+            media_encoding_policy="invalid",  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.usefixtures("forbid_media_io")
+def test_encode_instruct_image_placeholder_skips_encoder_and_preserves_ordering(
+    tekken_mm_tokenizer: InstructTokenizer,
+) -> None:
+    r"""Emit single `[IMG]` tokens without calling `ImageEncoder`, keeping v3 `force_img_first` ordering."""
+    instruct_request = InstructRequest[ChatMessage, Tool](
+        messages=[
+            UserMessage(
+                content=[
+                    TextChunk(text="a"),
+                    ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/image.png")),
+                ]
+            ),
+            AssistantMessage(content="b"),
+            UserMessage(
+                content=[
+                    ImageURLChunk(image_url=ImageURL(url="file:///nonexistent/first.png")),
+                    TextChunk(text="c"),
+                    ImageURLChunk(image_url=ImageURL(url="https://nonexistent.invalid/second.png")),
+                ]
+            ),
+        ]
+    )
+
+    tokenized = tekken_mm_tokenizer.encode_instruct(
+        request=instruct_request,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    assert tokenized.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER
+    assert tokenized.images == []
+    assert tokenized.audios == []
+    assert decode_keep(tokenizer=tekken_mm_tokenizer, tokenized=tokenized) == (
+        "<s>[INST][IMG]a[/INST]b</s>[INST][IMG]c[IMG][/INST]"
+    )

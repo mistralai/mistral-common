@@ -233,7 +233,7 @@ class TestBuildSettings:
         chat_completion_request = ChatCompletionRequest[UATS](messages=[], reasoning_effort=ReasoningEffort.none)
         with pytest.raises(
             InvalidRequestException,
-            match=r"reasoning_effort should be one of \['high'\], got none\.",
+            match=r"reasoning_effort should be one of \['high'\]\.",
         ):
             builder.build_settings(chat_completion_request)
 
@@ -357,7 +357,7 @@ class TestJSONSchemaBuilder:
         assert response_format.get_schema(purpose=SchemaRenderingMode.model_settings) == JSON_SCHEMA_DICT
 
     def test_json_schema_rejects_invalid_schema(self) -> None:
-        with pytest.raises(ValidationError, match="123 is not valid under any of the given schemas"):
+        with pytest.raises(ValidationError, match="Schema is not a valid Draft 7 JSON Schema"):
             JsonSchema(name="x", schema={"type": 123})
 
     def test_json_schema_missing_schema_raises(self) -> None:

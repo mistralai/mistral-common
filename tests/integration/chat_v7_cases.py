@@ -16,6 +16,7 @@ from mistral_common.protocol.instruct.tool_calls import FunctionCall, Tool, Tool
 from tests.integration.chat_cases import PublicChatSuccessCase
 from tests.integration.chat_recipes import (
     PREFIXED_FINAL,
+    REVERSED_TOOL_RESULTS,
     ChatRecipe,
     build_function_tool,
     build_red_image,
@@ -98,7 +99,7 @@ def _build_chat_request_from_instruct(
     instruct_request: InstructRequest, *, model: str | None = None
 ) -> ChatCompletionRequest[ChatMessage]:
     tools = instruct_request.available_tools
-    exclude = {"system_prompt", "truncate_at_max_tokens", "available_tools", "settings"}
+    exclude = {"system_prompt", "available_tools", "settings"}
     return ChatCompletionRequest[ChatMessage](**instruct_request.model_dump(exclude=exclude), model=model, tools=tools)
 
 
@@ -145,6 +146,11 @@ V7_PREFIXED_FINAL_CASE = PublicChatSuccessCase(
     recipe=PREFIXED_FINAL,
     configuration=BUNDLED_SPM_V7_MM_TEST,
 )
+V7_REVERSED_RESULTS_CASE = PublicChatSuccessCase(
+    case_id="chat-v7-reversed-results",
+    recipe=REVERSED_TOOL_RESULTS,
+    configuration=BUNDLED_SPM_V7_MM_TEST,
+)
 
 V7_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
     V7_SYSTEM_TOOLS_IMAGE_CASE,
@@ -153,6 +159,7 @@ V7_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
     _TOOL_RESULTS_NO_AUDIO_CASE,
     _TOOL_RESULTS_AUDIO_CASE,
     V7_PREFIXED_FINAL_CASE,
+    V7_REVERSED_RESULTS_CASE,
 )
 
 V7_DIRECT_EQUALITY_CASES: tuple[V7DirectEqualityCase, ...] = (
