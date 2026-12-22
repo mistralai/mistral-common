@@ -332,11 +332,17 @@ class AssistantMessage(BaseMessage):
 
         Raises:
             InvalidAssistantMessageException: If ThinkChunks are not leading (must
-                appear before any other content chunks).
+                appear before any other content chunks), or if any ThinkChunk has
+                ``closed=False`` when using flat ``reasoning``/``reasoning_content``
+                formats (use ``reasoning_field_format="thinking_chunks"`` instead).
             RuntimeError: If content chunks are not all ThinkChunk or TextChunk
                 when using `reasoning`/`reasoning_content` formats.
             ValueError: If `reasoning_field_format` is not supported.
         """
+        if reasoning_field_format is not None:
+            # Validate and normalize plain strings to enum members up front.
+            reasoning_field_format = ReasoningFieldFormat(reasoning_field_format)
+
         out_dict: dict[str, Any] = {
             "role": self.role,
         }
@@ -370,6 +376,12 @@ class AssistantMessage(BaseMessage):
                 think_chunks, content_chunks = self.content[: last_think_idx + 1], self.content[last_think_idx + 1 :]
                 if not _are_think_chunks(think_chunks) or not _are_text_chunks(content_chunks):
                     raise RuntimeError("Impossible, only think or content chunks should have been present.")
+                if any(not tc.closed for tc in think_chunks):
+                    raise InvalidAssistantMessageException(
+                        f"to_openai with reasoning_field_format={reasoning_field_format.value!r} "
+                        "does not support open ThinkChunks (closed=False). "
+                        "Use reasoning_field_format='thinking_chunks' to preserve the closed flag."
+                    )
                 if len(think_chunks) > 0:
                     out_dict[reasoning_field_format.value] = "\n".join(tc.thinking for tc in think_chunks)
 
@@ -387,7 +399,8 @@ class AssistantMessage(BaseMessage):
         r"""Create an AssistantMessage from OpenAI format.
 
         Handles conversion of OpenAI's `reasoning`/`reasoning_content` fields to
-        Mistral's ThinkChunk format.
+        Mistral's ThinkChunk format. An empty `reasoning`/`reasoning_content` is
+        treated as absent, as in the generated chat templates.
 
         Args:
             openai_message: Dictionary matching OpenAI's assistant message schema.
@@ -428,7 +441,7 @@ class AssistantMessage(BaseMessage):
                     raise ValueError("`reasoning_content` and `reasoning` should be equal.")
                 openai_thinking = reasoning
 
-        if openai_thinking is not None:
+        if openai_thinking:
             has_thinking_chunks = isinstance(content, list) and any(isinstance(chunk, ThinkChunk) for chunk in content)
             if has_thinking_chunks:
                 raise InvalidAssistantMessageException(

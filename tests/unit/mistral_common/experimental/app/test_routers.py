@@ -21,7 +21,7 @@ from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest, InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
 from mistral_common.protocol.instruct.validator import MistralRequestValidatorV13, ValidationMode
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
@@ -199,7 +199,14 @@ def test_redirect_to_docs(app_kind: str, request: pytest.FixtureRequest) -> None
 def test_tokenize_request(app_kind: str, request_format: str, request: pytest.FixtureRequest) -> None:
     client = _client(request, app_kind)
     chat_request = _chat_request(app_kind)
-    expected_tokens = _tokenizer_of(client).encode_chat_completion(chat_request).tokens
+    expected_tokens = (
+        _tokenizer_of(client)
+        .encode_chat_completion(
+            request=chat_request,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
+        .tokens
+    )
     if request_format == "mistral":
         body = jsonable_encoder(chat_request)
     else:
@@ -464,7 +471,10 @@ def test_generate(
     body, expected_request = _generate_request_body(request_shape)
     output_message, expected_decoded = _generate_output_case(output_id)
     output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(output_message, False)  # type: ignore[attr-defined]
-    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(expected_request).tokens
+    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(
+        request=expected_request,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    ).tokens
 
     with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
         mock_generate.return_value = MockResponse(200, {"tokens": output_tokens})
@@ -484,6 +494,63 @@ def test_generate(
     assert "tools" not in engine_json
     if request_shape in ("raw-dict", "mistral-request"):
         assert engine_json["temperature"] == 0.1
+
+
+@pytest.mark.parametrize(
+    ("seed_field", "seed"),
+    [
+        pytest.param("random_seed", 42, id="mistral"),
+        pytest.param("random_seed", 0, id="mistral-zero"),
+        pytest.param("seed", 42, id="openai"),
+        pytest.param("seed", 0, id="openai-zero"),
+    ],
+)
+def test_generate_forwards_seed(
+    seed_field: str, seed: int, mistral_tokenizer_v13: MistralTokenizer, tekken_v13_client: TestClient
+) -> None:
+    output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(content="Hello, world!"), is_before_last_user_message=False
+    )
+    body = {"messages": [{"role": "user", "content": "Hello, world!"}], seed_field: seed}
+
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": output_tokens})
+        response = tekken_v13_client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 200
+    engine_json = mock_generate.call_args.kwargs["json"]
+    assert engine_json["seed"] == seed
+    assert "random_seed" not in engine_json
+
+
+@pytest.mark.parametrize(
+    ("api_key", "expected_headers"),
+    [
+        pytest.param("my-key", {"Authorization": "Bearer my-key"}, id="api-key-set"),
+        pytest.param("", None, id="api-key-empty"),
+        pytest.param(None, None, id="api-key-unset"),
+    ],
+)
+def test_generate_sends_api_key_as_bearer_token(
+    mistral_tokenizer_v13: MistralTokenizer,
+    monkeypatch: pytest.MonkeyPatch,
+    api_key: str | None,
+    expected_headers: dict[str, str] | None,
+) -> None:
+    if api_key is None:
+        monkeypatch.delenv("API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("API_KEY", api_key)
+    client = TestClient(create_app(tokenizer=mistral_tokenizer_v13))
+
+    output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(content="Hello"), is_before_last_user_message=False
+    )
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": output_tokens})
+        response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "Hi"}]})
+    assert response.status_code == 200
+    assert mock_generate.call_args.kwargs.get("headers") == expected_headers
 
 
 @pytest.mark.parametrize(

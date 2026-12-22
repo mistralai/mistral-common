@@ -186,6 +186,49 @@ def test_audio_url_chunk_conversion_preserves_url(url: str, representation: str)
     assert AudioURLChunk.from_openai(openai_chunk) == canonical_chunk
 
 
+@pytest.mark.parametrize(
+    ("url", "redacted_tokens"),
+    [
+        pytest.param(
+            "htps://user:secret@example.com/audio.wav?token=xyz",
+            ("htps", "secret", "example.com", "token=xyz"),
+            id="mistyped-scheme",
+        ),
+        pytest.param(
+            "s3://private-bucket/audio.wav",
+            ("s3", "private-bucket", "audio.wav"),
+            id="s3-scheme",
+        ),
+        pytest.param(
+            "ftp://user:pass@files.example.com/audio.wav",
+            ("ftp", "pass", "files.example.com", "audio.wav"),
+            id="ftp-scheme",
+        ),
+    ],
+)
+def test_audio_url_chunk_url_type_rejects_unsupported_schemes(url: str, redacted_tokens: tuple[str, ...]) -> None:
+    with pytest.raises(InvalidRequestException) as exc_info:
+        AudioURLChunk(audio_url=url).get_url_type()
+
+    message = str(exc_info.value)
+    assert message == "Unsupported audio URL scheme: expected http, https, file, or data."
+    assert url not in message
+    for token in redacted_tokens:
+        assert token not in message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("UklGRiQAAABXQVZF", id="wav"),
+        pytest.param("//uQxAAAAAAA", id="mp3-starts-with-slashes"),
+        pytest.param("-_8=", id="urlsafe"),
+    ],
+)
+def test_audio_url_chunk_url_type_keeps_base64(url: str) -> None:
+    assert AudioURLChunk(audio_url=url).get_url_type() == AudioURLType.base64
+
+
 def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
     openai_chunk = {"type": "audio_url", "audio_url": {"url": 42}}
 
@@ -195,7 +238,7 @@ def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
 
 _BARE_PATH_WARNING = (
     "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
-    "and will be removed in 1.15.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
+    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
 )
 
 

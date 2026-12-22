@@ -209,14 +209,11 @@ class Tekkenizer(Tokenizer):
             special_tokens
         )
         inner_vocab_size = vocab_size - num_special_tokens
+        assert inner_vocab_size >= 0, (vocab_size, num_special_tokens)
 
         # reload vocab
         logger.info(f"Non special vocabulary size is {inner_vocab_size} with {num_special_tokens} special tokens.")
         self._tekken_token2id_nospecial = _reload_mergeable_ranks(vocab, max_vocab=inner_vocab_size)
-        assert set(range(inner_vocab_size)) == set(self._tekken_token2id_nospecial.values()), (
-            inner_vocab_size,
-            self._tekken_token2id_nospecial,
-        )
         self._model = tiktoken.Encoding(
             name=name,
             pat_str=pattern,
@@ -230,10 +227,9 @@ class Tekkenizer(Tokenizer):
         self._audio_config = audio_config
 
         self._all_special_tokens = special_tokens
+        self._num_special_tokens: int = len(special_tokens)
         self._special_token_ids = {t["rank"] for t in special_tokens}
         self._special_tokens_reverse_vocab = {t["token_str"]: t["rank"] for t in special_tokens}
-        self._vocab = [self.id_to_piece(i) for i in range(vocab_size)]
-        self._special_token_policy = SpecialTokenPolicy.IGNORE
         self._file_path = Path(_path) if _path is not None else None
         self._model_settings_builder = model_settings_builder
 
@@ -396,7 +392,7 @@ class Tekkenizer(Tokenizer):
         Returns:
             Count of all special tokens (original + filler tokens).
         """
-        return len(self._all_special_tokens)
+        return self._num_special_tokens
 
     @property
     def n_words(self) -> int:
@@ -445,8 +441,15 @@ class Tekkenizer(Tokenizer):
         r"""The unknown token ID."""
         return self.get_special_token("<unk>")
 
+    # Decoding every token id takes about half of a load, and only `vocab()` reads the result.
+    @cached_property
+    def _vocab(self) -> list[str]:
+        return [self.id_to_piece(i) for i in range(self.n_words)]
+
     def vocab(self) -> list[str]:
         r"""Get all tokens in the vocabulary as strings.
+
+        The list is built on the first call and reused afterwards.
 
         Note:
             Tokens with decoding errors are collapsed into the "<?>" string. This may
@@ -462,6 +465,17 @@ class Tekkenizer(Tokenizer):
         # be careful when using self._vocab
         return self._vocab
 
+    def _encode_ordinary(self, s: str) -> list[int]:
+        try:
+            return self._model.encode_ordinary(s)
+        except BaseException as e:
+            # tiktoken's Rust `encode_ordinary` panics (`pyo3_runtime.PanicException`,
+            # which inherits from `BaseException` and cannot be imported directly) on
+            # pathological regex backtracking (e.g., long whitespace runs).
+            if (type(e).__module__, type(e).__name__) != ("pyo3_runtime", "PanicException"):
+                raise
+            raise ValueError(f"Regex error while tokenizing: {e}") from e
+
     def encode(self, s: str, bos: bool, eos: bool) -> list[int]:
         r"""Encode a string into a list of token ids.
 
@@ -473,40 +487,57 @@ class Tekkenizer(Tokenizer):
         Returns:
             List of token IDs. Regular tokens are offset by `num_special_tokens`.
         """
-        tokens: list[int] = self._model.encode(s)
-        tokens = [t + self.num_special_tokens for t in tokens]
+        n_special = self._num_special_tokens
+        tokens = [t + n_special for t in self._encode_ordinary(s)]
         if bos:
-            tokens = [self.bos_id, *tokens]
+            tokens.insert(0, self.bos_id)
         if eos:
-            tokens = [*tokens, self.eos_id]
+            tokens.append(self.eos_id)
         return tokens
 
     def _decode_all(self, tokens: list[int], special_token_policy: SpecialTokenPolicy) -> list[str]:
+        if len(tokens) == 0:
+            return []
+
+        n_special = self._num_special_tokens
         # Lump special and non-special tokens together to minimize calls to decode
         decoded: list[str] = []
-        for is_special, group in groupby(tokens, lambda t: t < self.num_special_tokens):
+        for is_special, group in groupby(tokens, lambda t: t < n_special):
             if is_special:
+                group_tokens = list(group)
+                min_token = min(group_tokens)
+                if min_token < 0:
+                    raise ValueError(f"Token ID must be in [0, {self._vocab_size}), got {min_token}")
                 if special_token_policy == SpecialTokenPolicy.RAISE:
                     raise ValueError(
-                        f"Decoding `tokens` that contain special tokens ({list(group)}) is not allowed. \n"
+                        f"Decoding `tokens` that contain special tokens ({group_tokens}) is not allowed. \n"
                         "Either make sure `tokens` do not include any special tokens or, "
                         "if you want to decode `tokens` that includes special tokens, "
-                        "change the tokenizer's special token policy to IGNORE or KEEP: \n"
-                        "```\nfrom mistral_common.tokens.tokenizers.mistral import MistralTokenizer"
-                        "\nfrom mistral_common.tokens.tokenizers.tekken import SpecialTokenPolicy"
-                        "\n\ntokenizer = MistralTokenizer.v3(is_tekken=True)"
-                        "\ntekken = tokenizer.instruct_tokenizer.tokenizer"
-                        "\ntekken.special_token_policy = SpecialTokenPolicy.IGNORE  # or SpecialTokenPolicy.KEEP"
+                        "pass `special_token_policy=SpecialTokenPolicy.IGNORE` or `SpecialTokenPolicy.KEEP` "
+                        "to `decode`: \n"
+                        "```\nfrom mistral_common.tokens.tokenizers.base import SpecialTokenPolicy"
+                        "\n\ntokenizer.decode(tokens, special_token_policy=SpecialTokenPolicy.IGNORE)"
+                        "  # or SpecialTokenPolicy.KEEP"
                         "\n```"
                     )
                 elif special_token_policy == SpecialTokenPolicy.KEEP:
-                    decoded.extend(self._all_special_tokens[t]["token_str"] for t in group)
+                    decoded.extend(self._all_special_tokens[t]["token_str"] for t in group_tokens)
                 elif special_token_policy == SpecialTokenPolicy.IGNORE:
                     continue
                 # TODO: Could use "tokens_str" from vocab.json
                 # but need to handle null cases.
             else:
-                decoded.append(self._model.decode([t - self.num_special_tokens for t in group]))
+                regular_tokens = [t - n_special for t in group]
+                try:
+                    decoded.append(self._model.decode(regular_tokens))
+                except (KeyError, OverflowError) as e:
+                    bad_token = next(
+                        (t + n_special for t in regular_tokens if t + n_special >= self._vocab_size),
+                        None,
+                    )
+                    if bad_token is None:
+                        raise
+                    raise ValueError(f"Token ID must be in [0, {self._vocab_size}), got {bad_token}") from e
         return decoded
 
     def is_byte(self, token_id: int) -> bool:
@@ -571,8 +602,8 @@ class Tekkenizer(Tokenizer):
             The decoded UTF-8 string.
 
         Raises:
-            ValueError: If `special_token_policy` is invalid or RAISE is set and
-                special tokens are encountered.
+            ValueError: If `special_token_policy` is invalid, RAISE is set and
+                special tokens are encountered, or any token ID is outside `[0, n_words)`.
         """
         special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
@@ -587,8 +618,17 @@ class Tekkenizer(Tokenizer):
         Returns:
             The string representation of the token. Special tokens are decoded as their
             token string; regular tokens are decoded using the underlying tiktoken model.
+
+        Raises:
+            ValueError: If `token_id` is negative.
+            KeyError: If `token_id` is not in the vocabulary.
         """
-        return self.decode([token_id], special_token_policy=SpecialTokenPolicy.KEEP)
+        n_special = self.num_special_tokens
+        if token_id < n_special:
+            if token_id < 0:
+                raise ValueError(f"Token ID must be non-negative, got {token_id}")
+            return self._all_special_tokens[token_id]["token_str"]
+        return self._model.decode_single_token_bytes(token_id - n_special).decode("utf-8", errors="replace")
 
     def id_to_byte_piece(
         self, token_id: int, special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE
@@ -608,11 +648,14 @@ class Tekkenizer(Tokenizer):
 
         Raises:
             ValueError: If `special_token_policy` is RAISE and `token_id` is a special token,
-                or if `special_token_policy` is invalid.
+                if `special_token_policy` is invalid, or if `token_id` is outside `[0, n_words)`.
         """
         special_token_policy = SpecialTokenPolicy.validate(special_token_policy)
 
-        if token_id < self.num_special_tokens:
+        if not 0 <= token_id < self._vocab_size:
+            raise ValueError(f"Token ID must be in [0, {self._vocab_size}), got {token_id}")
+
+        if token_id < self._num_special_tokens:
             if special_token_policy == SpecialTokenPolicy.KEEP:
                 return self._all_special_tokens[token_id]["token_str"].encode("utf-8")
             elif special_token_policy == SpecialTokenPolicy.RAISE:
@@ -620,7 +663,10 @@ class Tekkenizer(Tokenizer):
             else:
                 return b""
 
-        return self._model.decode_single_token_bytes(token_id - self.num_special_tokens)
+        return self._model.decode_single_token_bytes(token_id - self._num_special_tokens)
+
+
+_TOKEN_INFO_KEYS = frozenset({"rank", "token_bytes", "token_str"})
 
 
 def _reload_mergeable_ranks(
@@ -639,7 +685,7 @@ def _reload_mergeable_ranks(
         Dictionary mapping byte sequences to their integer ranks.
     """
     if max_vocab is not None:
-        assert len(vocab) >= max_vocab, (len(vocab), max_vocab)
+        assert 0 <= max_vocab <= len(vocab), (len(vocab), max_vocab)
         if len(vocab) > max_vocab:
             vocab = vocab[:max_vocab]
             logger.info(f"Cutting non special vocabulary to first {len(vocab)} tokens.")
@@ -647,15 +693,14 @@ def _reload_mergeable_ranks(
     # build ranks
     ranks: dict[bytes, int] = {}
     for i, x in enumerate(vocab):
-        assert x.keys() == {"rank", "token_bytes", "token_str"}
+        assert x.keys() == _TOKEN_INFO_KEYS
         assert x["rank"] == i
         merge = base64.b64decode(x["token_bytes"])
         assert i >= 256 or merge == bytes([i]), (i, merge)
-        ranks[merge] = x["rank"]
+        ranks[merge] = i
 
-    # sanity check
+    # sanity check: unique keys with `x["rank"] == i` guarantee ranks are 0..len(vocab)-1
     assert len(ranks) == len(vocab)
-    assert set(ranks.values()) == set(range(len(ranks)))
 
     return ranks
 

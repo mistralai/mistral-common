@@ -1,7 +1,7 @@
 import os
 from functools import cached_property
 from pathlib import Path
-from typing import Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard
 
 import numpy as np
 
@@ -180,14 +180,11 @@ class SentencePieceTokenizer(Tokenizer):
 
         # reload tokenizer
         assert os.path.isfile(model_path), model_path
-        # SentencePiece is optional and conditionally imported, so narrow its dynamic result to this local protocol.
-        self._model: _SentencePieceModel = cast(
-            _SentencePieceModel,
-            SentencePieceProcessor(model_file=model_path if isinstance(model_path, str) else model_path.as_posix()),
+        self._model: _SentencePieceModel = SentencePieceProcessor(
+            model_file=model_path if isinstance(model_path, str) else model_path.as_posix()
         )
 
         assert self._model.vocab_size() == self._model.get_piece_size()
-        self._vocab = [self._model.id_to_piece(i) for i in range(self.n_words)]
 
         self._version: TokenizerVersion = tokenizer_version or get_spm_version(model_path, raise_deprecated=False)
 
@@ -233,8 +230,13 @@ class SentencePieceTokenizer(Tokenizer):
         r"""The number of special tokens of the tokenizer."""
         return len(self.special_ids)
 
+    # Listing every piece takes most of a load, and only `vocab()` reads the result.
+    @cached_property
+    def _vocab(self) -> list[str]:
+        return [self._model.id_to_piece(i) for i in range(self.n_words)]
+
     def vocab(self) -> list[str]:
-        r"""Get all tokens in the vocabulary as strings."""
+        r"""Get all tokens in the vocabulary as strings, built on the first call and reused afterwards."""
         return self._vocab
 
     @cached_property

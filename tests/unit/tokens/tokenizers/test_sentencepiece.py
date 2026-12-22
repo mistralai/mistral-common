@@ -46,6 +46,15 @@ def test_bundled_v7_matches_tokenizer_contract(tokenizer_v7: SentencePieceTokeni
     assert tokenizer.pad_id == -1
 
 
+def test_vocab_is_built_on_first_use() -> None:
+    r"""Build the vocabulary on the first `vocab()` call instead of on load, then reuse it."""
+    tokenizer = SentencePieceTokenizer(model_path=_V7_MODEL)
+    assert "_vocab" not in vars(tokenizer)
+
+    assert tokenizer.vocab() == [tokenizer.id_to_piece(i) for i in range(tokenizer.n_words)]
+    assert tokenizer.vocab() is tokenizer.vocab()
+
+
 @pytest.mark.parametrize(
     ("token", "is_control"),
     [

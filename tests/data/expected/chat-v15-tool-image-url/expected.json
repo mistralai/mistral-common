@@ -56,12 +56,12 @@
     30620,
     2,
     7,
-    5133,
     10,
     13,
+    5133,
     8
   ],
-  "decoded_text": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"fn\", \"description\": \"test\", \"parameters\": {}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"none\"}[/MODEL_SETTINGS][INST]Use the tool[/INST][TOOL_CALLS]fn[ARGS]{}</s>[TOOL_RESULTS]result[IMG][IMG_END][/TOOL_RESULTS]",
+  "decoded_text": "<s>[AVAILABLE_TOOLS][{\"type\": \"function\", \"function\": {\"name\": \"fn\", \"description\": \"test\", \"parameters\": {}}}][/AVAILABLE_TOOLS][MODEL_SETTINGS]{\"reasoning_effort\": \"none\"}[/MODEL_SETTINGS][INST]Use the tool[/INST][TOOL_CALLS]fn[ARGS]{}</s>[TOOL_RESULTS][IMG][IMG_END]result[/TOOL_RESULTS]",
   "images": [
     {
       "path": "images/0.npy",

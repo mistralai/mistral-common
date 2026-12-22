@@ -1,15 +1,30 @@
 import base64
 import io
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
 from mistral_common import imports
+from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
+
+
+@pytest.mark.parametrize("buffering", [-1, 0])
+def test_speech_request_from_openai_reads_open_binary_file(
+    audio_samples: np.ndarray, tmp_path: Path, buffering: int
+) -> None:
+    raw_audio = audio_bytes(samples=audio_samples, fmt="wav")
+    path = tmp_path / "reference.wav"
+    path.write_bytes(raw_audio)
+    expected = SpeechRequest.from_openai({"input": "Hello", "ref_audio": io.BytesIO(raw_audio)})
+
+    with path.open("rb", buffering=buffering) as ref_audio:
+        assert SpeechRequest.from_openai({"input": "Hello", "ref_audio": ref_audio}) == expected
 
 
 def test_speech_request_from_openai_filters_instructions_and_decodes_reference_audio(audio_samples: np.ndarray) -> None:
@@ -53,6 +68,18 @@ def test_speech_request_from_openai_null_sampling_param_maps_to_default(field: s
     request = SpeechRequest.from_openai({"input": "Hello", "voice": "female", field: None})
 
     assert request == SpeechRequest(input="Hello", voice="female")
+
+
+@pytest.mark.parametrize(
+    ("ref_audio", "strict"),
+    [
+        pytest.param(b"not valid audio data", False, id="undecodable"),
+        pytest.param(audio_bytes(samples=np.zeros((1600, 2), dtype=np.float32), fmt="wav"), True, id="multichannel"),
+    ],
+)
+def test_speech_request_from_openai_rejects_undecodable_reference_audio(ref_audio: bytes, strict: bool) -> None:
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        SpeechRequest.from_openai({"input": "Hello world", "ref_audio": io.BytesIO(ref_audio)}, strict=strict)
 
 
 @pytest.mark.parametrize(
@@ -169,3 +196,46 @@ def test_speech_request_openai_round_trip(
     assert SpeechRequest.from_openai(exported) == SpeechRequest(
         input="Round trip test", ref_audio=canonical_audio, voice=voice, model="tts-1", random_seed=seed
     )
+
+
+@pytest.mark.parametrize(
+    "seed_value",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(42, id="positive"),
+    ],
+)
+def test_speech_request_from_openai_preserves_random_seed(seed_value: int) -> None:
+    request = SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": "female", "random_seed": seed_value})
+
+    assert request.random_seed == seed_value
+
+
+@pytest.mark.parametrize(
+    ("seed", "random_seed"),
+    [
+        pytest.param(1, 2, id="both-ints"),
+        pytest.param(None, 42, id="seed-none-random-seed-int"),
+        pytest.param(42, None, id="seed-int-random-seed-none"),
+    ],
+)
+def test_speech_request_from_openai_rejects_both_seed_and_random_seed(
+    seed: int | None, random_seed: int | None
+) -> None:
+    with pytest.raises(ValueError, match="Cannot specify both `seed` and `random_seed`"):
+        SpeechRequest.from_openai(
+            openai_request={"input": "Hello", "voice": "female", "seed": seed, "random_seed": random_seed}
+        )
+
+
+@pytest.mark.parametrize(
+    "voice_payload",
+    [
+        pytest.param({}, id="empty-dict"),
+        pytest.param({"name": "secret-voice-name"}, id="missing-id-key"),
+    ],
+)
+def test_speech_request_from_openai_rejects_voice_dict_without_id(voice_payload: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="Voice object must contain an 'id' key") as exc_info:
+        SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": voice_payload})
+    assert "secret-voice-name" not in str(exc_info.value)

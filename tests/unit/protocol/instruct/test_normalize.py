@@ -1,15 +1,20 @@
 import json
 import pickle
 from collections.abc import Callable
-from typing import assert_type
+from typing import Any, assert_type, cast
 
 import pytest
 from PIL import Image
 
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+)
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     ChunkTypes,
+    ContentChunk,
     ImageChunk,
     ImageURLChunk,
     TextChunk,
@@ -20,6 +25,7 @@ from mistral_common.protocol.instruct.messages import (
     ChatMessage,
     FinetuningAssistantMessage,
     FinetuningMessage,
+    Roles,
     SystemMessage,
     ToolMessage,
     UserMessage,
@@ -190,16 +196,14 @@ class TestBaseNormalization:
         )
 
     def test_assistant_content_with_tool_calls(self, normalizer: InstructRequestNormalizer) -> None:
-        chat_completion_request = mock_chat_completion(
-            messages=[
-                AssistantMessage(
-                    content="A",
-                    tool_calls=[ToolCall(function=FunctionCall(name="tool1", arguments='{"input": "11"}'))],
-                )
-            ]
+        assistant_message = AssistantMessage(
+            content="A",
+            tool_calls=[ToolCall(function=FunctionCall(name="tool1", arguments='{"input": "11"}'))],
         )
-        with pytest.raises(ValueError, match="Tool calls and content cannot be used together in the same message"):
-            normalizer.from_chat_completion_request(chat_completion_request)
+        chat_completion_request = mock_chat_completion(messages=[assistant_message])
+        # The validator decides whether content and tool calls can be used together.
+        parsed_request = normalizer.from_chat_completion_request(chat_completion_request)
+        assert parsed_request.messages[1] == assistant_message
 
     def test_assistant_system_user_adds_user(self, normalizer: InstructRequestNormalizer) -> None:
         chat_completion_request = mock_chat_completion(
@@ -1295,7 +1299,7 @@ class TestV15Normalization:
         chat_completion_request = ChatCompletionRequest(
             messages=[UserMessage(content="B")], reasoning_effort=ReasoningEffort.none
         )
-        with pytest.raises(InvalidRequestException, match=r"reasoning_effort should be one of \['high'\], got none\."):
+        with pytest.raises(InvalidRequestException, match=r"reasoning_effort should be one of \['high'\]\."):
             normalizer.from_chat_completion_request(chat_completion_request)
 
     def test_preserves_assistant_prefix_without_continuation_state(
@@ -1522,7 +1526,7 @@ class TestGetNormalizer:
             pytest.param(TokenizerVersion.v2, InstructRequestNormalizer, None, id="v2"),
             pytest.param(TokenizerVersion.v3, InstructRequestNormalizer, None, id="v3"),
             pytest.param(TokenizerVersion.v7, InstructRequestNormalizerV7, None, id="v7"),
-            pytest.param(TokenizerVersion.v11, InstructRequestNormalizerV13, None, id="v11-selects-v13"),
+            pytest.param(TokenizerVersion.v11, InstructRequestNormalizerV7, None, id="v11-selects-v7"),
             pytest.param(TokenizerVersion.v13, InstructRequestNormalizerV13, None, id="v13"),
             pytest.param(TokenizerVersion.v15, InstructRequestNormalizerV15, _V15_BUILDER, id="v15"),
         ],
@@ -1747,7 +1751,7 @@ class TestCrossVersionNormalization:
 
     Expected outputs differ only where the version family changes behavior:
     base (v1-v3) folds system prompts and rejects content+tool calls, v7+
-    retains system messages and allows them, v11+ sorts tool results by call
+    retains system messages and allows them, v13+ sorts tool results by call
     order, and v15 joins intra-message text without a separator.
     """
 
@@ -1785,15 +1789,12 @@ class TestCrossVersionNormalization:
     def test_mixed_assistant_content_and_tool_calls(self, version: TokenizerVersion) -> None:
         tool_call = ToolCall(function=FunctionCall(name="tool1", arguments='{"input": "11"}'))
         request = ChatCompletionRequest(messages=[AssistantMessage(content="A", tool_calls=[tool_call])])
+        # The validator decides whether content and tool calls can be used together.
+        messages: list[ChatMessage] = [AssistantMessage(content="A", tool_calls=[tool_call])]
         if version < TokenizerVersion.v7:
-            with pytest.raises(ValueError, match="Tool calls and content cannot be used together in the same message"):
-                _normalizer_for(version).from_chat_completion_request(request)
-        else:
-            expected = InstructRequest[ChatMessage, Tool](
-                messages=[AssistantMessage(content="A", tool_calls=[tool_call])],
-                settings=_expected_settings(version),
-            )
-            assert _normalizer_for(version).from_chat_completion_request(request) == expected
+            messages.insert(0, UserMessage(content=""))
+        expected = InstructRequest[ChatMessage, Tool](messages=messages, settings=_expected_settings(version))
+        assert _normalizer_for(version).from_chat_completion_request(request) == expected
 
     @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
     def test_assistant_prefix_preserved(self, version: TokenizerVersion) -> None:
@@ -1816,7 +1817,7 @@ class TestCrossVersionNormalization:
         assert _normalizer_for(version).from_chat_completion_request(request) == expected
 
     @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
-    def test_tool_results_sorted_only_from_v11(self, version: TokenizerVersion) -> None:
+    def test_tool_results_sorted_only_from_v13(self, version: TokenizerVersion) -> None:
         messages: list[ChatMessage] = [
             SystemMessage(content="S"),
             UserMessage(content="U1"),
@@ -1834,7 +1835,7 @@ class TestCrossVersionNormalization:
         request = ChatCompletionRequest(messages=messages)
         tool_results = (
             [ToolMessage(content="C", tool_call_id="123456789"), ToolMessage(content="D", tool_call_id="999999999")]
-            if version >= TokenizerVersion.v11
+            if version >= TokenizerVersion.v13
             else [
                 ToolMessage(content="D", tool_call_id="999999999"),
                 ToolMessage(content="C", tool_call_id="123456789"),
@@ -1889,3 +1890,127 @@ class TestCrossVersionNormalization:
             settings=_expected_settings(version),
         )
         assert _normalizer_for(version).from_chat_completion_request(request) == expected
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_unsupported_message_role_raises(self, version: TokenizerVersion) -> None:
+        bad_message = UserMessage.model_construct(role="unsupported", content="hi")
+        request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(messages=[bad_message])
+        with pytest.raises(InvalidRequestException, match="Unsupported message role: 'unsupported'"):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_aggregate_role_unsupported_with_empty_messages_raises(self, version: TokenizerVersion) -> None:
+        with pytest.raises(InvalidRequestException, match="Unsupported message role: 'unsupported'"):
+            _normalizer_for(version)._aggregate_role([], role=cast(Any, "unsupported"), latest_call_ids=[])
+
+    @pytest.mark.parametrize("version", _V7_PLUS_VERSIONS, ids=lambda v: v.name)
+    def test_non_system_message_with_system_role_raises_v7_plus(self, version: TokenizerVersion) -> None:
+        bad_message = UserMessage.model_construct(role=Roles.system, content="hi")
+        request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(
+            messages=[bad_message, UserMessage(content="hello")]
+        )
+        with pytest.raises(InvalidSystemPromptException, match="Expected SystemMessage, got UserMessage"):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_none_system_content_raises(self, version: TokenizerVersion) -> None:
+        request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(
+            messages=[SystemMessage.model_construct(content=None), UserMessage(content="hi")]
+        )
+        with pytest.raises(InvalidSystemPromptException, match="System prompt must have content"):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v1, TokenizerVersion.v2, TokenizerVersion.v3], ids=lambda v: v.name
+    )
+    @pytest.mark.parametrize("empty_content", ["", []], ids=["empty_str", "empty_list"])
+    def test_empty_system_content_skipped_before_v7(
+        self, version: TokenizerVersion, empty_content: str | list[ContentChunk]
+    ) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[SystemMessage(content=empty_content), UserMessage(content="hi")]
+        )
+        normalized = _normalizer_for(version).from_chat_completion_request(request)
+        assert normalized.system_prompt is None
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v1, TokenizerVersion.v2, TokenizerVersion.v3], ids=lambda v: v.name
+    )
+    def test_invalid_falsy_system_content_type_raises_before_v7(self, version: TokenizerVersion) -> None:
+        request: ChatCompletionRequest[ChatMessage] = ChatCompletionRequest.model_construct(
+            messages=[SystemMessage.model_construct(content=0), UserMessage(content="hi")]
+        )
+        with pytest.raises(InvalidSystemPromptException, match="Unexpected content type in system message: int"):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v1, TokenizerVersion.v2, TokenizerVersion.v3], ids=lambda v: v.name
+    )
+    def test_non_text_system_chunks_raise_before_v7(self, version: TokenizerVersion) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                SystemMessage(content=[TextChunk(text="hello"), AudioChunk(input_audio=b"fake_audio_data")]),
+                UserMessage(content="test"),
+            ]
+        )
+        with pytest.raises(
+            InvalidSystemPromptException,
+            match=r"Unexpected content chunk types in system message: \['AudioChunk'\]",
+        ):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize(
+        "version",
+        [
+            TokenizerVersion.v1,
+            TokenizerVersion.v2,
+            TokenizerVersion.v3,
+            TokenizerVersion.v7,
+            TokenizerVersion.v11,
+            TokenizerVersion.v13,
+        ],
+        ids=lambda v: v.name,
+    )
+    def test_non_text_tool_chunks_raise_before_v15(self, version: TokenizerVersion) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="test"),
+                AssistantMessage(
+                    tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="fn", arguments="{}"))]
+                ),
+                ToolMessage(
+                    content=[ImageURLChunk(image_url="https://example.com/a.png")],
+                    tool_call_id="123456789",
+                ),
+            ]
+        )
+        with pytest.raises(
+            InvalidToolMessageException,
+            match=r"Unexpected content chunk types in tool message: \['ImageURLChunk'\]",
+        ):
+            _normalizer_for(version).from_chat_completion_request(request)
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_finetuning_assistant_message_weight_preserved(self, version: TokenizerVersion) -> None:
+        request = ChatCompletionRequest[FinetuningMessage](
+            messages=[
+                UserMessage(content="a"),
+                FinetuningAssistantMessage(content="b", weight=0.5),
+                FinetuningAssistantMessage(content="c", weight=0.5),
+            ]
+        )
+        normalized = _normalizer_for(version).from_chat_completion_request(request)
+        assert normalized.messages == [
+            UserMessage(content="a"),
+            FinetuningAssistantMessage(content="b\n\nc", weight=0.5),
+        ]
+        assert isinstance(normalized.messages[1], FinetuningAssistantMessage)
+        assert normalized.messages[1].weight == 0.5
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_leading_tool_message_does_not_prepend_empty_user(self, version: TokenizerVersion) -> None:
+        tool_message = ToolMessage(content="result", tool_call_id="123456789")
+        user_message = UserMessage(content="hello")
+        request = ChatCompletionRequest[ChatMessage](messages=[tool_message, user_message])
+        normalized = _normalizer_for(version).from_chat_completion_request(request)
+        assert normalized.messages == [tool_message, user_message]

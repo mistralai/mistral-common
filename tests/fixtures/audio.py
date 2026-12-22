@@ -6,7 +6,9 @@ from mistral_common.tokens.tokenizers.audio import Audio
 
 def get_dummy_audio_chunk() -> AudioChunk:
     sampling_rate = 16000
-    audio_array = np.zeros(1600)
+    # Deterministic non-silent waveform so resampling/padding paths produce non-trivial samples.
+    rng = np.random.default_rng(0)
+    audio_array = rng.uniform(low=-0.5, high=0.5, size=1600).astype(np.float32)
 
     audio = Audio(
         audio_array=audio_array,
