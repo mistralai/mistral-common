@@ -1,11 +1,19 @@
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from mistral_common.exceptions import InvalidMessageStructureException
-from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
+from mistral_common.protocol.instruct.messages import (
+    AssistantMessage,
+    ChatMessage,
+    SystemMessage,
+    ToolMessage,
+    UserMessage,
+)
 from mistral_common.protocol.instruct.normalize import get_normalizer
+from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from mistral_common.protocol.instruct.validator import ValidationMode, get_validator
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
@@ -21,6 +29,8 @@ from tests.utils.chat_templates.helpers import (
     build_render_args,
     build_template_config,
     build_test_template,
+    encode_mistral_common,
+    get_mistral_tokenizer,
     load_golden_template,
     render_template,
 )
@@ -930,3 +940,44 @@ class TestV13PlusToolCalls:
         ]
         with pytest.raises(ValueError, match="Not the same number of function calls and responses"):
             render_template(template, missing_id_call_messages, tools=tools)
+
+
+class TestToolCallArgumentsSerializationParity:
+    r"""The template and the tokenizer must serialize tool-call arguments identically."""
+
+    @staticmethod
+    def _request(arguments: str | dict[str, Any]) -> ChatCompletionRequest:
+        function_call = FunctionCall.model_validate({"name": "add", "arguments": arguments})
+        messages: list[ChatMessage] = [
+            UserMessage(content="Add 1+1"),
+            AssistantMessage(tool_calls=[ToolCall(id="abc123456", function=function_call)]),
+            ToolMessage(content="2", tool_call_id="abc123456"),
+            UserMessage(content="thanks"),
+        ]
+        return ChatCompletionRequest(messages=messages, model="mistral")
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            pytest.param('{"a":1,"b":2}', id="compact-json-string"),
+            pytest.param('{"ke\\u0301y": "caf\\u00e9"}', id="ascii-escaped-string"),
+            pytest.param({"key": "café"}, id="dict-with-non-ascii"),
+        ],
+    )
+    def test_template_matches_tokenizer(self, arguments: str | dict[str, Any], tmp_path: Path) -> None:
+        request = self._request(arguments=arguments)
+        tokenizer = get_mistral_tokenizer(
+            spm=False,
+            tokenizer_version=TokenizerVersion.v13,
+            validation_mode=ValidationMode.serving,
+            image=False,
+            audio=False,
+            think=True,
+            output_dir=tmp_path,
+        )
+        template = build_test_template(TestConfig(version=TokenizerVersion.v13, think=True))
+
+        rendered = render_template(template, **build_render_args(request))
+        tokenized = encode_mistral_common(tokenizer, request, spm=False)
+
+        assert rendered == tokenized

@@ -213,6 +213,15 @@ class Tool(MistralBase):
         return cls.model_validate(openai_tool, extra="ignore")
 
 
+def _is_utf8_encodable(text: str) -> bool:
+    r"""Whether `text` can be encoded to UTF-8, which lone surrogate escapes cannot."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 class FunctionCall(MistralBase):
     r"""Represents a function call made by the model.
 
@@ -236,19 +245,34 @@ class FunctionCall(MistralBase):
 
     @field_validator("arguments", mode="before")
     def validate_arguments(cls, v: str | dict[str, Any] | None) -> str:
-        r"""Convert arguments to a JSON string if they are a dictionary.
+        r"""Convert arguments to the JSON string every layer renders.
+
+        Arguments are canonicalized here, at the boundary, so the chat template
+        and the instruct tokenizers emit identical text: dicts and JSON strings
+        are re-serialized with `ensure_ascii=False`, while strings that are not
+        JSON (partial streaming output) are used as-is. Lone surrogate escapes
+        cannot be represented in UTF-8, so they keep their ASCII escapes.
 
         Args:
             v: The arguments value. Can be a dict (converted to JSON string),
-                str (used as-is), or `None` (converted to "{}").
+                str (JSON-encoded into its canonical form when parseable, used
+                as-is otherwise), or `None` (converted to "{}").
 
         Returns:
             The arguments as a JSON string.
         """
         if isinstance(v, dict):
-            return json.dumps(v)
+            text = json.dumps(v, ensure_ascii=False)
+            return text if _is_utf8_encodable(text) else json.dumps(v)
         elif v is None:
             return "{}"
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+            except (ValueError, RecursionError):
+                return v
+            text = json.dumps(parsed, ensure_ascii=False)
+            return text if _is_utf8_encodable(text) else v
         return v
 
 
