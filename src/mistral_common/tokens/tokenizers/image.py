@@ -14,6 +14,7 @@ from PIL import Image, UnidentifiedImageError
 from mistral_common.image import (
     SerializableImage,
     download_image,
+    maybe_apply_exif_orientation,
 )
 from mistral_common.imports import assert_opencv_installed, is_opencv_installed
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
@@ -81,7 +82,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         ImageDecodeException: If downloading or decoding the image from an HTTP(S) URL fails.
     """
     if isinstance(chunk, ImageChunk):
-        return chunk.image
+        return maybe_apply_exif_orientation(image=chunk.image)
     url = chunk.get_url()
     if url[:5].lower() == "data:":
         data = maybe_strip_base64_data_url_prefix(url)
@@ -90,7 +91,8 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         except ValueError as e:
             raise ValueError("Invalid image data URL: payload is not valid base64.") from e
         try:
-            return Image.open(BytesIO(image_data))
+            image = Image.open(BytesIO(image_data))
+            return maybe_apply_exif_orientation(image=image)
         except Exception as e:
             raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
     if url.startswith("file://"):
@@ -107,7 +109,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
             if isinstance(e.errno, int) and e.errno in errno.errorcode:
                 raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
             raise ValueError("Invalid image file URI: cannot load file.") from None
-        return image
+        return maybe_apply_exif_orientation(image=image)
     if url.startswith(("http://", "https://")):
         return download_image(url=url, timeout=None)
 
