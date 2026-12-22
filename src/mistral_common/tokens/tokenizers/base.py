@@ -7,7 +7,6 @@ import numpy as np
 from pydantic import ConfigDict, Field
 
 from mistral_common.base import MistralBase
-from mistral_common.deprecation import warn_once
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import ContentChunk
 from mistral_common.protocol.instruct.messages import SystemMessage, UserMessage
@@ -392,23 +391,6 @@ class Tokenizer(ABC):
     @abstractmethod
     def get_special_token(self, s: str) -> int:
         r"""Get the id of a control token."""
-
-    def get_control_token(self, s: str) -> int:
-        r"""Get the token ID of a control token. Deprecated: use `get_special_token()` instead.
-
-        Args:
-            s: The string representation of the control token.
-
-        Returns:
-            The integer token ID for the control token.
-        """
-        warn_once(
-            key="get_control_token",
-            message="`get_control_token` is deprecated. Use `get_special_token` instead.",
-            category=FutureWarning,
-            stacklevel=3,
-        )
-        return self.get_special_token(s)
 
     @abstractmethod
     def is_special(self, token: int | np.integer | str) -> bool:

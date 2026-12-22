@@ -1835,7 +1835,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 + _BEGIN_TOOL_RESULTS
                 + " ' ~ tool_id ~ '"
                 + _BEGIN_TOOL_CONTENT
-                + " ' ~ message['content']|string ~ '"
+                + "' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '"
                 + _END_TOOL_RESULTS
                 + "' }}"  # noqa: E501
             )

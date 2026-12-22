@@ -558,7 +558,6 @@ def test_prefixed_assistant_request_exports_continuation_without_message_prefix(
         pytest.param(ToolChoiceEnum.auto, "auto", ToolChoiceEnum.auto.value, id="auto"),
         pytest.param(ToolChoiceEnum.none, "none", ToolChoiceEnum.none.value, id="none"),
         pytest.param(ToolChoiceEnum.required, "required", ToolChoiceEnum.required.value, id="required"),
-        pytest.param(ToolChoiceEnum.any, "required", ToolChoiceEnum.required.value, id="any-maps-to-required"),
         pytest.param(
             NamedToolChoice(function=FunctionName(name="get_weather")),
             {"type": "function", "function": {"name": "get_weather"}},
@@ -583,6 +582,30 @@ def test_request_tool_choice_round_trip(
 
     reconstructed = ChatCompletionRequest.from_openai(**openai_request)
     assert reconstructed.tool_choice == expected_reconstructed
+
+
+def test_request_tool_choice_any_coerces_to_required_and_excluded_from_schema() -> None:
+    weather_tool = Tool(function=Function(name="get_weather", parameters={}))
+
+    from_dict = ChatCompletionRequest[ChatMessage].model_validate(
+        {"messages": [{"role": "user", "content": "Hello"}], "tools": [weather_tool], "tool_choice": "any"}
+    )
+    from_json = ChatCompletionRequest[ChatMessage].model_validate_json(
+        '{"messages": [{"role": "user", "content": "Hello"}], "tool_choice": "any"}'
+    )
+    from_openai = ChatCompletionRequest.from_openai(
+        messages=[{"role": "user", "content": "Hello"}],
+        tools=[weather_tool.to_openai()],
+        tool_choice="any",
+    )
+
+    assert from_dict.tool_choice == ToolChoiceEnum.required
+    assert from_json.tool_choice == ToolChoiceEnum.required
+    assert from_openai.tool_choice == ToolChoiceEnum.required
+    assert from_dict.to_openai()["tool_choice"] == "required"
+
+    schema = ChatCompletionRequest.model_json_schema()
+    assert schema["$defs"]["ToolChoiceEnum"]["enum"] == ["auto", "none", "required"]
 
 
 @pytest.mark.parametrize(

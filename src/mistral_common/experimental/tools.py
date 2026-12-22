@@ -52,6 +52,32 @@ def _split_content_and_tool_calls(
     return content_tokens, tools_calls_tokens
 
 
+def _decode_tool_call_arguments(args_tokens: list[int], tokenizer: Tokenizer) -> str:
+    r"""Decode and validate JSON object arguments for a v11+ tool call.
+
+    Args:
+        args_tokens: The token IDs representing the tool call arguments.
+        tokenizer: The tokenizer to use for decoding.
+
+    Returns:
+        The validated arguments serialized as a JSON object string.
+
+    Raises:
+        InvalidArgsToolCallError: If the decoded arguments are not valid JSON or
+            are not a JSON object.
+    """
+    decoded_args = tokenizer.decode(tokens=args_tokens, special_token_policy=SpecialTokenPolicy.IGNORE)
+    try:
+        arguments = json.loads(decoded_args)
+    except (ValueError, RecursionError) as e:  # JSONDecodeError, an integer over the int digit limit, or deep nesting
+        raise InvalidArgsToolCallError("Invalid tokenized tool call arguments.") from e
+
+    if not isinstance(arguments, dict):
+        raise InvalidArgsToolCallError("Invalid tool call arguments tokenization. Expected a dict.")
+
+    return json.dumps(arguments)
+
+
 def _decode_tool_calls_v2_up_to_v7(tool_call_tokens: list[int], tokenizer: Tokenizer) -> list[ToolCall]:
     r"""Decode a list of tool call tokens into a list of tool calls for tokenizer versions v2 to v7.
 
@@ -71,9 +97,9 @@ def _decode_tool_calls_v2_up_to_v7(tool_call_tokens: list[int], tokenizer: Token
         The decoded tool calls.
 
     Raises:
-        InvalidToolCallError: If the decoded payload is not a JSON list.
-        InvalidArgsToolCallError: If the payload is not valid JSON or a tool
-            call's arguments are not a dict.
+        InvalidToolCallError: If the decoded payload is not valid JSON, not a JSON list,
+            or contains an entry missing a string name or with a non-string id.
+        InvalidArgsToolCallError: If a tool call's arguments are missing or not a dict.
     """
     tool_calls_list_string = tokenizer.decode(tool_call_tokens, special_token_policy=SpecialTokenPolicy.IGNORE)
     try:
@@ -87,8 +113,10 @@ def _decode_tool_calls_v2_up_to_v7(tool_call_tokens: list[int], tokenizer: Token
         raise InvalidToolCallError("Invalid tool call tokenization. Expected a list of tool calls.")
 
     for tool_call in tool_calls_decoded_list:
-        if not isinstance(tool_call, dict) or "name" not in tool_call:
+        if not isinstance(tool_call, dict) or not isinstance(tool_call.get("name"), str):
             raise InvalidToolCallError("Invalid tool call tokenization. Expected a dict with a name.")
+        if "id" in tool_call and not isinstance(tool_call["id"], str):
+            raise InvalidToolCallError("Invalid tool call tokenization. Expected a string id.")
         if "arguments" not in tool_call or not isinstance(tool_call["arguments"], dict):
             raise InvalidArgsToolCallError("Invalid tool call arguments tokenization. Expected a dict.")
 
@@ -118,23 +146,24 @@ def _decode_tool_call_v11_with_call_id(tool_call_tokens: list[int], tokenizer: T
 
     Raises:
         ValueError: If [CALL_ID] or [ARGS] is missing or appears more than once.
-        InvalidArgsToolCallError: If the arguments are not valid JSON.
+        InvalidArgsToolCallError: If the arguments are not valid JSON or not a dict.
     """
-    name, call_id_and_args = _split_tokens_by_one_occurrence_control_token(tool_call_tokens, tokenizer, "[CALL_ID]")
+    name, call_id_and_args = _split_tokens_by_one_occurrence_control_token(
+        list_=tool_call_tokens, tokenizer=tokenizer, control_token="[CALL_ID]"
+    )
 
-    call_id, args = _split_tokens_by_one_occurrence_control_token(call_id_and_args, tokenizer, "[ARGS]")
+    call_id, args = _split_tokens_by_one_occurrence_control_token(
+        list_=call_id_and_args, tokenizer=tokenizer, control_token="[ARGS]"
+    )
 
-    try:
-        tool_call = ToolCall(
-            id=tokenizer.decode(call_id),
-            function=FunctionCall(
-                name=tokenizer.decode(name),
-                arguments=json.loads(tokenizer.decode(args, special_token_policy=SpecialTokenPolicy.IGNORE)),
-            ),
-        )
-    except json.JSONDecodeError as e:
-        raise InvalidArgsToolCallError("Invalid tokenized tool call arguments.") from e
-    return tool_call
+    arguments = _decode_tool_call_arguments(args_tokens=args, tokenizer=tokenizer)
+    return ToolCall(
+        id=tokenizer.decode(tokens=call_id, special_token_policy=SpecialTokenPolicy.IGNORE),
+        function=FunctionCall(
+            name=tokenizer.decode(tokens=name, special_token_policy=SpecialTokenPolicy.IGNORE),
+            arguments=arguments,
+        ),
+    )
 
 
 def _decode_tool_call_v11(tool_call_tokens: list[int], tokenizer: Tokenizer) -> ToolCall:
@@ -154,19 +183,18 @@ def _decode_tool_call_v11(tool_call_tokens: list[int], tokenizer: Tokenizer) -> 
 
     Raises:
         ValueError: If [ARGS] is missing or appears more than once.
-        InvalidArgsToolCallError: If the arguments are not valid JSON.
+        InvalidArgsToolCallError: If the arguments are not valid JSON or not a dict.
     """
-    name, args = _split_tokens_by_one_occurrence_control_token(tool_call_tokens, tokenizer, "[ARGS]")
-    try:
-        tool_call = ToolCall(
-            function=FunctionCall(
-                name=tokenizer.decode(name, special_token_policy=SpecialTokenPolicy.IGNORE),
-                arguments=json.loads(tokenizer.decode(args, special_token_policy=SpecialTokenPolicy.IGNORE)),
-            ),
-        )
-    except json.JSONDecodeError as e:
-        raise InvalidArgsToolCallError("Invalid tokenized tool call arguments.") from e
-    return tool_call
+    name, args = _split_tokens_by_one_occurrence_control_token(
+        list_=tool_call_tokens, tokenizer=tokenizer, control_token="[ARGS]"
+    )
+    arguments = _decode_tool_call_arguments(args_tokens=args, tokenizer=tokenizer)
+    return ToolCall(
+        function=FunctionCall(
+            name=tokenizer.decode(tokens=name, special_token_policy=SpecialTokenPolicy.IGNORE),
+            arguments=arguments,
+        ),
+    )
 
 
 def _decode_tool_calls(tool_call_tokens: Sequence[list[int]], tokenizer: Tokenizer) -> list[ToolCall]:

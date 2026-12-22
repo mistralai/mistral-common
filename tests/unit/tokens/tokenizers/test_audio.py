@@ -24,6 +24,26 @@ _AUDIO = 24
 _BEGIN_AUDIO = 25
 
 
+@pytest.mark.parametrize("filename", ["clip one.wav", "clip%20one.wav"])
+@pytest.mark.parametrize("host", ["", "localhost"])
+def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: str) -> None:
+    """A local filename and its encoded file URI load the same samples."""
+    path = tmp_path / filename
+    sf.write(file=path, data=np.zeros(16, dtype=np.float32), samplerate=16_000)
+    uri = path.as_uri().replace("file://", f"file://{host}", 1)
+
+    local_audio = Audio.from_file(file=str(path))
+    uri_audio = Audio.from_file(file=uri)
+
+    assert uri_audio.sampling_rate == local_audio.sampling_rate
+    np.testing.assert_array_equal(uri_audio.audio_array, local_audio.audio_array)
+
+
+def test_from_file_rejects_remote_file_uri_host() -> None:
+    with pytest.raises(ValueError, match=r"^Unsupported file URI host: only local files are supported\.$"):
+        Audio.from_file(file="file://remote-host/clip.wav")
+
+
 def _encode(num_samples: int, chunk_length_s: float | None) -> tuple[np.ndarray, list[int]]:
     # Voxtral audio settings: 16 kHz, 12.5 audio tokens per second, hop 160 and window 400.
     # One audio token covers 16_000 / 12.5 / 160 = 8 spectrogram frames.
@@ -546,15 +566,17 @@ def test_audio_encoder_chunk_dispatch_inline_bytes() -> None:
     assert np.allclose(encoding.audio.audio_array, source.audio_array, atol=1e-3)
 
 
-def test_audio_encoder_chunk_dispatch_local_path(tmp_path: Path) -> None:
+def test_audio_encoder_chunk_dispatch_file_uri_and_rejects_bare_path(tmp_path: Path) -> None:
     audio = Audio(audio_array=_sin_wave(24_000, 1.0), sampling_rate=24_000, format="wav")
     wav_path = tmp_path / "sample.wav"
     _write_wav(wav_path, audio.audio_array, audio.sampling_rate)
 
-    for url in (str(wav_path), wav_path.as_uri()):
-        encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
-        assert encoding.audio is not None
-        assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
+    encoding = _audio_encoder()(AudioURLChunk(audio_url=wav_path.as_uri()))
+    assert encoding.audio is not None
+    assert np.allclose(encoding.audio.audio_array, audio.audio_array, atol=1e-4)
+
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
+        _audio_encoder()(AudioURLChunk(audio_url=str(wav_path)))
 
 
 def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
@@ -598,7 +620,7 @@ def test_audio_encoder_chunk_dispatch_invalid_base64() -> None:
 
 def test_audio_encoder_chunk_dispatch_missing_file() -> None:
     with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
-        _audio_encoder()(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
+        _audio_encoder()(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 
 def test_audio_encoder_rejects_unsupported_chunk_type() -> None:
