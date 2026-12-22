@@ -1,11 +1,10 @@
 from collections.abc import Iterable
 from enum import StrEnum, auto
-from typing import Any, ClassVar, Generic, assert_never
+from typing import Any, Generic, assert_never
 
 from pydantic import ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from mistral_common.base import MistralBase
-from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.converters import (
@@ -24,16 +23,6 @@ from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 _CONTINUE_FINAL_MESSAGE_ERROR = "continue_final_message=True requires final message to be an assistant."
 
 _JSON_OBJECT_OR_ARRAY_SCHEMA: dict[str, Any] = {"anyOf": [{"type": "object"}, {"type": "array"}]}
-
-_TRUNCATE_FOR_CONTEXT_LENGTH_KEY = "truncate_for_context_length"
-_TRUNCATE_FOR_CONTEXT_LENGTH_DEPRECATION = (
-    "`ChatCompletionRequest.truncate_for_context_length` is deprecated and will be removed in 2.0.0. "
-    "Truncate the conversation before encoding instead."
-)
-_TRUNCATE_AT_MAX_TOKENS_DEPRECATION = (
-    "`InstructRequest.truncate_at_max_tokens` is deprecated and will be removed in 2.0.0. "
-    "Truncate the conversation before encoding instead."
-)
 
 
 def _map_continue_final_message(messages: Iterable[ChatMessage], continue_final_message: bool) -> list[ChatMessage]:
@@ -221,10 +210,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             none (no tools), required (model must call a tool). Default: auto.
         parallel_tool_calls: Whether the model may call multiple tools in one
             response. Defaults to `True`.
-        truncate_for_context_length: Deprecated and will be removed in 2.0.0: truncate the
-            conversation before encoding instead. Setting it, to any value, emits a
-            `DeprecationWarning`. If `True`, automatically truncate messages to fit within
-            the model's context length. Default: `False`.
         reasoning_effort: Controls reasoning effort (one of "none", "minimal", "low", "medium", "high",
             "xhigh", or "max"). Requires tokenizer >= v15. If `None`, uses model default.
 
@@ -242,29 +227,13 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         ... )
     """
 
-    # Deprecated fields and their warning messages. Passing one explicitly warns once.
-    _deprecated_fields: ClassVar[dict[str, str]] = {
-        _TRUNCATE_FOR_CONTEXT_LENGTH_KEY: _TRUNCATE_FOR_CONTEXT_LENGTH_DEPRECATION,
-    }
-
     model: str | None = None
     messages: list[ChatMessageType]
     response_format: ResponseFormat = Field(default_factory=ResponseFormat)
     tools: list[Tool] | None = None
     tool_choice: ToolChoice = ToolChoiceEnum.auto
     parallel_tool_calls: bool = True
-    truncate_for_context_length: bool = False
     reasoning_effort: ReasoningEffort | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _warn_deprecated_fields(cls, values: Any) -> Any:
-        r"""Warn when a deprecated field is passed explicitly."""
-        if isinstance(values, dict):
-            for field, message in cls._deprecated_fields.items():
-                if field in values:
-                    warn_once(key=message, message=message, category=DeprecationWarning, stacklevel=4)
-        return values
 
     def to_openai(
         self,
@@ -290,7 +259,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         Raises:
             InvalidAssistantMessageException: If an assistant message has interleaved thinking.
             ValueError: If kwargs contains duplicate or conflicting keys.
-            NotImplementedError: If `truncate_for_context_length` is `True` (not implemented).
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
@@ -321,7 +289,7 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
 
         # Handle messages and tools separately.
         openai_request: dict[str, Any] = self.model_dump(
-            exclude={"messages", "tools", "truncate_for_context_length", "tool_choice", "parallel_tool_calls"},
+            exclude={"messages", "tools", "tool_choice", "parallel_tool_calls"},
             exclude_none=True,
             by_alias=True,
         )
@@ -337,9 +305,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         )
         if reasoning_effort is not None:
             openai_request["reasoning_effort"] = reasoning_effort
-
-        if self.truncate_for_context_length:
-            raise NotImplementedError("Truncating for context length is not implemented for OpenAI requests.")
 
         for kwarg in kwargs:
             if kwarg in openai_request:
@@ -410,15 +375,6 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         if "seed" in kwargs and "random_seed" in kwargs:
             raise ValueError("Cannot specify both `seed` and `random_seed`.")
 
-        if _TRUNCATE_FOR_CONTEXT_LENGTH_KEY in kwargs:
-            # Warn here so that the warning points at the caller of `from_openai`.
-            warn_once(
-                key=_TRUNCATE_FOR_CONTEXT_LENGTH_DEPRECATION,
-                message=_TRUNCATE_FOR_CONTEXT_LENGTH_DEPRECATION,
-                category=DeprecationWarning,
-                stacklevel=3,
-            )
-
         random_seed = kwargs.pop("seed", None)
         if random_seed is None:
             random_seed = kwargs.pop("random_seed", None)
@@ -484,11 +440,6 @@ class InstructRequest(MistralBase, Generic[ChatMessageType, ToolType]):
         system_prompt: System prompt string, or `None` if no system prompt.
         available_tools: List of tools available to the assistant. If `None`, no tools
             are available. Tools are separate from messages here.
-        truncate_at_max_tokens: Deprecated and will be removed in 2.0.0: truncate the
-            conversation before encoding instead. Setting it, to any value, emits a
-            `DeprecationWarning`. Maximum token count for truncation. If `None`, no
-            truncation is performed. If set, messages will be truncated from the
-            beginning to fit within this limit.
         settings: Model configuration settings. Defaults to all `None` values.
 
     Examples:
@@ -502,18 +453,4 @@ class InstructRequest(MistralBase, Generic[ChatMessageType, ToolType]):
     messages: list[ChatMessageType]
     system_prompt: str | None = None
     available_tools: list[ToolType] | None = None
-    truncate_at_max_tokens: int | None = None
     settings: ModelSettings = Field(default_factory=ModelSettings.none)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _warn_truncate_at_max_tokens(cls, values: Any) -> Any:
-        r"""Warn when the deprecated `truncate_at_max_tokens` is set explicitly."""
-        if isinstance(values, dict) and "truncate_at_max_tokens" in values:
-            warn_once(
-                key="InstructRequest.truncate_at_max_tokens",
-                message=_TRUNCATE_AT_MAX_TOKENS_DEPRECATION,
-                category=DeprecationWarning,
-                stacklevel=4,
-            )
-        return values

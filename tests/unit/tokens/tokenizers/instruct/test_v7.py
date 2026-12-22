@@ -106,16 +106,6 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_trailing_image_moves_first_request,
     build_trailing_spaces_assistant_chunk_request,
     build_trailing_spaces_assistant_request,
-    build_truncation_drop_by_chunk_1_request,
-    build_truncation_drop_by_chunk_2_request,
-    build_truncation_drop_first_assistant_request,
-    build_truncation_full_convo_request,
-    build_truncation_keep_sys_and_last_message_request,
-    build_truncation_last_user_at_limit_request,
-    build_truncation_last_user_one_over_request,
-    build_truncation_last_user_too_long_request,
-    build_truncation_start_with_assistant_request,
-    build_truncation_system_prompt_too_long_request,
     build_two_images_request,
     build_user_audio_url_request,
     build_user_image_url_request,
@@ -210,12 +200,6 @@ _TOOL_CALLS_WITH_TWO_RESULTS_TOKENS = [
     149, 149, 149, 149, 149, 149, 149, 134, 225, 193, 2, 7, 148, 148, 148, 148, 148, 148, 148, 148, 148, 19, 214, 149,
     8, 7, 149, 149, 149, 149, 149, 149, 149, 149, 149, 19, 214, 150, 8
 ]
-_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TOKENS = [1, 17, 197, 18, 17, 197, 18, 3, 198, 198, 198, 198, 198, 198, 198, 4]
-_TRUNCATION_DROP_FIRST_ASSISTANT_TOKENS = [1, 3, 198, 4, 3, 197, 4, 3, 197, 197, 197, 197, 197, 197, 197, 4]
-_TRUNCATION_START_WITH_ASSISTANT_TOKENS = [1, 198, 2, 3, 197, 4, 3, 197, 197, 197, 197, 197, 197, 197, 4]
-_TRUNCATION_DROP_BY_CHUNK_1_TOKENS = [1, 3, 197, 4, 198, 198, 198, 198, 198, 198, 198, 2]
-_TRUNCATION_DROP_BY_CHUNK_2_TOKENS = [1, 3, 197, 197, 197, 197, 197, 197, 197, 4]
-_TRUNCATION_FULL_CONVO_TOKENS = [1, 17, 197, 18, 3, 197, 4, 197, 2, 17, 198, 18, 3, 197, 4]
 _TWO_IMAGES_TOKENS = [1, 3, 10, 10, 14, 10, 10, 15, 10, 10, 10, 14, 10, 10, 10, 15, 4]
 _TEXT_THEN_TWO_IMAGES_TOKENS = [1, 3, 2086, 10, 10, 14, 10, 10, 15, 10, 10, 10, 14, 10, 10, 10, 15, 4]
 _ONE_IMAGE_WITH_TEXT_TOKENS = [1, 3, 10, 10, 14, 10, 10, 15, 2086, 4]
@@ -228,7 +212,6 @@ _NO_AUDIO_TRAILING_SPACES_KEPT_TOKENS = [1, 3, 197, 4, 198, 132, 132, 2]
 _NO_AUDIO_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS = [1, 3, 197, 4, 198]
 _NO_AUDIO_PREFIX_CHUNK_TRAILING_SPACES_KEPT_TOKENS = [1, 3, 197, 4, 198, 132, 132]
 _SYSTEM_AND_USER_WORDS_TOKENS = [1, 16, 7080, 29477, 2294, 17, 3, 1947, 2138, 4]
-_TRUNCATION_LAST_USER_AT_LIMIT_TOKENS = [1, 3, 197, 197, 197, 197, 197, 197, 197, 4]
 # fmt: on
 
 
@@ -278,24 +261,6 @@ _PREFIXED_TOOL_CALL_AND_CONTENT_EXPECTED = Tokenized(
 _TOOL_CALLS_WITH_TWO_RESULTS_EXPECTED = Tokenized(
     tokens=_TOOL_CALLS_WITH_TWO_RESULTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
-_TRUNCATION_DROP_FIRST_ASSISTANT_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_DROP_FIRST_ASSISTANT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
-_TRUNCATION_START_WITH_ASSISTANT_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_START_WITH_ASSISTANT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
-_TRUNCATION_DROP_BY_CHUNK_1_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_DROP_BY_CHUNK_1_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
-_TRUNCATION_DROP_BY_CHUNK_2_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_DROP_BY_CHUNK_2_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
-_TRUNCATION_FULL_CONVO_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_FULL_CONVO_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
 _TWO_IMAGES_EXPECTED = Tokenized(
     tokens=_TWO_IMAGES_TOKENS,
     images=[_RED_4X4_IMAGE, _BLUE_6X4_IMAGE],
@@ -344,9 +309,6 @@ _NO_AUDIO_PREFIX_CHUNK_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
 _SYSTEM_AND_USER_WORDS_EXPECTED = Tokenized(
     tokens=_SYSTEM_AND_USER_WORDS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_TRUNCATION_LAST_USER_AT_LIMIT_EXPECTED = Tokenized(
-    tokens=_TRUNCATION_LAST_USER_AT_LIMIT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-)
 
 _IMAGE_AND_TOOL_RESULT_TEXT = (
     "<s>[INST][IMG][IMG][IMG_BREAK][IMG][IMG][IMG_END]▁a[/INST]▁b</s>[TOOL_RESULTS]▁b[TOOL_CONTENT]▁f[/TOOL_RESULTS]"
@@ -392,16 +354,6 @@ _TOOL_CALLS_WITH_TWO_RESULTS_TEXT = (
     "[TOOL_RESULTS]000000000[TOOL_CONTENT]r1[/TOOL_RESULTS]"
     "[TOOL_RESULTS]111111111[TOOL_CONTENT]r2[/TOOL_RESULTS]"
 )
-_TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TEXT = (
-    "<s>[SYSTEM_PROMPT]a[/SYSTEM_PROMPT][SYSTEM_PROMPT]a[/SYSTEM_PROMPT][INST]bbbbbbb[/INST]"
-)
-_TRUNCATION_DROP_FIRST_ASSISTANT_TEXT = "<s>[INST]b[/INST][INST]a[/INST][INST]aaaaaaa[/INST]"
-_TRUNCATION_START_WITH_ASSISTANT_TEXT = "<s>b</s>[INST]a[/INST][INST]aaaaaaa[/INST]"
-_TRUNCATION_DROP_BY_CHUNK_1_TEXT = "<s>[INST]a[/INST]bbbbbbb</s>"
-_TRUNCATION_DROP_BY_CHUNK_2_TEXT = "<s>[INST]aaaaaaa[/INST]"
-_TRUNCATION_FULL_CONVO_TEXT = (
-    "<s>[SYSTEM_PROMPT]a[/SYSTEM_PROMPT][INST]a[/INST]a</s>[SYSTEM_PROMPT]b[/SYSTEM_PROMPT][INST]a[/INST]"
-)
 _TWO_IMAGES_TEXT = (
     "<s>[INST][IMG][IMG][IMG_BREAK][IMG][IMG][IMG_END][IMG][IMG][IMG][IMG_BREAK][IMG][IMG][IMG][IMG_END][/INST]"
 )
@@ -418,7 +370,6 @@ _NO_AUDIO_TRAILING_SPACES_KEPT_TEXT = "<s>[INST]a[/INST]b  </s>"
 _NO_AUDIO_PREFIX_TRAILING_SPACES_STRIPPED_TEXT = "<s>[INST]a[/INST]b"
 _NO_AUDIO_PREFIX_CHUNK_TRAILING_SPACES_KEPT_TEXT = "<s>[INST]a[/INST]b  "
 _SYSTEM_AND_USER_WORDS_TEXT = "<s>[SYSTEM_PROMPT]▁hello▁world[/SYSTEM_PROMPT][INST]▁good▁day[/INST]"
-_TRUNCATION_LAST_USER_AT_LIMIT_TEXT = "<s>[INST]aaaaaaa[/INST]"
 
 # fmt: off
 _SPM_NORMAL_TOKENS = [1, 3, 1032, 4, 1055, 2, 3, 1045, 4, 1049, 2]
@@ -692,7 +643,6 @@ _SPM_USER_IMAGE_URL_TEXT = "<s>[INST][IMG][IMG_END]▁Here▁is▁content[/INST]
 
 _INVALID_ASSISTANT_MESSAGE = r"^Invalid assistant message:"
 _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE = r"^System messages are not yet allowed when audio is present$"
-_TRUNCATION_FAILED_MESSAGE = r"^Input couldn't fit in truncate_at_max_token$"
 _THINK_NOT_IMPLEMENTED_MESSAGE = r"^Think not implemented for tokenizer < V13\.$"
 
 
@@ -828,90 +778,6 @@ def with_audio_tokenizer() -> InstructTokenizer:
             id="with-audio-shared-tool-calls-with-two-results",
         ),
         pytest.param(
-            "no_audio",
-            partial(build_truncation_keep_sys_and_last_message_request, settings=None),
-            _TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_EXPECTED,
-            _TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TEXT,
-            id="no-audio-shared-truncation-keep-sys-and-last-message",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_keep_sys_and_last_message_request, settings=None),
-            _TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_EXPECTED,
-            _TRUNCATION_KEEP_SYS_AND_LAST_MESSAGE_TEXT,
-            id="with-audio-shared-truncation-keep-sys-and-last-message",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_drop_first_assistant_request, settings=None),
-            _TRUNCATION_DROP_FIRST_ASSISTANT_EXPECTED,
-            _TRUNCATION_DROP_FIRST_ASSISTANT_TEXT,
-            id="no-audio-shared-truncation-drop-first-assistant",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_drop_first_assistant_request, settings=None),
-            _TRUNCATION_DROP_FIRST_ASSISTANT_EXPECTED,
-            _TRUNCATION_DROP_FIRST_ASSISTANT_TEXT,
-            id="with-audio-shared-truncation-drop-first-assistant",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_start_with_assistant_request, settings=None),
-            _TRUNCATION_START_WITH_ASSISTANT_EXPECTED,
-            _TRUNCATION_START_WITH_ASSISTANT_TEXT,
-            id="no-audio-shared-truncation-start-with-assistant",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_start_with_assistant_request, settings=None),
-            _TRUNCATION_START_WITH_ASSISTANT_EXPECTED,
-            _TRUNCATION_START_WITH_ASSISTANT_TEXT,
-            id="with-audio-shared-truncation-start-with-assistant",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_drop_by_chunk_1_request, settings=None),
-            _TRUNCATION_DROP_BY_CHUNK_1_EXPECTED,
-            _TRUNCATION_DROP_BY_CHUNK_1_TEXT,
-            id="no-audio-shared-truncation-drop-by-chunk-1",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_drop_by_chunk_1_request, settings=None),
-            _TRUNCATION_DROP_BY_CHUNK_1_EXPECTED,
-            _TRUNCATION_DROP_BY_CHUNK_1_TEXT,
-            id="with-audio-shared-truncation-drop-by-chunk-1",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_drop_by_chunk_2_request, settings=None),
-            _TRUNCATION_DROP_BY_CHUNK_2_EXPECTED,
-            _TRUNCATION_DROP_BY_CHUNK_2_TEXT,
-            id="no-audio-shared-truncation-drop-by-chunk-2",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_drop_by_chunk_2_request, settings=None),
-            _TRUNCATION_DROP_BY_CHUNK_2_EXPECTED,
-            _TRUNCATION_DROP_BY_CHUNK_2_TEXT,
-            id="with-audio-shared-truncation-drop-by-chunk-2",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_full_convo_request, settings=None),
-            _TRUNCATION_FULL_CONVO_EXPECTED,
-            _TRUNCATION_FULL_CONVO_TEXT,
-            id="no-audio-shared-truncation-full-convo",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_full_convo_request, settings=None),
-            _TRUNCATION_FULL_CONVO_EXPECTED,
-            _TRUNCATION_FULL_CONVO_TEXT,
-            id="with-audio-shared-truncation-full-convo",
-        ),
-        pytest.param(
             "spm_patch2",
             partial(build_empty_text_then_two_images_request, settings=None),
             _TWO_IMAGES_EXPECTED,
@@ -966,20 +832,6 @@ def with_audio_tokenizer() -> InstructTokenizer:
             _SYSTEM_AND_USER_WORDS_EXPECTED,
             _SYSTEM_AND_USER_WORDS_TEXT,
             id="spm-shared-system-and-user-words",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_last_user_at_limit_request, settings=None),
-            _TRUNCATION_LAST_USER_AT_LIMIT_EXPECTED,
-            _TRUNCATION_LAST_USER_AT_LIMIT_TEXT,
-            id="no-audio-shared-truncation-last-user-at-limit",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_last_user_at_limit_request, settings=None),
-            _TRUNCATION_LAST_USER_AT_LIMIT_EXPECTED,
-            _TRUNCATION_LAST_USER_AT_LIMIT_TEXT,
-            id="with-audio-shared-truncation-last-user-at-limit",
         ),
         pytest.param(
             "spm",
@@ -1304,48 +1156,6 @@ def test_encode_instruct(
             id="spm-shared-empty-content-empty-calls",
         ),
         pytest.param(
-            "no_audio",
-            partial(build_truncation_system_prompt_too_long_request, settings=None),
-            TokenizerException,
-            _TRUNCATION_FAILED_MESSAGE,
-            id="no-audio-shared-truncation-system-prompt-too-long",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_system_prompt_too_long_request, settings=None),
-            TokenizerException,
-            _TRUNCATION_FAILED_MESSAGE,
-            id="with-audio-shared-truncation-system-prompt-too-long",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_last_user_too_long_request, settings=None),
-            TokenizerException,
-            _TRUNCATION_FAILED_MESSAGE,
-            id="no-audio-shared-truncation-last-user-too-long",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_last_user_too_long_request, settings=None),
-            TokenizerException,
-            _TRUNCATION_FAILED_MESSAGE,
-            id="with-audio-shared-truncation-last-user-too-long",
-        ),
-        pytest.param(
-            "no_audio",
-            partial(build_truncation_last_user_one_over_request, settings=None),
-            TokenizerException,
-            _TRUNCATION_FAILED_MESSAGE,
-            id="no-audio-shared-truncation-last-user-one-over",
-        ),
-        pytest.param(
-            "with_audio",
-            partial(build_truncation_last_user_one_over_request, settings=None),
-            TokenizerException,
-            _TRUNCATION_FAILED_MESSAGE,
-            id="with-audio-shared-truncation-last-user-one-over",
-        ),
-        pytest.param(
             "spm",
             partial(build_assistant_think_request, settings=None),
             TokenizerException,
@@ -1391,7 +1201,6 @@ def test_encode_instruct(
                 ],
                 available_tools=None,
                 continue_final_message=False,
-                truncate_at_max_tokens=None,
                 settings=None,
             ),
             AssertionError,

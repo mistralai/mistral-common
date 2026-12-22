@@ -164,16 +164,6 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
         """
         raise NotImplementedError("Think chunk not implemented")
 
-    def _truncate_for_max_tokens(
-        self,
-        tokenized: list[list[int] | None],
-        messages: list[ChatMessage],
-        max_tokens: int,
-        last_user_message_index: int,
-    ) -> None:
-        # Tokenizer ⩽ V3 does not support truncation
-        return
-
     @classmethod
     def validate_messages(cls, messages: list[UATS]) -> None:
         r"""Validate messages before tokenization.
@@ -196,8 +186,7 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
 
         Walks the message list, encoding each message with its version-specific
         encoder, and aggregates the resulting tokens, images, and audio into a
-        single Tokenized object. Applies truncation when the deprecated
-        `request.truncate_at_max_tokens` is set.
+        single Tokenized object.
 
         Args:
             request: The request to encode.
@@ -217,10 +206,10 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
         media_encoding_policy = MediaEncodingPolicy(media_encoding_policy)
 
         # init at bos
+        tokens = self.start()
         images: list[np.ndarray] = []
         audios: list[Audio] = []
         prefix_ids: list[int] | None = None
-        tokens_list: list[list[int] | None] = []
 
         # validate messages
         self.validate_messages(request.messages)
@@ -265,20 +254,7 @@ class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMR
             else:
                 raise TokenizerException(f"Unknown message type {type(msg)}")
 
-            tokens_list.append(new_tokens)
-
-        if request.truncate_at_max_tokens is not None:
-            self._truncate_for_max_tokens(
-                tokens_list,
-                request.messages,
-                request.truncate_at_max_tokens,
-                last_user_idx,
-            )
-        tokens = self.start()
-
-        for tok in tokens_list:
-            if tok is not None:
-                tokens.extend(tok)
+            tokens.extend(new_tokens)
 
         tokenized = Tokenized(
             tokens=tokens,
@@ -1065,47 +1041,6 @@ class InstructTokenizerV7(InstructTokenizerV3):
         self.TRANSCRIBE = None
         if audio_encoder is not None and not audio_encoder.audio_config.is_streaming:
             self.TRANSCRIBE = self.tokenizer.get_special_token(SpecialTokens.transcribe.value)
-
-    def _truncate_for_max_tokens(
-        self,
-        tokenized_messages: list[list[int] | None],
-        messages: list[ChatMessage],
-        max_tokens: int,
-        last_user_message_index: int,
-    ) -> None:
-        # drop some messages to fit in max_tokens. Rules:
-        # - don't drop any system messages
-        # - when a user message is dropped, all following assistant|tool message should be dropped until the next
-        #   user message
-        # - we never drop the last message
-        to_drop = sum(len(t) for t in tokenized_messages if t is not None) - max_tokens
-
-        def drop(idx: int) -> None:
-            nonlocal to_drop
-            if isinstance(messages[idx], SystemMessage):
-                # never drop system messages
-                return
-            if idx == last_user_message_index:
-                # never drop the last user message
-                return
-            tok = tokenized_messages[idx]
-            assert tok is not None
-            to_drop -= len(tok)
-            tokenized_messages[idx] = None
-
-        current_idx = 0
-        while to_drop > 0 and current_idx < len(messages):
-            drop(current_idx)
-            current_idx += 1
-            if isinstance(messages[current_idx - 1], UserMessage):
-                # if we just dropped a UserMessage,
-                # also drop everything until the next user message
-                while current_idx < len(messages) and not isinstance(messages[current_idx], UserMessage):
-                    drop(current_idx)
-                    current_idx += 1
-
-        if to_drop > 0:
-            raise TokenizerException("Input couldn't fit in truncate_at_max_token")
 
     def encode_system_message(
         self,
