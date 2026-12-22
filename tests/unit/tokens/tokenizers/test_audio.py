@@ -25,16 +25,23 @@ _BEGIN_AUDIO = 25
 
 
 @pytest.mark.parametrize("filename", ["clip one.wav", "clip%20one.wav"])
-def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str) -> None:
+@pytest.mark.parametrize("host", ["", "localhost"])
+def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: str) -> None:
     """A local filename and its encoded file URI load the same samples."""
     path = tmp_path / filename
     sf.write(file=path, data=np.zeros(16, dtype=np.float32), samplerate=16_000)
+    uri = path.as_uri().replace("file://", f"file://{host}", 1)
 
     local_audio = Audio.from_file(file=str(path))
-    uri_audio = Audio.from_file(file=path.as_uri())
+    uri_audio = Audio.from_file(file=uri)
 
     assert uri_audio.sampling_rate == local_audio.sampling_rate
     np.testing.assert_array_equal(uri_audio.audio_array, local_audio.audio_array)
+
+
+def test_from_file_rejects_remote_file_uri_host() -> None:
+    with pytest.raises(ValueError, match=r"^Unsupported file URI host: only local files are supported\.$"):
+        Audio.from_file(file="file://remote-host/clip.wav")
 
 
 def _encode(num_samples: int, chunk_length_s: float | None) -> tuple[np.ndarray, list[int]]:
@@ -494,8 +501,8 @@ def test_audio_encoder_chunk_dispatch_invalid_base64() -> None:
 
 
 def test_audio_encoder_chunk_dispatch_missing_file() -> None:
-    with pytest.raises(FileNotFoundError, match=r"file='invalid_file_path.wav' does not exist"):
-        _audio_encoder()(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
+    with pytest.raises(FileNotFoundError, match=r"file='/invalid_file_path.wav' does not exist"):
+        _audio_encoder()(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 
 def test_audio_encoder_rejects_unsupported_chunk_type() -> None:

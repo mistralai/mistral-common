@@ -563,8 +563,8 @@ def test_encode_invalid_audio_url_chunk(tekkenizer: InstructTokenizerV7) -> None
         tekkenizer.audio_encoder(AudioURLChunk(audio_url="data:audio/wav;base64,invalid_base64_string"))
 
     # Test with an invalide file path
-    with pytest.raises(FileNotFoundError, match=r"file='invalid_file_path.wav' does not exist"):
-        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
+    with pytest.raises(FileNotFoundError, match=r"file='/invalid_file_path.wav' does not exist"):
+        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 
 # --- transcription ---

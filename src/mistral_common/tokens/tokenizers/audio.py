@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 import numpy as np
@@ -178,11 +179,15 @@ class Audio:
 
         Raises:
             FileNotFoundError: If the file does not exist.
+            ValueError: If a file:// URI points to a non-local host.
         """
         assert_soundfile_installed()
 
         if isinstance(file, str) and file.startswith("file://"):
-            file = url2pathname(file.removeprefix("file://"))
+            parsed = urlparse(file)
+            if parsed.netloc not in ("", "localhost"):
+                raise ValueError("Unsupported file URI host: only local files are supported.")
+            file = url2pathname(parsed.path)
 
         if not Path(file).exists():
             raise FileNotFoundError(f"{file=} does not exist")
