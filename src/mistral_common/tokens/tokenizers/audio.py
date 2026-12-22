@@ -5,6 +5,8 @@ import math
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import numpy as np
 import requests as _requests_lib
@@ -174,8 +176,7 @@ class Audio:
         r"""Create an Audio instance from an audio file.
 
         Args:
-            file: Path to the audio file. A file:// URI prefix is accepted
-                and stripped.
+            file: Local path or file:// URI to the audio file.
             strict: If `True`, strictly enforce mono audio; multi-channel audio
                 raises an error. If `False`, extra channels are dropped.
 
@@ -186,11 +187,15 @@ class Audio:
             AudioDecodeException: If the file does not exist, cannot be read,
                 cannot be decoded as audio, or the audio is multi-channel and
                 `strict` is `True`.
+            ValueError: If a file:// URI points to a non-local host.
         """
         assert_soundfile_installed()
 
         if isinstance(file, str) and file.startswith("file://"):
-            file = file[7:]
+            parsed = urlparse(file)
+            if parsed.netloc not in ("", "localhost"):
+                raise ValueError("Unsupported file URI host: only local files are supported.")
+            file = url2pathname(parsed.path)
 
         try:
             with open(file, "rb") as f:

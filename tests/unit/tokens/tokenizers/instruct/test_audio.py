@@ -631,7 +631,7 @@ def test_encode_invalid_audio_url_chunk(tekkenizer: InstructTokenizerV7) -> None
 
     # Test with an invalid file path
     with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
-        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
+        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 
 # --- transcription ---
