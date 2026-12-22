@@ -102,10 +102,12 @@ class ToolTypes(StrEnum):
 class ToolChoiceEnum(StrEnum):
     r"""Enum controlling how the model selects tools.
 
+    The legacy value `"any"` is coerced to `required` on lookup and
+    deserialization for backwards compatibility, but is not an enum member.
+
     Attributes:
         auto: Model automatically decides whether to call tools.
         none: Model will not call any tools.
-        any: Deprecated; use `required` instead.
         required: Model must call at least one available tool.
 
     Examples:
@@ -116,8 +118,13 @@ class ToolChoiceEnum(StrEnum):
 
     auto = "auto"
     none = "none"
-    any = "any"  # deprecated in favor of `required`
     required = "required"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "ToolChoiceEnum | None":
+        if value == "any":
+            return cls.required
+        return None
 
 
 class NamedToolChoice(MistralBase):

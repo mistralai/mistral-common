@@ -218,7 +218,7 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         response_format: Format of the response (text or JSON). Defaults to text.
         tools: List of available tools for the model to use. If `None`, no tools are available.
         tool_choice: Strategy for tool selection. Options: auto (model decides),
-            none (no tools), any/required (deprecated, use required). Default: auto.
+            none (no tools), required (model must call a tool). Default: auto.
         parallel_tool_calls: Whether the model may call multiple tools in one
             response. Defaults to `True`.
         truncate_for_context_length: Deprecated and will be removed in 2.0.0: truncate the
@@ -363,10 +363,8 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
 
             openai_tool_choice: str | dict[str, Any]
             match self.tool_choice:
-                case ToolChoiceEnum.auto | ToolChoiceEnum.none:
+                case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.required:
                     openai_tool_choice = self.tool_choice
-                case ToolChoiceEnum.required | ToolChoiceEnum.any:
-                    openai_tool_choice = ToolChoiceEnum.required.value
                 case _:
                     openai_tool_choice = self.tool_choice.model_dump()
 

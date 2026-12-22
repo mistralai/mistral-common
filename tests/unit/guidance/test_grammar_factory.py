@@ -60,7 +60,7 @@ from tests.utils.special_tokens import get_special_tokens, quick_vocab
 
 EMOJI_LARK_PATH = Path(__file__).parents[2] / "data" / "emoji.lark"
 
-Mode = Literal["auto", "any", "none", "required"]
+Mode = Literal["auto", "none", "required"]
 
 
 _NUM_SPECIAL_TOKENS = 100
@@ -939,8 +939,6 @@ class TestGrammarFactory:
     @pytest.mark.parametrize(
         ("mode", "tools", "error_message"),
         [
-            (ToolChoiceEnum.any, None, "please ensure to pass tools"),
-            (ToolChoiceEnum.any, [], "please ensure to pass tools"),
             (ToolChoiceEnum.required, None, "please ensure to pass tools"),
             (ToolChoiceEnum.required, [], "please ensure to pass tools"),
             (
@@ -1153,7 +1151,6 @@ def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
         ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.auto}, True),
         ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.none}, True),
         ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.required}, True),
-        ({"tools": [ToolProvider.make(name="get_weather")], "tool_choice": ToolChoiceEnum.any}, True),
         (
             {
                 "tools": [ToolProvider.make(name="get_weather")],
@@ -1238,7 +1235,6 @@ def test_get_grammar_for_chat_request_returns_lark(
 @pytest.mark.parametrize(
     ("kwargs", "error_message"),
     [
-        ({"tool_choice": ToolChoiceEnum.any}, "No tools provided for tool choice `any`"),
         ({"tool_choice": ToolChoiceEnum.required}, "No tools provided for tool choice `required`"),
         (
             {"tool_choice": NamedToolChoice(function=FunctionName(name="get_weather"))},
@@ -1250,14 +1246,6 @@ def test_get_grammar_for_chat_request_returns_lark(
                 "tool_choice": NamedToolChoice(function=FunctionName(name="missing")),
             },
             "Specified named tool choice was not found in the provided tools.",
-        ),
-        (
-            {
-                "response_format": ResponseFormat(type=ResponseFormats.json_object),
-                "tools": [ToolProvider.make(name="get_weather")],
-                "tool_choice": ToolChoiceEnum.any,
-            },
-            "`json_object` response type with tools is only compatible with `tool_choice: auto`",
         ),
         (
             {
@@ -1298,7 +1286,7 @@ def test_get_grammar_for_chat_request_any_equals_required(version: TokenizerVers
 
     any_lark, required_lark = (
         factory.get_grammar_for_chat_request(request=_chat_request(tools=tools, tool_choice=choice), template=template)
-        for choice in (ToolChoiceEnum.any, ToolChoiceEnum.required)
+        for choice in ("any", ToolChoiceEnum.required)
     )
 
     assert any_lark == required_lark
@@ -1347,7 +1335,7 @@ def test_get_lark_from_jinja_json_schema_with_tools_forces_required(version: Tok
             force_tool_names=False,
         )
 
-    assert render(mode=ToolChoiceEnum.auto) == render(mode=ToolChoiceEnum.required) == render(mode=ToolChoiceEnum.any)
+    assert render(mode=ToolChoiceEnum.auto) == render(mode=ToolChoiceEnum.required)
 
 
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
@@ -1444,7 +1432,7 @@ def test_json_schema_with_tools_think_grammar(version: TokenizerVersion) -> None
     ids=["v11", "v13", "v15"],
 )
 def test_get_lark_from_jinja_forced_tool_call(version: TokenizerVersion, text_before_call_allowed: bool) -> None:
-    r"""`required` and the deprecated `any` render the same `required` template branch."""
+    r"""`required` renders the `required` template branch."""
     factory = _factory_for(version=version)
 
     def render(mode: ToolChoiceEnum) -> str:
@@ -1464,7 +1452,6 @@ def test_get_lark_from_jinja_forced_tool_call(version: TokenizerVersion, text_be
     def accepts(content: str | list[Any]) -> bool:
         return _grammar_accepts(tokenizer=_ALL_TOKENIZERS[version], factory=factory, grammar=grammar, content=content)
 
-    assert grammar == render(mode=ToolChoiceEnum.any)
     assert accepts(content=[call])
     assert not accepts(content="plain text")
     assert accepts(content=[TextChunk(text="before"), call]) == text_before_call_allowed
