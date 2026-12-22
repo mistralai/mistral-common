@@ -1,4 +1,4 @@
-from typing import cast
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -623,3 +623,113 @@ def test_generate_streaming_rejected_before_engine(app_kind: str, request: pytes
     assert response.status_code == 400
     assert response.json() == {"detail": "Streaming is not supported."}
     assert mock_generate.call_count == 0
+
+
+_USER: dict[str, Any] = {"role": "user", "content": "Hello"}
+_ASSISTANT: dict[str, Any] = {"role": "assistant", "content": "Hi"}
+_TOOL: dict[str, Any] = {"type": "function", "function": {"name": "f", "parameters": {}}}
+_INVALID_TOOL_CALL: dict[str, Any] = {"id": "call", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+_UNDECODABLE_IMAGE: dict[str, Any] = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+
+# `max_completion_tokens` is not a `ChatCompletionRequest` field, so these bodies are parsed as OpenAI requests.
+_REJECTED_REQUESTS = [
+    pytest.param(
+        {"messages": [{"role": "function", "content": "Hello"}]},
+        "Unknown message role: function",
+        id="openai-conversion-value-error",
+    ),
+    pytest.param(
+        {"messages": [_USER], "continue_final_message": True, "max_completion_tokens": 16},
+        "continue_final_message=True requires final message to be an assistant.",
+        id="openai-conversion-mistral-common-exception",
+    ),
+    pytest.param(
+        {"messages": [_USER, _ASSISTANT], "max_completion_tokens": 16},
+        "Expected last role User or Tool (or Assistant with prefix) for serving but got assistant",
+        id="openai-invalid-message-structure",
+    ),
+    pytest.param(
+        {"messages": [_USER, _ASSISTANT]},
+        "Expected last role User or Tool (or Assistant with prefix) for serving but got assistant",
+        id="mistral-invalid-message-structure",
+    ),
+    pytest.param(
+        {"messages": [_USER, {"role": "tool", "content": "42", "tool_call_id": "abcdefghi"}]},
+        "Unexpected role 'tool' after role 'user'",
+        id="tool-result-without-tool-call",
+    ),
+    pytest.param(
+        {
+            "messages": [
+                _USER,
+                {"role": "assistant", "tool_calls": [_INVALID_TOOL_CALL]},
+                {"role": "tool", "content": "42", "tool_call_id": "call"},
+            ],
+            "tools": [_TOOL],
+        },
+        "Tool call id",
+        id="invalid-tool-call-id",
+    ),
+    pytest.param(
+        {"messages": [{"role": "user", "content": [_UNDECODABLE_IMAGE]}]},
+        "Invalid image data URL",
+        id="undecodable-image",
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "detail"), _REJECTED_REQUESTS)
+def test_tokenize_rejected_request(tekken_client: TestClient, body: dict[str, Any], detail: str) -> None:
+    response = tekken_client.post("/v1/tokenize", json=body)
+
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("body", "detail"), _REJECTED_REQUESTS)
+def test_generate_rejected_request_does_not_call_the_engine(
+    tekken_client: TestClient, body: dict[str, Any], detail: str
+) -> None:
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_engine:
+        response = tekken_client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
+    mock_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint", ["/v1/tokenize", "/v1/chat/completions"])
+@pytest.mark.parametrize(
+    ("target", "method_name", "body"),
+    [
+        pytest.param(
+            ChatCompletionRequest,
+            "from_openai",
+            {"messages": [_USER], "max_completion_tokens": 16},
+            id="openai-conversion",
+        ),
+        pytest.param(
+            MistralTokenizer,
+            "encode_chat_completion",
+            {"messages": [_USER]},
+            id="tokenization",
+        ),
+    ],
+)
+def test_unexpected_error_returns_500(
+    tekken_app: FastAPI,
+    endpoint: str,
+    target: type[Any],
+    method_name: str,
+    body: dict[str, Any],
+) -> None:
+    with (
+        patch.object(target, method_name, side_effect=RuntimeError("unexpected failure")) as mock_target,
+        patch("mistral_common.experimental.app.routers.requests.post") as mock_engine,
+        TestClient(tekken_app, raise_server_exceptions=False) as client,
+    ):
+        response = client.post(endpoint, json=body)
+
+    assert response.status_code == 500
+    mock_target.assert_called_once()
+    mock_engine.assert_not_called()
