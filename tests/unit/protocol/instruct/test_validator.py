@@ -302,6 +302,19 @@ class TestChatStructureAcrossVersions:
             ],
         )
 
+    def test_ends_with_system(self, validator_serving: MistralRequestValidator) -> None:
+        r"""A trailing system message must be rejected: serving expects a user or tool turn (or a prefix)."""
+        with pytest.raises(
+            InvalidMessageStructureException,
+            match=(r"Expected last role User or Tool \(or Assistant with prefix\) for serving but got system"),
+        ):
+            validator_serving.validate_messages(
+                messages=[
+                    UserMessage(content="foo"),
+                    SystemMessage(content="later context"),
+                ],
+            )
+
     def test_ends_with_assistant(self, validator_serving: MistralRequestValidator) -> None:
         with pytest.raises(
             InvalidMessageStructureException,

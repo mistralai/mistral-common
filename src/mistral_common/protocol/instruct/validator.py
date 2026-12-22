@@ -627,7 +627,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             case ValidationMode.serving | ValidationMode.test:
                 bad_assistant = isinstance(message, AssistantMessage) and not message.prefix
                 bad_role = message.role not in {Roles.user, Roles.tool}
-                if bad_assistant and bad_role:
+                if bad_role and (bad_assistant or message.role != Roles.assistant):
                     raise InvalidMessageStructureException(
                         f"Expected last role User or Tool (or Assistant with prefix) for serving but got {message.role}"
                     )
