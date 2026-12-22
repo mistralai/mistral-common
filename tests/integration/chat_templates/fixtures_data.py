@@ -835,6 +835,14 @@ REQUEST_SYSTEM_ONLY_WITH_EMPTY_SYSTEM_TEST = ChatCompletionRequest(
     ]
 )
 
+REQUEST_EMPTY_TOOL_RESULT_TEST = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        UserMessage(content="Delete the file"),
+        AssistantMessage(tool_calls=[build_tool_call(tool_call_id="123456789", name="tool1", arguments="{}")]),
+        build_tool_message(content="", tool_call_id="123456789", name="tool1"),
+    ]
+)
+
 REQUEST_ASSISTANT_FIRST_TEST = ChatCompletionRequest(  # type: ignore[type-var]
     messages=[
         AssistantMessage(content="Hi, how can I help?"),
@@ -1237,6 +1245,7 @@ def get_conversations(
                     REQUEST_TOOL_THEN_USER_TEST,
                     REQUEST_TOOL_THEN_USER_FULL_LOOP_TEST,
                     REQUEST_ASSISTANT_FIRST_TOOL_CALLS_TEST,
+                    REQUEST_EMPTY_TOOL_RESULT_TEST,
                 ]
             )
         else:
