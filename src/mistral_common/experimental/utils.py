@@ -25,12 +25,16 @@ def _split_integer_list_by_value(list_: list[int], value: int) -> tuple[list[int
         >>> _split_integer_list_by_value([1, 2, 3, 4, 5, 3, 5, 6, 7], 3)
         ([1, 2], [3, 4, 5], [3, 5, 6, 7])
     """
-    result = [list_[0]]
-    for i, item in enumerate(list_[1:]):
+    segments: list[list[int]] = []
+    current = [list_[0]]
+    for item in list_[1:]:
         if item == value:
-            return (result, *_split_integer_list_by_value(list_[1 + i :], value))
-        result.append(item)
-    return (result,)
+            segments.append(current)
+            current = [item]
+        else:
+            current.append(item)
+    segments.append(current)
+    return tuple(segments)
 
 
 def _split_tokens_by_one_occurrence_control_token(
