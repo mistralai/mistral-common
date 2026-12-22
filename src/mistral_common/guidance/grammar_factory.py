@@ -35,7 +35,7 @@ JINJA_DIR = Path(__file__).parent / "data"
 
 
 class _GrammarMode(StrEnum):
-    r"""Template branch selected by a tool choice; the deprecated `any` maps to `required`."""
+    r"""Template branch selected by a tool choice."""
 
     auto = "auto"
     required = "required"
@@ -44,7 +44,6 @@ class _GrammarMode(StrEnum):
 
 _TOOL_CHOICE_TO_GRAMMAR_MODE: dict[ToolChoiceEnum, _GrammarMode] = {
     ToolChoiceEnum.auto: _GrammarMode.auto,
-    ToolChoiceEnum.any: _GrammarMode.required,
     ToolChoiceEnum.required: _GrammarMode.required,
     ToolChoiceEnum.none: _GrammarMode.none,
 }
@@ -135,7 +134,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
                 return None
             case ToolChoiceEnum.none:
                 mode = _GrammarMode.none
-            case ToolChoiceEnum.any | ToolChoiceEnum.required:
+            case ToolChoiceEnum.required:
                 raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
             case NamedToolChoice():
                 raise InvalidRequestException("No tools provided for named tool choice.")
@@ -152,7 +151,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
                 tools = [tool for tool in tools if tool.function.name == name]
                 mode = _GrammarMode.required
                 force_tool_names = True
-            case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.any | ToolChoiceEnum.required:
+            case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.required:
                 mode = _TOOL_CHOICE_TO_GRAMMAR_MODE[choice]
                 force_tool_names = False
             case _ as unreachable:
@@ -416,11 +415,10 @@ class GrammarFactory:
 
         Args:
             template: Jinja template to render, as obtained from `select_jinja_template`.
-            mode: The tool choice. `none` disables tool calls; `required` (and the
-                deprecated `any`) forces a tool call. Named tool choices go through
-                `get_grammar_for_chat_request`.
-            tools: The list of tools available. Required when mode is any/required;
-                ignored when mode is none.
+            mode: The tool choice. `none` disables tool calls; `required` forces a
+                tool call. Named tool choices go through `get_grammar_for_chat_request`.
+            tools: The list of tools available. Required when mode is `required`;
+                ignored when mode is `none`.
             json_schema: Optional JSON schema additionally allowed by the grammar,
                 unioned with tool call and text alternatives. If `None`, no JSON
                 section is added; an empty schema `{}` allows any JSON value. With
@@ -439,7 +437,7 @@ class GrammarFactory:
             The rendered lark grammar string.
 
         Raises:
-            ValueError: If `mode` is a `NamedToolChoice`, or mode is any/required
+            ValueError: If `mode` is a `NamedToolChoice`, or `mode` is `required`
                 with no tools provided.
         """
         if isinstance(mode, NamedToolChoice):

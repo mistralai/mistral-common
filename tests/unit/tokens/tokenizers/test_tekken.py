@@ -652,13 +652,10 @@ def test_is_byte_classifies_byte_range_boundaries(tekkenizer: Tekkenizer, token_
     assert tekkenizer.is_byte(token_id=token_id) == expected
 
 
-def test_special_token_lookup_and_deprecated_alias(tekkenizer: Tekkenizer) -> None:
+def test_special_token_lookup(tekkenizer: Tekkenizer) -> None:
     assert tekkenizer.get_special_token(s=SpecialTokens.bos.value) == 1
     with pytest.raises(ValueError, match="Unknown control token <unknown>"):
         tekkenizer.get_special_token(s="<unknown>")
-
-    with pytest.warns(FutureWarning, match="get_control_token.*deprecated"):
-        assert tekkenizer.get_control_token(s=SpecialTokens.eos.value) == 2
 
 
 @pytest.mark.parametrize(

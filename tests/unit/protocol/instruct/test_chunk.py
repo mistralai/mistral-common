@@ -1,6 +1,5 @@
 import base64
 import io
-import warnings
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
@@ -15,7 +14,6 @@ from openai.types.chat.chat_completion_content_part_image_param import (
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
-import mistral_common.deprecation
 from mistral_common.exceptions import InvalidRequestException
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
@@ -204,6 +202,11 @@ def test_audio_url_chunk_conversion_preserves_url(url: str, representation: str)
             ("ftp", "pass", "files.example.com", "audio.wav"),
             id="ftp-scheme",
         ),
+        pytest.param(
+            r"C:\private\audio.wav",
+            ("C:", "private", "audio.wav"),
+            id="windows-drive-path",
+        ),
     ],
 )
 def test_audio_url_chunk_url_type_rejects_unsupported_schemes(url: str, redacted_tokens: tuple[str, ...]) -> None:
@@ -236,32 +239,13 @@ def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
         AudioURLChunk.from_openai(openai_chunk)
 
 
-_BARE_PATH_WARNING = (
-    "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
-    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
-)
-
-
-def _get_url_type_with_warnings(url: str) -> tuple[AudioURLType, list[str]]:
-    mistral_common.deprecation._warned_keys.discard(_BARE_PATH_WARNING)
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            url_type = AudioURLChunk(audio_url=url).get_url_type()
-    finally:
-        mistral_common.deprecation._warned_keys.discard(_BARE_PATH_WARNING)
-    for warning in caught:
-        assert warning.category is FutureWarning
-        assert warning.filename == __file__
-    return url_type, [str(warning.message) for warning in caught]
-
-
-def test_audio_url_chunk_bare_file_path_is_deprecated(tmp_path: Path) -> None:
+def test_audio_url_chunk_bare_file_path_is_not_resolved_as_file(tmp_path: Path) -> None:
     audio_path = tmp_path / "audio.wav"
     audio_path.write_bytes(b"")
 
-    assert _get_url_type_with_warnings(str(audio_path)) == (AudioURLType.file, [_BARE_PATH_WARNING])
-    assert _get_url_type_with_warnings(audio_path.as_uri()) == (AudioURLType.file_uri, [])
+    assert list(AudioURLType) == [AudioURLType.url, AudioURLType.base64, AudioURLType.file_uri]
+    assert AudioURLChunk(audio_url=audio_path.as_uri()).get_url_type() == AudioURLType.file_uri
+    assert AudioURLChunk(audio_url=str(audio_path)).get_url_type() == AudioURLType.base64
 
 
 @pytest.mark.parametrize(
@@ -274,8 +258,8 @@ def test_audio_url_chunk_bare_file_path_is_deprecated(tmp_path: Path) -> None:
         pytest.param("UklGRg==", AudioURLType.base64, id="base64"),
     ],
 )
-def test_audio_url_chunk_non_path_urls_do_not_warn(url: str, url_type: AudioURLType) -> None:
-    assert _get_url_type_with_warnings(url) == (url_type, [])
+def test_audio_url_chunk_url_type_classification(url: str, url_type: AudioURLType) -> None:
+    assert AudioURLChunk(audio_url=url).get_url_type() == url_type
 
 
 @pytest.mark.parametrize(

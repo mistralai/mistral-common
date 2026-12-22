@@ -231,7 +231,6 @@ _V3_TEKKEN_WITH_SUFFIX_TEXT = "<s>[SUFFIX]return a + b[PREFIX]def f("
 _V3_SPM_WITHOUT_SUFFIX_TEXT = "<s>[SUFFIX][PREFIX]▁def▁f("
 
 _DECODE_SPECIAL_TOKENS_MESSAGE = r"^Decoding `tokens` that contain special tokens"
-_NO_MAX_MODEL_LEN_MESSAGE = r"^encoding a chat completion request with truncation, but no max model len was provided$"
 _FIM_NOT_AVAILABLE_MESSAGE = r"^FIM not available for v1$"
 _FIM_MISSING_MARKERS_MESSAGE = (
     r"^Tokenizer v2 does not provide the \[PREFIX\] and \[SUFFIX\] special tokens required for FIM\.$"
@@ -298,13 +297,6 @@ def _build_mocks() -> tuple[MagicMock, MagicMock, MagicMock]:
     normalizer.from_chat_completion_request.return_value = InstructRequest(messages=[UserMessage(content="a")])
     encoder = MagicMock()
     return validator, normalizer, encoder
-
-
-def _build_chat_request(truncate_for_context_length: bool) -> ChatCompletionRequest:
-    r"""Build a minimal chat request with the given truncation flag."""
-    return ChatCompletionRequest(
-        messages=[UserMessage(content="a")], truncate_for_context_length=truncate_for_context_length
-    )
 
 
 def _write_tekken_file(directory: Path, file_name: str, version: TokenizerVersion) -> Path:
@@ -528,50 +520,21 @@ def test_decode_rejected(
         tokenizer.decode(tokens=tokens, special_token_policy=SpecialTokenPolicy.RAISE)
 
 
-@pytest.mark.parametrize(
-    argnames="truncate_for_context_length, expected_truncate_at_max_tokens",
-    argvalues=[
-        pytest.param(False, None, id="truncation-disabled"),
-        pytest.param(True, 128, id="truncation-enabled"),
-    ],
-)
-def test_encode_chat_completion(
-    truncate_for_context_length: bool,
-    expected_truncate_at_max_tokens: int | None,
-) -> None:
-    r"""Forward normalization, instruct validation, and encoding, setting the truncation limit."""
+def test_encode_chat_completion() -> None:
+    r"""Forward normalization, instruct validation, and encoding."""
     validator, normalizer, encoder = _build_mocks()
     tokenizer: MistralTokenizer = MistralTokenizer(
         instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
     )
-    request = _build_chat_request(truncate_for_context_length=truncate_for_context_length)
-    result = tokenizer.encode_chat_completion(
-        request=request, max_model_input_len=128, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
-    )
+    request = ChatCompletionRequest(messages=[UserMessage(content="a")])
+    result = tokenizer.encode_chat_completion(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
     normalizer.from_chat_completion_request.assert_called_once_with(request)
     validator.validate_request.assert_called_once_with(normalizer.from_chat_completion_request.return_value)
     encoder.encode_instruct.assert_called_once_with(
         normalizer.from_chat_completion_request.return_value,
         media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
-    assert normalizer.from_chat_completion_request.return_value.truncate_at_max_tokens == (
-        expected_truncate_at_max_tokens
-    )
     assert result is encoder.encode_instruct.return_value
-
-
-def test_encode_chat_completion_rejected() -> None:
-    r"""Reject truncation without a limit before normalization or validation."""
-    validator, normalizer, encoder = _build_mocks()
-    tokenizer: MistralTokenizer = MistralTokenizer(
-        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
-    )
-    request = _build_chat_request(truncate_for_context_length=True)
-    with pytest.raises(expected_exception=TokenizerException, match=_NO_MAX_MODEL_LEN_MESSAGE):
-        tokenizer.encode_chat_completion(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
-    normalizer.from_chat_completion_request.assert_not_called()
-    validator.validate_request.assert_not_called()
-    encoder.encode_instruct.assert_not_called()
 
 
 def test_encode_chat_completion_serving_requires_model() -> None:

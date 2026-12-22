@@ -99,7 +99,7 @@ def _build_chat_request_from_instruct(
     instruct_request: InstructRequest, *, model: str | None = None
 ) -> ChatCompletionRequest[ChatMessage]:
     tools = instruct_request.available_tools
-    exclude = {"system_prompt", "truncate_at_max_tokens", "available_tools", "settings"}
+    exclude = {"system_prompt", "available_tools", "settings"}
     return ChatCompletionRequest[ChatMessage](**instruct_request.model_dump(exclude=exclude), model=model, tools=tools)
 
 
