@@ -696,3 +696,40 @@ def test_generate_rejected_request_does_not_call_the_engine(
     assert response.status_code == 400
     assert detail in response.json()["detail"]
     mock_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint", ["/v1/tokenize", "/v1/chat/completions"])
+@pytest.mark.parametrize(
+    ("target", "method_name", "body"),
+    [
+        pytest.param(
+            ChatCompletionRequest,
+            "from_openai",
+            {"messages": [_USER], "max_completion_tokens": 16},
+            id="openai-conversion",
+        ),
+        pytest.param(
+            MistralTokenizer,
+            "encode_chat_completion",
+            {"messages": [_USER]},
+            id="tokenization",
+        ),
+    ],
+)
+def test_unexpected_error_returns_500(
+    tekken_app: FastAPI,
+    endpoint: str,
+    target: type[Any],
+    method_name: str,
+    body: dict[str, Any],
+) -> None:
+    with (
+        patch.object(target, method_name, side_effect=RuntimeError("unexpected failure")) as mock_target,
+        patch("mistral_common.experimental.app.routers.requests.post") as mock_engine,
+        TestClient(tekken_app, raise_server_exceptions=False) as client,
+    ):
+        response = client.post(endpoint, json=body)
+
+    assert response.status_code == 500
+    mock_target.assert_called_once()
+    mock_engine.assert_not_called()
