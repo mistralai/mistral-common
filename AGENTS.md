@@ -39,7 +39,6 @@ mistral-common/
 - `exceptions.py`: Custom exception classes for the library
 - `image.py`: Image processing utilities including download and serialization
 - `imports.py`: Import utilities and dependency checks
-- `multimodal.py`: Multimodal processing utilities deprecated in favor of `image.py`
 - `types.py`: Shared type aliases (`TimeoutType`, `JSONSchemaDict`)
 
 ### Protocol
@@ -70,7 +69,6 @@ mistral-common/
     - `instruct.py`: Instruct Tokenizer that encodes requests via Tekken tokenizer
     - `mistral.py`: Mistral Tokenizer that normalizes and validates requests to pass them to an instruct tokenizer
     - `model_settings_builder.py`: Builders (`FieldBuilder`, `EnumBuilder`, `ModelSettingsBuilder`) for validating and constructing model settings
-    - `multimodal.py`: deprecated in favor of `image.py`
     - `sentencepiece.py`: Sentence Piece tokenizer (deprecated)
     - `tekken.py`: Tekken tokenizer used by all recent models
     - `utils.py`: Utility functions for the tokenizers

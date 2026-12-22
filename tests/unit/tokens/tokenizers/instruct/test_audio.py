@@ -488,7 +488,7 @@ def test_tokenize_audio_raise(tekkenizer: InstructTokenizerV7) -> None:
 
 @pytest.mark.parametrize(
     "url_kind",
-    ["path", "path_file", "http", "https", "base64", "base64_prefix"],
+    ["path_file", "http", "https", "base64", "base64_prefix"],
 )
 def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Path, url_kind: str) -> None:
     sampling_rate = 44100
@@ -498,7 +498,6 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
     wav_path.write_bytes(_wav_bytes(sample_audio))
 
     url_by_kind = {
-        "path": str(wav_path),
         "path_file": f"file://{wav_path}",
         "http": "http://example.com/audio.wav",
         "https": "https://example.com/audio.wav",
@@ -632,7 +631,7 @@ def test_encode_invalid_audio_url_chunk(tekkenizer: InstructTokenizerV7) -> None
 
     # Test with an invalid file path
     with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
-        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
+        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 
 # --- transcription ---

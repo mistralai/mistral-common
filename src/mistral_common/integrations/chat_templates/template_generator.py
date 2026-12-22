@@ -1835,7 +1835,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 + _BEGIN_TOOL_RESULTS
                 + " ' ~ tool_id ~ '"
                 + _BEGIN_TOOL_CONTENT
-                + " ' ~ message['content']|string ~ '"
+                + "' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '"
                 + _END_TOOL_RESULTS
                 + "' }}"  # noqa: E501
             )
@@ -1868,7 +1868,10 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 initial_prev_img="false",
             )
             lines.append("        {{- '" + _BEGIN_TOOL_RESULTS + "' -}}")
-            lines.append("        {{- " + tool_rc + " -}}")
+            # The tokenizer encodes a tool result without chunks as an empty result.
+            lines.append("        {%- if message['content'] != [] -%}")
+            lines.append("            {{- " + tool_rc + " -}}")
+            lines.append("        {%- endif -%}")
             lines.append("        {{- '" + _END_TOOL_RESULTS + "' }}")
         else:
             lines.append(

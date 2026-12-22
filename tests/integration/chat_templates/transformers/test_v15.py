@@ -336,3 +336,62 @@ class TestV15ToolImageOrdering:
         mc_text = encode_mistral_common(mistral_tokenizer=mistral_tokenizer, chat_request=request, spm=False)
         assert hf_text == mc_text
         assert expected_tool_result in hf_text
+
+
+class TestV15EmptyToolContent:
+    @pytest.mark.parametrize("image", [False, True])
+    @pytest.mark.parametrize(
+        "result_content",
+        [
+            pytest.param("", id="empty-string"),
+            pytest.param([], id="no-chunks"),
+            pytest.param([TextChunk(text="")], id="empty-chunk"),
+        ],
+    )
+    def test_empty_tool_content_parity(
+        self,
+        tmp_path: Path,
+        image: bool,
+        result_content: str | list[ContentChunk],
+    ) -> None:
+        r"""Verify HF Transformers apply_chat_template and mistral-common agree on empty v15 tool content."""
+        tokenizer_path = build_tekken_json(
+            config=TestConfig(version=TokenizerVersion.v15, image=image),
+            output_dir=tmp_path,
+        )
+        mistral_tokenizer = MistralTokenizer.from_file(tokenizer_filename=str(tokenizer_path), mode=ValidationMode.test)
+        template = generate_chat_template(
+            spm=False,
+            tokenizer_version=TokenizerVersion.v15,
+            image_support=image,
+            audio_support=False,
+            thinking_support=False,
+            default_system_prompt=None,
+            plain_thinking_support=False,
+            use_special_token_variables=True,
+            model_settings_fields=frozenset({"reasoning_effort"}),
+            reasoning_effort_values=("none", "high"),
+            reasoning_effort_default="none",
+        )
+        request = build_tool_call_request(
+            tool_name="fn",
+            call_id="test12345",
+            arguments="{}",
+            result_content=result_content,
+            assistant_content="",
+            tools=[build_function_tool(name="fn", description="test", parameters={})],
+        )
+
+        hf_text = encode_transformers(chat_template=template, chat_request=request)
+        mc_text = encode_mistral_common(mistral_tokenizer=mistral_tokenizer, chat_request=request, spm=False)
+        assert hf_text.endswith("[TOOL_RESULTS][/TOOL_RESULTS]")
+        assert hf_text == mc_text
+
+        hf_tokenizer = build_hf_tokenizer(tekken_path=tokenizer_path, chat_template=template)
+        assert (
+            encode_hf_tokens(hf_tokenizer=hf_tokenizer, chat_request=request)
+            == mistral_tokenizer.encode_chat_completion(
+                request=request,
+                media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+            ).tokens
+        )

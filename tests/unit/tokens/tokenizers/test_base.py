@@ -1,25 +1,17 @@
 import operator
 import subprocess
 import sys
-import warnings
-from pathlib import Path
 from typing import Callable
 
 import pytest
 from pydantic import ValidationError
 
-import mistral_common
 from mistral_common.tokens.tokenizers.base import (
     MediaEncodingPolicy,
     SpecialTokenPolicy,
-    SpecialTokens,
     Tokenized,
-    Tokenizer,
     TokenizerVersion,
 )
-from mistral_common.tokens.tokenizers.sentencepiece import SentencePieceTokenizer
-from mistral_common.tokens.tokenizers.tekken import Tekkenizer
-from tests.utils.special_tokens import quick_vocab
 
 ALL_VERSIONS = list(TokenizerVersion)
 
@@ -91,29 +83,6 @@ class TestTokenizerVersionComparisons:
             op(TokenizerVersion.v7, "v99")
 
 
-_SP_MODEL = Path(mistral_common.__file__).parent / "data" / "tokenizer.model.v1"
-
-
-def _tekkenizer() -> Tekkenizer:
-    special_tokens = list(Tekkenizer.DEPRECATED_SPECIAL_TOKENS)
-    vocab = quick_vocab([b"hello"])
-    return Tekkenizer(
-        vocab=vocab,
-        special_tokens=special_tokens,
-        pattern=r".+",
-        vocab_size=len(vocab) + len(special_tokens),
-        num_special_tokens=len(special_tokens),
-        version=TokenizerVersion.v3,
-    )
-
-
-@pytest.fixture(scope="module", params=["tekken", "sentencepiece"])
-def tokenizer(request: pytest.FixtureRequest) -> Tokenizer:
-    if request.param == "tekken":
-        return _tekkenizer()
-    return SentencePieceTokenizer(model_path=_SP_MODEL)
-
-
 class TestTokenizerWarningFilters:
     @pytest.mark.parametrize(
         "module", ["mistral_common.tokens.tokenizers.tekken", "mistral_common.tokens.tokenizers.sentencepiece"]
@@ -129,44 +98,6 @@ class TestTokenizerWarningFilters:
         )
         result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-
-    def test_get_control_token_honors_command_line_error_filter(self) -> None:
-        code = (
-            "import mistral_common.tokens.tokenizers.tekken\n"
-            "from mistral_common.tokens.tokenizers.sentencepiece import SentencePieceTokenizer\n"
-            f"SentencePieceTokenizer(model_path={str(_SP_MODEL)!r}).get_control_token('</s>')\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-W", "error::FutureWarning", "-c", code], capture_output=True, text=True
-        )
-        assert result.returncode != 0
-        assert "FutureWarning: `get_control_token` is deprecated." in result.stderr
-
-
-class TestTokenizerSharedMethods:
-    def test_get_control_token_warns_once_at_caller(self, tokenizer: Tokenizer) -> None:
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            assert tokenizer.get_control_token(SpecialTokens.eos.value) == tokenizer.eos_id
-            assert tokenizer.get_control_token(SpecialTokens.bos.value) == tokenizer.bos_id
-
-        assert len(record) == 1
-        assert record[0].category is FutureWarning
-        assert "`get_control_token` is deprecated. Use `get_special_token` instead." in str(record[0].message)
-        assert record[0].filename == __file__
-
-    def test_sentencepiece_control_tokens_warns_once_at_caller(self) -> None:
-        sp_tokenizer = SentencePieceTokenizer(model_path=_SP_MODEL)
-        other = SentencePieceTokenizer(model_path=_SP_MODEL)
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            assert sp_tokenizer._control_tokens == sp_tokenizer.special_ids
-            assert other._control_tokens == other.special_ids
-
-        assert len(record) == 1
-        assert record[0].category is FutureWarning
-        assert "`_control_tokens` is deprecated." in str(record[0].message)
-        assert record[0].filename == __file__
 
 
 class TestSpecialTokenPolicyValidate:

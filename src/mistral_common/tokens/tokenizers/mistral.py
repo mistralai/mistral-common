@@ -1,7 +1,6 @@
 from pathlib import Path
 from typing import Generic
 
-from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import (
     InvalidRequestException,
     TokenizerException,
@@ -385,7 +384,6 @@ class MistralTokenizer(
     def encode_chat_completion(
         self,
         request: ChatCompletionRequest[UATS],
-        max_model_input_len: int | None = None,
         *,
         media_encoding_policy: MediaEncodingPolicy,
     ) -> TokenizedType:
@@ -398,12 +396,6 @@ class MistralTokenizer(
 
         Args:
             request: The chat completion request to encode.
-            max_model_input_len: Deprecated and will be removed in 2.0.0: truncate the
-                conversation before encoding instead. Passing a value other than `None`
-                emits a `DeprecationWarning`. Maximum number of input tokens the model
-                accepts. Used only when `request.truncate_for_context_length` is `True` to
-                truncate the conversation from the start. If `None`, no truncation
-                is applied.
             media_encoding_policy: Policy controlling whether media chunks are
                 decoded and expanded (`TOKENIZED`) or replaced by a single
                 placeholder token without media I/O (`PLACEHOLDER`).
@@ -415,41 +407,17 @@ class MistralTokenizer(
         Raises:
             ValueError: If `media_encoding_policy` is not a valid
                 [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy].
-            TokenizerException: If `request.truncate_for_context_length` is `True` but
-                `max_model_input_len` is `None`.
             MistralCommonException: If request validation fails under `self.mode`
                 (see
                 [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]).
         """
         media_encoding_policy = MediaEncodingPolicy(media_encoding_policy)
 
-        if max_model_input_len is not None:
-            warn_once(
-                key="MistralTokenizer.encode_chat_completion.max_model_input_len",
-                message=(
-                    "`MistralTokenizer.encode_chat_completion(max_model_input_len=...)` is deprecated and will be "
-                    "removed in 2.0.0. Truncate the conversation before encoding instead."
-                ),
-                category=DeprecationWarning,
-                stacklevel=3,
-            )
-
-        if max_model_input_len is None and request.truncate_for_context_length:
-            # the max_model_input_len arg should not be optional ;
-            # but this function is used in many small scripts that have no use
-            # for truncation, and don't provide the max model len
-            raise TokenizerException(
-                "encoding a chat completion request with truncation, but no max model len was provided",
-            )
-
         if self.mode == ValidationMode.serving and request.model is None:
             raise InvalidRequestException("Model name parameter is required for serving mode")
 
         normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
         instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)
-
-        if request.truncate_for_context_length:
-            instruct_request.truncate_at_max_tokens = max_model_input_len
 
         return self.instruct_tokenizer.encode_instruct(
             instruct_request,

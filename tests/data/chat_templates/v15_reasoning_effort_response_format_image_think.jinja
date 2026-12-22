@@ -301,7 +301,9 @@
     {#- Tool messages (multimodal). #}
     {%- elif message['role'] == 'tool' %}
         {{- '[TOOL_RESULTS]' -}}
-        {{- render_content(content=message['content'], context_name='tool message contents', supported_types_desc='text and image', support_thinking=false, support_images=true) -}}
+        {%- if message['content'] != [] -%}
+            {{- render_content(content=message['content'], context_name='tool message contents', supported_types_desc='text and image', support_thinking=false, support_images=true) -}}
+        {%- endif -%}
         {{- '[/TOOL_RESULTS]' }}
 
     {#- System messages. #}

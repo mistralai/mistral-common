@@ -196,7 +196,7 @@
         {%- else %}
             {{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}
         {%- endif %}
-        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT] ' ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
+        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT]' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
         {%- set ns.prev_tool=true %}
         {%- set ns.add_space=true %}
 
