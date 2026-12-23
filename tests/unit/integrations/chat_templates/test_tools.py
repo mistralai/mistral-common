@@ -536,6 +536,48 @@ class TestV7ToolCalls:
         assert "greet" in output
         assert output == render(arguments="{}")
 
+    @pytest.mark.parametrize(
+        ("version", "spm"),
+        [
+            (TokenizerVersion.v2, False),
+            (TokenizerVersion.v2, True),
+            (TokenizerVersion.v3, False),
+            (TokenizerVersion.v3, True),
+            (TokenizerVersion.v7, False),
+            (TokenizerVersion.v7, True),
+            (TokenizerVersion.v11, False),
+            (TokenizerVersion.v13, False),
+            (TokenizerVersion.v15, False),
+        ],
+    )
+    @pytest.mark.parametrize("arguments", [None, "", {}])
+    def test_tool_call_null_and_empty_arguments_render_as_empty_object(
+        self,
+        version: TokenizerVersion,
+        spm: bool,
+        arguments: str | dict[str, object] | None,
+    ) -> None:
+        template = build_test_template(config=TestConfig(version=version, spm=spm))
+        tools = [{"type": "function", "function": {"name": "greet", "parameters": {"type": "object"}}}]
+
+        def _messages(args: str | dict[str, object] | None) -> list[dict[str, Any]]:
+            return [
+                {"role": "user", "content": "Say hi"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "abc123def", "type": "function", "function": {"name": "greet", "arguments": args}}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+            ]
+
+        expected = render_template(template=template, messages=_messages(args="{}"), tools=tools)
+        actual = render_template(template=template, messages=_messages(args=arguments), tools=tools)
+        assert actual == expected
+        assert "null" not in actual
+
 
 class TestV11ToolCalls:
     def test_v11_tool_call_uses_call_id_token(self) -> None:
