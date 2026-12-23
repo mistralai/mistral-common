@@ -300,11 +300,15 @@ class ImageEncoder:
         Returns:
             An ImageEncoding with the marker tokens and the processed image
             of shape (C, H, W).
+
+        Raises:
+            ValueError: If the image has a zero width or height.
         """
         image = image_from_chunk(content)
+        width, height = image.size
+        if width == 0 or height == 0:
+            raise ValueError(f"Unsupported image dimensions (width: {width}, height: {height}): both must be positive.")
         w, h = self._image_to_num_tokens(image)
-        assert w > 0
-        assert h > 0
         image_tokens = ([self.special_ids.img] * w + [self.special_ids.img_break]) * h
         image_tokens[-1] = self.special_ids.img_end
         new_image_size = (

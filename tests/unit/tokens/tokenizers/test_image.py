@@ -476,3 +476,13 @@ def test_image_encoder_exif_orientation_preserves_transparency(mode: str) -> Non
 
     assert result.tokens == expected.tokens
     np.testing.assert_array_equal(result.image, expected.image)
+
+
+@pytest.mark.parametrize("size", [(0, 40), (40, 0), (0, 0), (0, 5000)])
+def test_image_encoder_rejects_zero_width_or_height(size: tuple[int, int]) -> None:
+    encoder = ImageEncoder(
+        ImageConfig(image_patch_size=16, max_image_size=1024), SpecialImageIDs(img=1, img_break=2, img_end=3)
+    )
+
+    with pytest.raises(ValueError, match=rf"Unsupported image dimensions \(width: {size[0]}, height: {size[1]}\)"):
+        encoder(ImageChunk(image=Image.new("RGB", size)))
