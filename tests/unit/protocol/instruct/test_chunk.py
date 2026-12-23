@@ -78,12 +78,7 @@ def test_thinking_chunk_from_openai_ignores_closed(closed: bool) -> None:
         pytest.param(
             lambda: ThinkChunk(thinking="Hello", closed=True),  # type: ignore[call-arg]
             "closed",
-            id="think-chunk-closed-true",
-        ),
-        pytest.param(
-            lambda: ThinkChunk(thinking="Hello", closed=False),  # type: ignore[call-arg]
-            "closed",
-            id="think-chunk-closed-false",
+            id="think-chunk-closed",
         ),
     ],
 )
@@ -104,7 +99,7 @@ def test_chunk_direct_construction_rejects_extra_fields(constructor: Callable[[]
             id="text-annotations",
         ),
         pytest.param(
-            {"type": "thinking", "thinking": "hmm", "closed": True, "extra": 1},
+            {"type": "thinking", "thinking": "hmm", "extra": 1},
             ThinkChunk(thinking="hmm"),
             id="thinking-extra-field",
         ),

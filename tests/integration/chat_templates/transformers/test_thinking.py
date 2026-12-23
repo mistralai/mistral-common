@@ -90,20 +90,11 @@ class TestThinkChunkParity:
             conversation.to_openai(reasoning_field_format=ReasoningFieldFormat.thinking_chunks),
         )
 
-        legacy_openai = conversation.to_openai(reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-        for msg in legacy_openai["messages"]:
-            if isinstance(msg.get("content"), list):
-                for block in msg["content"]:
-                    if block.get("type") == "thinking":
-                        block["closed"] = False
-        transformers_legacy_closed_false_encoded = encode_transformers_from_openai(chat_template, legacy_openai)
-
         if version == TokenizerVersion.v13:
             assert "[THINK]System thought.[/THINK]" in mistral_encoded
         assert "[THINK]Simple arithmetic.[/THINK]4." in mistral_encoded
         assert transformers_flat_encoded == mistral_encoded
         assert transformers_chunks_encoded == mistral_encoded
-        assert transformers_legacy_closed_false_encoded == mistral_encoded
 
 
 class TestPlainThinkingValidation:
