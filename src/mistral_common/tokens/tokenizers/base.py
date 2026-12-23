@@ -327,6 +327,11 @@ class Tokenizer(ABC):
 
     @property
     @abstractmethod
+    def special_tokens(self) -> frozenset[SpecialTokens]:
+        r"""Known `SpecialTokens` members present as special tokens in this tokenizer."""
+
+    @property
+    @abstractmethod
     def num_special_tokens(self) -> int:
         r"""The number of special tokens of the tokenizer."""
 

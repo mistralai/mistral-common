@@ -879,6 +879,52 @@ def test_encode_reraises_non_panic_base_exceptions(
     assert exc_info.value is exc
 
 
+def test_special_tokens_returns_known_enum_members(tekkenizer: Tekkenizer) -> None:
+    r"""Expose known `SpecialTokens` members present in the Tekken file as a `frozenset`."""
+    expected_base = frozenset(
+        {
+            SpecialTokens.unk,
+            SpecialTokens.bos,
+            SpecialTokens.eos,
+            SpecialTokens.begin_inst,
+            SpecialTokens.end_inst,
+            SpecialTokens.begin_tools,
+            SpecialTokens.end_tools,
+            SpecialTokens.begin_tool_results,
+            SpecialTokens.end_tool_results,
+            SpecialTokens.tool_calls,
+            SpecialTokens.img,
+            SpecialTokens.pad,
+            SpecialTokens.img_break,
+            SpecialTokens.img_end,
+            SpecialTokens.prefix,
+            SpecialTokens.middle,
+            SpecialTokens.suffix,
+            SpecialTokens.begin_system,
+            SpecialTokens.end_system,
+            SpecialTokens.begin_tool_content,
+        }
+    )
+    assert tekkenizer.special_tokens == expected_base
+
+    # Custom/non-enum special tokens and filler tokens are excluded; added known tokens are included.
+    base = deprecated_special_tokens()
+    custom_tok = Tekkenizer(
+        vocab=quick_vocab([]),
+        special_tokens=[
+            *base,
+            SpecialTokenInfo(rank=len(base), token_str=SpecialTokens.begin_think, is_control=True),
+            SpecialTokenInfo(rank=len(base) + 1, token_str=SpecialTokens.end_think, is_control=True),
+            SpecialTokenInfo(rank=len(base) + 2, token_str="[CUSTOM_TOKEN]", is_control=True),
+        ],
+        pattern=r".+",
+        vocab_size=256 + 100,
+        num_special_tokens=100,
+        version=TokenizerVersion.v13,
+    )
+    assert custom_tok.special_tokens == expected_base | {SpecialTokens.begin_think, SpecialTokens.end_think}
+
+
 @pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])
 def test_decode_all_empty_input_across_policies(tekkenizer: Tekkenizer, policy: SpecialTokenPolicy) -> None:
     assert tekkenizer._decode_all(tokens=[], special_token_policy=policy) == []

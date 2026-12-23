@@ -9,6 +9,7 @@ from mistral_common.exceptions import TokenizerException
 from mistral_common.imports import assert_sentencepiece_installed, is_sentencepiece_installed
 from mistral_common.tokens.tokenizers.base import (
     SpecialTokenPolicy,
+    SpecialTokens,
     Tokenizer,
     TokenizerVersion,
 )
@@ -272,6 +273,11 @@ class SentencePieceTokenizer(Tokenizer):
     def special_ids(self) -> set[int]:
         r"""Ids of the special tokens."""
         return {tok for tok in range(self.n_words) if self._model.IsControl(tok)}
+
+    @cached_property
+    def special_tokens(self) -> frozenset[SpecialTokens]:
+        r"""Known `SpecialTokens` members present as special tokens in this tokenizer."""
+        return frozenset(token for token in SpecialTokens if self.is_special(token.value))
 
     def encode(self, s: str, bos: bool, eos: bool) -> list[int]:
         r"""Encode the given string into a list of token ids.

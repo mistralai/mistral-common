@@ -7,8 +7,8 @@ from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
 from mistral_common.protocol.instruct.normalize import get_normalizer
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
-from mistral_common.protocol.instruct.validator import ValidationMode, get_validator
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.protocol.instruct.validator import MistralRequestValidator, ValidationMode, get_validator
+from mistral_common.tokens.tokenizers.base import SpecialTokens, TokenizerVersion
 from tests.integration.chat_recipes import (
     build_aggregated_tool_calls_request,
     build_conversation_request,
@@ -35,6 +35,16 @@ _WEATHER_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {"city": 
 
 def _tool_call(call_id: str) -> ToolCall:
     return ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+
+
+def _get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralRequestValidator:
+    return get_validator(
+        version=version,
+        mode=mode,
+        image_config=None,
+        audio_config=None,
+        special_tokens=frozenset(SpecialTokens),
+    )
 
 
 class TestToolRoleSupport:
@@ -136,7 +146,7 @@ class TestToolRoleSupport:
             tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
         )
 
-        get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        _get_validator(version, ValidationMode.test).validate_messages(request.messages)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert output.index("result_second") < output.index("result_first")
 
@@ -628,7 +638,7 @@ class TestV13PlusToolCalls:
         )
 
         with pytest.raises(InvalidMessageStructureException, match=error):
-            get_validator(version, ValidationMode.test).validate_messages(request.messages)
+            _get_validator(version, ValidationMode.test).validate_messages(request.messages)
         with pytest.raises(ValueError, match=error):
             render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
 
@@ -804,7 +814,7 @@ class TestV13PlusToolCalls:
         error = "Not the same number of function calls and responses"
 
         with pytest.raises(InvalidMessageStructureException, match=re.escape(error)):
-            get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+            _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         with pytest.raises(ValueError, match=re.escape(error)):
             render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
 
@@ -864,7 +874,7 @@ class TestV13PlusToolCalls:
         )
         normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
 
-        get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert "[TOOL_CALLS]" in output
 
@@ -889,7 +899,7 @@ class TestV13PlusToolCalls:
         )
         normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
 
-        get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert output.index("r1[/TOOL_RESULTS]") < output.index("r2_first[/TOOL_RESULTS]")
         assert output.index("r2_first[/TOOL_RESULTS]") < output.index("r2_second[/TOOL_RESULTS]")
@@ -913,7 +923,7 @@ class TestV13PlusToolCalls:
             tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
         )
         normalized = get_normalizer(version=version)._aggregate_messages(merged_ok.messages)
-        get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         output = render_template(template, **build_render_args(merged_ok))
         assert output.index("first[/TOOL_RESULTS]") < output.index("second[/TOOL_RESULTS]")
 

@@ -2,7 +2,13 @@ r"""Public v15 chat recipes and cases from the legacy v15 selectors."""
 
 from collections.abc import Callable
 
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+    InvalidUserMessageException,
+)
 from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURLChunk, ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -16,6 +22,7 @@ from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from tests.fixtures.audio import get_dummy_audio_chunk, get_dummy_audio_url_chunk
 from tests.integration.chat_cases import PublicChatErrorCase, PublicChatSuccessCase
 from tests.integration.chat_recipes import (
+    ASSISTANT_THINK,
     CALL_ID_SLASH,
     CALL_ID_X,
     PREFIXED_FINAL,
@@ -270,5 +277,47 @@ V15_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         configuration=SYNTHETIC_V15_REASONING_NONE_ONLY_TEST,
         expected_exception=InvalidRequestException,
         message_pattern=r"should be one of",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v15-no-image-user-image-rejected",
+        recipe=_USER_IMAGE_URL,
+        configuration=SYNTHETIC_V15_NO_SETTINGS_TEST,
+        expected_exception=InvalidUserMessageException,
+        message_pattern=r"Image chunks in user message are not supported",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v15-no-image-tool-image-rejected",
+        recipe=_TOOL_IMAGE_URL,
+        configuration=SYNTHETIC_V15_AUDIO_TEST,
+        expected_exception=InvalidToolMessageException,
+        message_pattern=r"Image chunks in tool message are not supported",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v15-no-audio-user-audio-rejected",
+        recipe=_USER_AUDIO,
+        configuration=SYNTHETIC_V15_NO_SETTINGS_TEST,
+        expected_exception=InvalidUserMessageException,
+        message_pattern=r"Audio chunks in user message are not supported",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v15-no-audio-system-audio-rejected",
+        recipe=_SYSTEM_AUDIO,
+        configuration=SYNTHETIC_V15_NO_SETTINGS_TEST,
+        expected_exception=InvalidSystemPromptException,
+        message_pattern=r"Audio chunks in system message are not supported",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v15-no-audio-tool-audio-rejected",
+        recipe=_TOOL_AUDIO,
+        configuration=SYNTHETIC_V15_NO_SETTINGS_TEST,
+        expected_exception=InvalidToolMessageException,
+        message_pattern=r"Audio chunks in tool message are not supported",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v15-no-think-assistant-think-rejected",
+        recipe=ASSISTANT_THINK,
+        configuration=SYNTHETIC_V15_AUDIO_TEST,
+        expected_exception=InvalidAssistantMessageException,
+        message_pattern=r"Thinking chunks in assistant message are not supported",
     ),
 )
