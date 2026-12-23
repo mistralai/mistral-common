@@ -299,7 +299,7 @@ class ImageURLChunk(BaseContentChunk):
         """
         if "image_url" not in openai_chunk:
             raise InvalidContentChunkException("image_url must be provided for image_url chunks.")
-        return cls.model_validate({"image_url": openai_chunk["image_url"]})
+        return cls.model_validate({"image_url": openai_chunk["image_url"]}, extra="ignore")
 
 
 class AudioURL(MistralBase):
