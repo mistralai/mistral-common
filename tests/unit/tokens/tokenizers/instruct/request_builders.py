@@ -843,24 +843,24 @@ def build_system_think_between_text_request(*, settings: ModelSettings | None) -
     )
 
 
-def build_system_two_closed_thinks_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a system message with two closed think chunks between text."""
+def build_system_two_thinks_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a system message with two think chunks between text."""
     return build_system_request(
         content=[
             TextChunk(text="S1"),
             TextChunk(text="S3"),
-            ThinkChunk(thinking="TS", closed=True),
-            ThinkChunk(thinking="TS", closed=True),
+            ThinkChunk(thinking="TS"),
+            ThinkChunk(thinking="TS"),
             TextChunk(text="S2"),
         ],
         settings=settings,
     )
 
 
-def build_system_open_think_last_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a system message ending with an open think chunk."""
+def build_system_think_last_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a system message ending with a think chunk."""
     return build_system_request(
-        content=[TextChunk(text="S1"), TextChunk(text="S3"), ThinkChunk(thinking="TS", closed=False)],
+        content=[TextChunk(text="S1"), TextChunk(text="S3"), ThinkChunk(thinking="TS")],
         settings=settings,
     )
 
@@ -898,34 +898,26 @@ def build_trailing_spaces_assistant_chunk_request(
     )
 
 
-def build_closed_think_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a closed assistant think chunk request."""
+def build_think_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build an assistant think chunk request."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(content=[ThinkChunk(thinking="T1")]), settings=settings
     )
 
 
-def build_open_think_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build an open assistant think chunk request."""
-    return build_user_then_assistant_request(
-        assistant=AssistantMessage(content=[ThinkChunk(thinking="T1", closed=False)]),
-        settings=settings,
-    )
-
-
-def build_closed_think_then_text_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a closed think chunk followed by assistant text."""
+def build_think_then_text_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a think chunk followed by assistant text."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(content=[ThinkChunk(thinking="T1"), TextChunk(text="A1")]),
         settings=settings,
     )
 
 
-def build_open_think_text_and_call_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build assistant content with an open think chunk, text and a tool call."""
+def build_think_text_and_call_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build assistant content with a think chunk, text and a tool call."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(
-            content=[ThinkChunk(thinking="R1", closed=False), TextChunk(text="A1")],
+            content=[ThinkChunk(thinking="R1"), TextChunk(text="A1")],
             tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="F1", arguments="{'a': 1}"))],
         ),
         settings=settings,

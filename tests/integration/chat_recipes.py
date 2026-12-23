@@ -945,7 +945,6 @@ def build_thinking_assistant_request(
     user_content: str = "Hi",
     thinking: str | None = None,
     text: str | None = None,
-    closed: bool = True,
     tool_calls: list[ToolCall] | None = None,
     reasoning_effort: ReasoningEffort | None = None,
 ) -> ChatCompletionRequest[ChatMessage]:
@@ -955,7 +954,6 @@ def build_thinking_assistant_request(
         user_content: User message content.
         thinking: Thinking text; `None` omits the ThinkChunk.
         text: Assistant text content; `None` omits the TextChunk.
-        closed: Whether the ThinkChunk is closed.
         tool_calls: Optional tool calls on the assistant turn.
         reasoning_effort: Optional reasoning effort setting.
 
@@ -964,7 +962,7 @@ def build_thinking_assistant_request(
     """
     chunks: list[ContentChunk] = []
     if thinking is not None:
-        chunks.append(ThinkChunk(thinking=thinking, closed=closed))
+        chunks.append(ThinkChunk(thinking=thinking))
     if text is not None:
         chunks.append(TextChunk(text=text))
     content: str | list[ContentChunk] | None

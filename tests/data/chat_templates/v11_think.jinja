@@ -46,8 +46,7 @@
             {%- if block['type'] == 'text' -%}
                 {{- block['text'] -}}
             {%- elif support_thinking and block['type'] == 'thinking' -%}
-                {{- '<think>' ~ block['thinking'] -}}
-                {%- if (block['closed'] if 'closed' in block else true) -%}{{- '</think>' -}}{%- endif -%}
+                {{- '<think>' ~ block['thinking'] ~ '</think>' -}}
             {%- else -%}
                 {{- raise_exception('Only ' ~ supported_types_desc ~ ' chunks are supported in ' ~ context_name ~ '.') -}}
             {%- endif -%}

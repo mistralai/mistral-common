@@ -424,7 +424,7 @@ def test_request_from_openai_rejects_invalid_recognized_value() -> None:
 def test_request_to_openai_forwards_reasoning_field_format() -> None:
     messages: list[ChatMessage] = [
         UserMessage(content="Hi"),
-        AssistantMessage(content=[ThinkChunk(thinking="Let me think", closed=True), TextChunk(text="Done")]),
+        AssistantMessage(content=[ThinkChunk(thinking="Let me think"), TextChunk(text="Done")]),
     ]
     request = ChatCompletionRequest(messages=messages)
 
@@ -437,7 +437,7 @@ def test_request_to_openai_forwards_reasoning_field_format() -> None:
 def test_request_to_openai_rejects_interleaved_thinking() -> None:
     messages: list[ChatMessage] = [
         UserMessage(content="Hi"),
-        AssistantMessage(content=[TextChunk(text="Done"), ThinkChunk(thinking="Let me think", closed=True)]),
+        AssistantMessage(content=[TextChunk(text="Done"), ThinkChunk(thinking="Let me think")]),
     ]
     request = ChatCompletionRequest(messages=messages)
 

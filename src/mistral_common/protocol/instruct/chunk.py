@@ -517,13 +517,10 @@ class ThinkChunk(BaseContentChunk):
 
     Attributes:
         thinking: The thinking text content.
-        closed: If `True` (default), the thinking section is complete. If `False`,
-            the thinking is ongoing (e.g., mid-stream during generation).
     """
 
     type: Literal[ChunkTypes.thinking] = ChunkTypes.thinking
     thinking: str
-    closed: bool = Field(default=True, description="Whether the thinking chunk is closed or not.")
 
     def to_openai(self) -> dict[str, Any]:
         r"""Converts the chunk to the OpenAI format."""

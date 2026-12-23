@@ -171,7 +171,6 @@ def detokenize_to_assistant_message(
                 if not is_think
                 else ThinkChunk(
                     thinking=settings.tokenizer.decode(chunk, special_token_policy=SpecialTokenPolicy.IGNORE),
-                    closed=chunk[-1] == end_think,
                 )
                 for chunk, is_think in content_or_think_tokens
                 if chunk != [eos]  # Don't add a TextChunk with just the EOS token

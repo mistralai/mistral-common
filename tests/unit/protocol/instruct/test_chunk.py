@@ -41,16 +41,10 @@ from mistral_common.protocol.instruct.request import ChatCompletionRequest
             id="text",
         ),
         pytest.param(
-            ThinkChunk(thinking="Hello", closed=False),
-            {"type": "thinking", "thinking": "Hello", "closed": False},
-            ThinkChunk(thinking="Hello", closed=False),
-            id="thinking-open",
-        ),
-        pytest.param(
             ThinkChunk(thinking="Finished"),
-            {"type": "thinking", "thinking": "Finished", "closed": True},
-            ThinkChunk(thinking="Finished", closed=True),
-            id="thinking-default-closed",
+            {"type": "thinking", "thinking": "Finished"},
+            ThinkChunk(thinking="Finished"),
+            id="thinking",
         ),
     ],
 )
@@ -63,13 +57,14 @@ def test_text_and_thinking_chunks_convert_with_explicit_canonical_values(
     assert type(chunk).from_openai(openai_chunk) == canonical_chunk
 
 
-def test_thinking_chunk_from_openai_defaults_missing_closed_to_true() -> None:
-    openai_chunk = {"type": "thinking", "thinking": "Finished"}
+@pytest.mark.parametrize("closed", [True, False])
+def test_thinking_chunk_from_openai_ignores_closed(closed: bool) -> None:
+    openai_chunk = {"type": "thinking", "thinking": "Finished", "closed": closed}
 
     imported = ThinkChunk.from_openai(openai_chunk)
 
-    assert imported == ThinkChunk(thinking="Finished", closed=True)
-    assert imported.to_openai() == {"type": "thinking", "thinking": "Finished", "closed": True}
+    assert imported == ThinkChunk(thinking="Finished")
+    assert imported.to_openai() == {"type": "thinking", "thinking": "Finished"}
 
 
 @pytest.mark.parametrize(
@@ -80,9 +75,14 @@ def test_thinking_chunk_from_openai_defaults_missing_closed_to_true() -> None:
             "extra",
             id="text-chunk-extra",
         ),
+        pytest.param(
+            lambda: ThinkChunk(thinking="Hello", closed=True),  # type: ignore[call-arg]
+            "closed",
+            id="think-chunk-closed",
+        ),
     ],
 )
-def test_text_chunk_direct_construction_rejects_extra_fields(constructor: Callable[[], BaseModel], field: str) -> None:
+def test_chunk_direct_construction_rejects_extra_fields(constructor: Callable[[], BaseModel], field: str) -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted") as error:
         constructor()
 
@@ -99,8 +99,8 @@ def test_text_chunk_direct_construction_rejects_extra_fields(constructor: Callab
             id="text-annotations",
         ),
         pytest.param(
-            {"type": "thinking", "thinking": "hmm", "closed": True, "extra": 1},
-            ThinkChunk(thinking="hmm", closed=True),
+            {"type": "thinking", "thinking": "hmm", "extra": 1},
+            ThinkChunk(thinking="hmm"),
             id="thinking-extra-field",
         ),
         pytest.param(
@@ -304,7 +304,6 @@ def test_from_openai_rejects_invalid_recognized_data(openai_chunk: dict[str, Any
     ("openai_chunk", "field"),
     [
         pytest.param({"type": "thinking", "thinking": 42}, "thinking", id="thinking-is-not-a-string"),
-        pytest.param({"type": "thinking", "thinking": "hmm", "closed": "unknown"}, "closed", id="closed-is-not-a-bool"),
     ],
 )
 def test_think_chunk_from_openai_rejects_invalid_recognized_fields(openai_chunk: dict[str, Any], field: str) -> None:
