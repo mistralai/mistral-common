@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -405,6 +406,15 @@ def test_from_bytes_rejects_multichannel_strict() -> None:
     audio = Audio.from_bytes(wav_bytes, strict=False)
     assert audio.audio_array.ndim == 1
     assert audio.audio_array.shape == (1600,)
+
+
+def test_from_bytes_reports_extensible_wav_as_wav() -> None:
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.zeros(160, dtype=np.float32), samplerate=16_000, format="WAVEX")
+    audio = Audio.from_bytes(audio_bytes=buffer.getvalue())
+
+    assert audio.format == "wav"
+    assert audio.to_base64(format=audio.format, prefix=True).startswith("data:audio/wav;base64,")
 
 
 def test_from_bytes_rejects_undecodable() -> None:

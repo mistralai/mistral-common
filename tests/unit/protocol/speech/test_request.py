@@ -113,6 +113,14 @@ def test_speech_request_to_openai_exports_reference_audio_and_from_openai_canoni
     assert SpeechRequest.from_openai(exported) == SpeechRequest(input="Hello world", ref_audio=canonical_audio)
 
 
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_speech_request_to_openai_names_extensible_wav_as_wav(representation: str) -> None:
+    raw_audio = audio_bytes(samples=np.zeros(160, dtype=np.float32), fmt="WAVEX")
+    audio = base64.b64encode(raw_audio).decode("ascii") if representation == "base64" else raw_audio
+
+    assert SpeechRequest(input="Hello", ref_audio=audio).to_openai()["ref_audio"].name == "audio.wav"
+
+
 def test_speech_request_to_openai_rejects_invalid_reference_audio_bytes() -> None:
     request = SpeechRequest(input="Hello world", ref_audio=b"not valid audio data")
 

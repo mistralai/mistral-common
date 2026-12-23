@@ -22,7 +22,7 @@ from mistral_common.imports import (
     is_soundfile_installed,
     is_soxr_installed,
 )
-from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURLChunk, AudioURLType
+from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURLChunk, AudioURLType, _normalize_audio_format
 from mistral_common.types import TimeoutType
 from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
 from mistral_common.utils.download import resolve_download_timeout
@@ -235,7 +235,7 @@ class Audio:
             raise AudioDecodeException("Could not decode the audio.") from e
 
         format_enum = AudioFormat(audio_format)
-        format = format_enum.value.lower()
+        format = _normalize_audio_format(format=format_enum.value)
 
         if audio_array.ndim != 1:
             if strict:

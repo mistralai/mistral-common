@@ -92,6 +92,16 @@ def test_transcription_request_to_openai_preserves_buffer_and_from_openai_canoni
     )
 
 
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_transcription_request_to_openai_names_extensible_wav_as_wav(representation: str) -> None:
+    raw_audio = audio_bytes(samples=np.zeros(160, dtype=np.float32), fmt="WAVEX")
+    audio = base64.b64encode(raw_audio).decode("ascii") if representation == "base64" else raw_audio
+    file: object = TranscriptionRequest(audio=audio, language=None).to_openai()["file"]
+
+    assert isinstance(file, io.BytesIO)
+    assert file.name == "audio.wav"
+
+
 def test_transcription_request_to_openai_rejects_invalid_audio_bytes() -> None:
     request = TranscriptionRequest(
         audio=b"not valid audio data", model="model", language=None, target_streaming_delay_ms=None
