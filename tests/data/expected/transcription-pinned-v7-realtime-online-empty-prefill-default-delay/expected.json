@@ -52,7 +52,8 @@
       ],
       "dtype": "float32",
       "sampling_rate": 16000,
-      "format": "wav"
+      "format": "wav",
+      "subtype": null
     },
     {
       "path": "audios/1.npy",
@@ -61,7 +62,8 @@
       ],
       "dtype": "float32",
       "sampling_rate": 16000,
-      "format": "wav"
+      "format": "wav",
+      "subtype": null
     }
   ]
 }

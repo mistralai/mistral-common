@@ -161,7 +161,9 @@ _BLUE_4X4_IMAGE = np.broadcast_to(
     )[:, None, None],
     shape=(3, 4, 4),
 )
-_SILENT_AUDIO = Audio(audio_array=np.zeros(shape=2400, dtype=np.float32), sampling_rate=24_000, format="wav")
+_SILENT_AUDIO = Audio(
+    audio_array=np.zeros(shape=2400, dtype=np.float32), sampling_rate=24_000, format="wav", subtype="PCM_16"
+)
 
 _TOOL_RESULT_TEXT_EXPECTED = Tokenized(
     tokens=_TOOL_RESULT_TEXT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED

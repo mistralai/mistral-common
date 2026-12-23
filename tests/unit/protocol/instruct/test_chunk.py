@@ -28,6 +28,7 @@ from mistral_common.protocol.instruct.chunk import (
 )
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.tokens.tokenizers.audio import Audio
 
 
 @pytest.mark.parametrize(
@@ -493,3 +494,25 @@ def test_audio_chunk_to_openai_rejects_invalid_base64() -> None:
     chunk = AudioChunk(input_audio="aGVsbG8")  # bad padding
     with pytest.raises(ValueError, match="base64 decoding failed"):
         chunk.to_openai()
+
+
+@pytest.mark.parametrize("subtype", ["PCM_24", "FLOAT"])
+def test_audio_chunk_from_audio_preserves_subtype(subtype: str) -> None:
+    r"""Forward `audio.subtype` when encoding an `AudioChunk` from an `Audio`."""
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    audio = Audio(audio_array=signal, sampling_rate=16_000, format="wav", subtype=subtype)
+
+    chunk = AudioChunk.from_audio(audio=audio)
+    assert isinstance(chunk.input_audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(chunk.input_audio))) as encoded_file:
+        assert encoded_file.subtype == subtype
+        np.testing.assert_array_equal(encoded_file.read(dtype="float32"), signal)
+
+
+def test_audio_chunk_from_audio_raises_on_unwritable_subtype() -> None:
+    r"""Propagate soundfile errors when `audio.subtype` cannot be written."""
+    audio = Audio(
+        audio_array=np.zeros(16, dtype=np.float32), sampling_rate=16_000, format="mp3", subtype="MPEG_LAYER_II"
+    )
+    with pytest.raises((ValueError, sf.SoundFileError)):
+        AudioChunk.from_audio(audio=audio)

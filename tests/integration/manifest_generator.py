@@ -112,6 +112,7 @@ def propose_manifest(
         ):
             entry["sampling_rate"] = audio.sampling_rate
             entry["format"] = audio.format
+            entry["subtype"] = audio.subtype
             audio_entries.append(entry)
 
         manifest = {

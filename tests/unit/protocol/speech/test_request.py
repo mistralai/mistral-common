@@ -3,9 +3,11 @@ import io
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from mistral_common import imports
 from mistral_common.exceptions import AudioDecodeException
@@ -250,3 +252,60 @@ def test_speech_request_json_serializes_bytes_as_base64() -> None:
 
 def test_speech_request_json_serializes_missing_reference_audio_as_null() -> None:
     assert SpeechRequest(input="Hello", voice="female").model_dump(mode="json")["ref_audio"] is None
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+@pytest.mark.parametrize("subtype", ["PCM_24", "FLOAT"])
+def test_speech_request_preserves_mono_wav_subtype(representation: str, subtype: str) -> None:
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    source = io.BytesIO()
+    sf.write(file=source, data=signal, samplerate=16_000, format="WAV", subtype=subtype)
+    source_bytes = source.getvalue()
+    source_b64 = base64.b64encode(source_bytes).decode("ascii")
+
+    request = SpeechRequest(input="Hello world", ref_audio=source_b64 if representation == "base64" else source_bytes)
+    exported = request.to_openai()
+    with sf.SoundFile(exported["ref_audio"]) as exported_file:
+        assert exported_file.subtype == subtype
+        np.testing.assert_array_equal(exported_file.read(dtype="float32"), signal)
+
+    imported = SpeechRequest.from_openai(openai_request={"input": "Hello world", "ref_audio": io.BytesIO(source_bytes)})
+    assert isinstance(imported.ref_audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(imported.ref_audio))) as imported_file:
+        assert imported_file.subtype == subtype
+        np.testing.assert_array_equal(imported_file.read(dtype="float32"), signal)
+
+
+def test_speech_request_from_openai_pcm24_stereo_strict_and_downmix() -> None:
+    mono_expected = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    stereo = np.stack([mono_expected, mono_expected], axis=1)
+    source = io.BytesIO()
+    sf.write(file=source, data=stereo, samplerate=16_000, format="WAV", subtype="PCM_24")
+    source_bytes = source.getvalue()
+
+    with pytest.raises(AudioDecodeException, match="expected mono"):
+        SpeechRequest.from_openai(
+            openai_request={"input": "Hello world", "ref_audio": io.BytesIO(source_bytes)},
+            strict=True,
+        )
+
+    imported = SpeechRequest.from_openai(
+        openai_request={"input": "Hello world", "ref_audio": io.BytesIO(source_bytes)},
+        strict=False,
+    )
+    assert isinstance(imported.ref_audio, str)
+    with sf.SoundFile(io.BytesIO(base64.b64decode(imported.ref_audio))) as imported_file:
+        assert imported_file.channels == 1
+        assert imported_file.subtype == "PCM_24"
+        np.testing.assert_array_equal(imported_file.read(dtype="float32"), mono_expected)
+
+
+def test_speech_request_to_openai_raises_when_subtype_unwritable() -> None:
+    audio = Audio(
+        audio_array=np.zeros(16, dtype=np.float32), sampling_rate=16_000, format="mp3", subtype="MPEG_LAYER_II"
+    )
+    with (
+        patch("mistral_common.protocol.speech.request.Audio.from_base64", return_value=audio),
+        pytest.raises((ValueError, sf.SoundFileError)),
+    ):
+        SpeechRequest(input="Hello world", ref_audio="dummy-b64").to_openai()
