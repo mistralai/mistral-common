@@ -28,11 +28,12 @@ _BEGIN_AUDIO = 25
 
 @pytest.mark.parametrize("filename", ["clip one.wav", "clip%20one.wav"])
 @pytest.mark.parametrize("host", ["", "localhost"])
-def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: str) -> None:
+@pytest.mark.parametrize("scheme", ["file://", "FILE://", "File://"])
+def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: str, scheme: str) -> None:
     """A local filename and its encoded file URI load the same samples."""
     path = tmp_path / filename
     sf.write(file=path, data=np.zeros(16, dtype=np.float32), samplerate=16_000)
-    uri = path.as_uri().replace("file://", f"file://{host}", 1)
+    uri = path.as_uri().replace("file://", f"{scheme}{host}", 1)
 
     local_audio = Audio.from_file(file=str(path))
     uri_audio = Audio.from_file(file=uri)
@@ -45,19 +46,6 @@ def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: s
 def test_from_file_rejects_remote_file_uri_host(scheme: str) -> None:
     with pytest.raises(ValueError, match=r"^Unsupported file URI host: only local files are supported\.$"):
         Audio.from_file(file=f"{scheme}remote-host/clip.wav")
-
-
-@pytest.mark.parametrize("scheme", ["FILE://", "File://"])
-def test_from_file_accepts_case_insensitive_file_uri_scheme(tmp_path: Path, scheme: str) -> None:
-    path = tmp_path / "clip.wav"
-    sf.write(file=path, data=np.zeros(16, dtype=np.float32), samplerate=16_000)
-    uri = path.as_uri().replace("file://", scheme, 1)
-
-    local_audio = Audio.from_file(file=str(path))
-    uri_audio = Audio.from_file(file=uri)
-
-    assert uri_audio.sampling_rate == local_audio.sampling_rate
-    np.testing.assert_array_equal(uri_audio.audio_array, local_audio.audio_array)
 
 
 def _encode(num_samples: int, chunk_length_s: float | None) -> tuple[np.ndarray, list[int]]:
