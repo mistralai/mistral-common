@@ -145,16 +145,19 @@ def _decode_tool_call_v11_with_call_id(tool_call_tokens: list[int], tokenizer: T
         The decoded tool call with its call ID.
 
     Raises:
-        ValueError: If [CALL_ID] or [ARGS] is missing or appears more than once.
+        InvalidToolCallError: If [CALL_ID] or [ARGS] is missing or appears more than once.
         InvalidArgsToolCallError: If the arguments are not valid JSON or not a dict.
     """
-    name, call_id_and_args = _split_tokens_by_one_occurrence_control_token(
-        list_=tool_call_tokens, tokenizer=tokenizer, control_token="[CALL_ID]"
-    )
+    try:
+        name, call_id_and_args = _split_tokens_by_one_occurrence_control_token(
+            list_=tool_call_tokens, tokenizer=tokenizer, control_token="[CALL_ID]"
+        )
 
-    call_id, args = _split_tokens_by_one_occurrence_control_token(
-        list_=call_id_and_args, tokenizer=tokenizer, control_token="[ARGS]"
-    )
+        call_id, args = _split_tokens_by_one_occurrence_control_token(
+            list_=call_id_and_args, tokenizer=tokenizer, control_token="[ARGS]"
+        )
+    except ValueError as e:
+        raise InvalidToolCallError(str(e)) from e
 
     arguments = _decode_tool_call_arguments(args_tokens=args, tokenizer=tokenizer)
     return ToolCall(
@@ -182,12 +185,15 @@ def _decode_tool_call_v11(tool_call_tokens: list[int], tokenizer: Tokenizer) -> 
         The decoded tool call.
 
     Raises:
-        ValueError: If [ARGS] is missing or appears more than once.
+        InvalidToolCallError: If [ARGS] is missing or appears more than once.
         InvalidArgsToolCallError: If the arguments are not valid JSON or not a dict.
     """
-    name, args = _split_tokens_by_one_occurrence_control_token(
-        list_=tool_call_tokens, tokenizer=tokenizer, control_token="[ARGS]"
-    )
+    try:
+        name, args = _split_tokens_by_one_occurrence_control_token(
+            list_=tool_call_tokens, tokenizer=tokenizer, control_token="[ARGS]"
+        )
+    except ValueError as e:
+        raise InvalidToolCallError(str(e)) from e
     arguments = _decode_tool_call_arguments(args_tokens=args, tokenizer=tokenizer)
     return ToolCall(
         function=FunctionCall(
@@ -216,8 +222,8 @@ def _decode_tool_calls(tool_call_tokens: Sequence[list[int]], tokenizer: Tokeniz
         The list of decoded tool calls.
 
     Raises:
-        ValueError: If the tokenizer version is v1 (no tool call support), or
-            version-specific decoding errors.
+        ValueError: If the tokenizer version is v1 (no tool call support).
+        InvalidToolCallError: If a tool call cannot be decoded for the tokenizer version.
     """
     tools_calls = []
     for tool_call in tool_call_tokens:
