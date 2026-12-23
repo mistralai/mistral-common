@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 import requests
-from PIL import Image
+from PIL import Image, ImageOps
 
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
 from mistral_common.tokens.tokenizers.image import (
@@ -22,6 +22,7 @@ from mistral_common.tokens.tokenizers.image import (
     normalize,
     transform_image,
 )
+from tests.utils.image import asymmetric_rgb_image, encode_image_with_exif_orientation
 
 _SPECIAL_IDS = SpecialImageIDs(img=0, img_break=1, img_end=2)
 
@@ -404,3 +405,74 @@ def test_transform_image_ignores_non_color_key_transparency(key: Any) -> None:
     loaded = _png_with_color_key((255, 0, 0))
     loaded.info["transparency"] = key
     assert np.array_equal(transform_image(loaded, (2, 2)), transform_image(loaded.convert("RGB"), (2, 2)))
+
+
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+@pytest.mark.parametrize("source", ["model_construct_chunk", "file_uri"])
+def test_image_from_chunk_applies_exif_orientation(tmp_path: Path, orientation: int, source: str) -> None:
+    raw = encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(12, 8)), orientation=orientation)
+    expected = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+
+    if source == "model_construct_chunk":
+        chunk: ImageChunk | ImageURLChunk = ImageChunk.model_construct(image=Image.open(BytesIO(raw)))
+    else:
+        image_path = tmp_path / f"oriented_{orientation}.png"
+        image_path.write_bytes(raw)
+        chunk = ImageURLChunk(image_url=image_path.as_uri())
+
+    loaded = image_from_chunk(chunk=chunk)
+
+    assert loaded.size == expected.size
+    assert np.array_equal(np.asarray(loaded), np.asarray(expected))
+
+
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+def test_image_encoder_applies_exif_orientation_consistently(orientation: int) -> None:
+    # 48x32 -> 3x2 patches unrotated vs 2x3 patches after 90/270 degree rotation.
+    raw = encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(48, 32)), orientation=orientation)
+    upright = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+    encoder = _encoder(spatial_merge_size=1)
+    expected = encoder(ImageChunk(image=upright))
+
+    # Swapped dimensions (6 and 8) must produce 2x3 token grid (9 tokens) vs 3x2 (8 tokens).
+    expected_token_count = 9 if orientation in (6, 8) else 8
+    assert len(expected.tokens) == expected_token_count
+
+    encoded = base64.b64encode(raw).decode("ascii")
+    chunks: list[ImageChunk | ImageURLChunk] = [
+        ImageChunk(image=Image.open(BytesIO(raw))),
+        ImageURLChunk(image_url=f"data:image/png;base64,{encoded}"),
+    ]
+    for chunk in chunks:
+        result = encoder(chunk)
+        assert result.tokens == expected.tokens
+        np.testing.assert_array_equal(result.image, expected.image)
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "RGB_color_key", "P_transparency"])
+def test_image_encoder_exif_orientation_preserves_transparency(mode: str) -> None:
+    size = (32, 16)
+    half_box = (0, 0, size[0] // 2, size[1] // 2)
+    if mode == "RGBA":
+        image = Image.new("RGBA", size, (20, 40, 200, 0))
+        image.paste((220, 30, 30, 255), half_box)
+        raw = encode_image_with_exif_orientation(image=image, orientation=6)
+    elif mode == "RGB_color_key":
+        image = Image.new("RGB", size, (255, 0, 0))
+        image.paste((0, 0, 255), half_box)
+        raw = encode_image_with_exif_orientation(image=image, orientation=6, transparency=(255, 0, 0))
+    else:
+        image = Image.new("P", size, 0)
+        image.putpalette([255, 0, 0, 0, 0, 255] + [0] * (254 * 3))
+        image.paste(1, half_box)
+        raw = encode_image_with_exif_orientation(image=image, orientation=6, transparency=0)
+
+    upright = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+    encoder = _encoder(spatial_merge_size=1)
+    expected = encoder(ImageChunk(image=upright))
+
+    encoded = base64.b64encode(raw).decode("ascii")
+    result = encoder(ImageURLChunk(image_url=f"data:image/png;base64,{encoded}"))
+
+    assert result.tokens == expected.tokens
+    np.testing.assert_array_equal(result.image, expected.image)

@@ -9,10 +9,10 @@ import numpy as np
 import pytest
 import requests
 import soundfile as sf
-from PIL import Image, UnidentifiedImageError
+from PIL import ExifTags, Image, ImageOps, UnidentifiedImageError
 
 from mistral_common.exceptions import ImageDecodeException
-from mistral_common.image import download_image, maybe_load_image_from_str_or_bytes
+from mistral_common.image import download_image, maybe_apply_exif_orientation, maybe_load_image_from_str_or_bytes
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
 from mistral_common.tokens.tokenizers.image import image_from_chunk
 from mistral_common.types import TimeoutType
@@ -20,6 +20,7 @@ from mistral_common.utils.download import (
     DOWNLOAD_TIMEOUT_ENV_KEY,
     resolve_env_download_timeout,
 )
+from tests.utils.image import asymmetric_rgb_image, encode_image_with_exif_orientation
 
 
 def _create_test_image(size: tuple[int, int], color: tuple[int, int, int] = (128, 128, 128)) -> Image.Image:
@@ -295,3 +296,147 @@ def test_image_from_chunk_rejects_invalid_base64_payload() -> None:
     chunk = ImageURLChunk(image_url="data:image/png;base64,aGVsbG8")  # bad padding
     with pytest.raises(ValueError, match="payload is not valid base64"):
         image_from_chunk(chunk=chunk)
+
+
+@pytest.mark.parametrize("orientation", [1, 2, 3, 4, 5, 6, 7, 8])
+def test_maybe_apply_exif_orientation_transforms_orientations(orientation: int) -> None:
+    raw = encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(6, 4)), orientation=orientation)
+    loaded = Image.open(BytesIO(raw))
+    expected = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+
+    upright = maybe_apply_exif_orientation(image=loaded)
+
+    expected_size = (4, 6) if orientation >= 5 else (6, 4)
+    assert upright.size == expected_size
+    assert upright.format == "PNG"
+    assert np.array_equal(np.asarray(upright), np.asarray(expected))
+    reapplied = maybe_apply_exif_orientation(image=upright)
+    assert reapplied is upright
+    if orientation > 1:
+        assert ExifTags.Base.Orientation not in upright.getexif()
+        # Caller's image metadata must remain intact.
+        assert loaded.getexif().get(ExifTags.Base.Orientation) == orientation
+    else:
+        assert upright is loaded
+
+
+def _webp_bytes_with_raw_exif(exif_bytes: bytes) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (6, 4), "red").save(buffer, format="WEBP", exif=exif_bytes)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("image_bytes", "expected_size"),
+    [
+        pytest.param(
+            encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(6, 4)), orientation=None),
+            (6, 4),
+            id="untagged",
+        ),
+        pytest.param(
+            encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(6, 4)), orientation=0),
+            (6, 4),
+            id="orientation-0",
+        ),
+        pytest.param(
+            encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(6, 4)), orientation=9),
+            (6, 4),
+            id="orientation-9",
+        ),
+        pytest.param(
+            _webp_bytes_with_raw_exif(b"Exif\x00\x00not-a-tiff-header!"),
+            (6, 4),
+            id="malformed-webp-header",
+        ),
+        pytest.param(
+            _webp_bytes_with_raw_exif(b"Exif\x00\x00II*\x00"),
+            (6, 4),
+            id="truncated-webp-header",
+        ),
+    ],
+)
+def test_maybe_apply_exif_orientation_passthrough_when_untagged_or_invalid(
+    image_bytes: bytes,
+    expected_size: tuple[int, int],
+) -> None:
+    loaded = Image.open(BytesIO(image_bytes))
+    expected_pixels = np.asarray(Image.open(BytesIO(image_bytes)))
+    expected_format = loaded.format
+
+    result = maybe_apply_exif_orientation(image=loaded)
+
+    assert result is loaded
+    assert result.size == expected_size
+    assert result.format == expected_format
+    assert np.array_equal(np.asarray(result), expected_pixels)
+
+
+def test_maybe_apply_exif_orientation_tiff_does_not_double_rotate() -> None:
+    raw = encode_image_with_exif_orientation(
+        image=asymmetric_rgb_image(size=(6, 4)), orientation=6, image_format="TIFF"
+    )
+    loaded = Image.open(BytesIO(raw))
+    expected = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+
+    upright = maybe_apply_exif_orientation(image=loaded)
+
+    assert upright.size == (4, 6)
+    assert upright.format == "TIFF"
+    assert np.array_equal(np.asarray(upright), np.asarray(expected))
+    reapplied = maybe_apply_exif_orientation(image=upright)
+    assert reapplied is upright
+
+
+def test_load_image_preserves_identity_when_no_exif_orientation() -> None:
+    image = asymmetric_rgb_image(size=(6, 4))
+
+    assert maybe_load_image_from_str_or_bytes(x=image) is image
+    chunk = ImageChunk(image=image)
+    assert chunk.image is image
+    assert image_from_chunk(chunk=chunk) is image
+
+
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+@pytest.mark.parametrize("loader", ["pil", "bytes", "base64", "data_url", "download_image"])
+def test_load_image_applies_exif_orientation_across_inputs(orientation: int, loader: str) -> None:
+    raw = encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(6, 4)), orientation=orientation)
+    expected = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+    encoded = base64.b64encode(raw).decode("ascii")
+
+    if loader == "pil":
+        loaded = maybe_load_image_from_str_or_bytes(x=Image.open(BytesIO(raw)))
+    elif loader == "bytes":
+        loaded = maybe_load_image_from_str_or_bytes(x=raw)
+    elif loader == "base64":
+        loaded = maybe_load_image_from_str_or_bytes(x=encoded)
+    elif loader == "data_url":
+        loaded = maybe_load_image_from_str_or_bytes(x=f"data:image/png;base64,{encoded}")
+    else:
+        mock_response = Mock()
+        mock_response.content = raw
+        mock_response.raise_for_status = Mock()
+        with patch("mistral_common.image.requests.get", return_value=mock_response):
+            loaded = download_image(url="https://example.com/photo.png", timeout=10.0)
+
+    assert loaded.size == expected.size
+    assert loaded.format == "PNG"
+    assert np.array_equal(np.asarray(loaded), np.asarray(expected))
+
+
+def test_image_chunk_preserves_format_and_upright_pixels_on_round_trip() -> None:
+    raw = encode_image_with_exif_orientation(
+        image=asymmetric_rgb_image(size=(6, 4)), orientation=6, image_format="JPEG"
+    )
+    chunk = ImageChunk.model_validate({"image": raw})
+
+    assert chunk.image.size == (4, 6)
+    assert chunk.image.format == "JPEG"
+
+    dumped = chunk.model_dump(mode="json", context={"add_format_prefix": True})
+    assert dumped["image"].startswith("data:image/jpeg;base64,")
+
+    reloaded = ImageChunk.model_validate(dumped)
+    assert reloaded.image.size == (4, 6)
+    assert reloaded.image.format == "JPEG"
+    assert ExifTags.Base.Orientation not in reloaded.image.getexif()
