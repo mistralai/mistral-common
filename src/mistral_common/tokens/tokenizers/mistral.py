@@ -150,7 +150,7 @@ class MistralTokenizer(
             request_normalizer: Normalizer converting ChatCompletionRequests
                 into InstructRequests before validation and tokenization.
         """
-        self._chat_completion_request_validator = validator
+        self._instruct_request_validator = validator
         self._instruct_request_normalizer = request_normalizer
         self.instruct_tokenizer: InstructTokenizer[InstructRequest, FIMRequest, TokenizedType] = instruct_tokenizer
 
@@ -162,7 +162,7 @@ class MistralTokenizer(
             The [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
             used by this tokenizer's validator.
         """
-        return self._chat_completion_request_validator.mode
+        return self._instruct_request_validator.mode
 
     @property
     def version(self) -> TokenizerVersion:
@@ -423,7 +423,7 @@ class MistralTokenizer(
             raise InvalidRequestException("Model name parameter is required for serving mode")
 
         normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
-        instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)
+        instruct_request = self._instruct_request_validator.validate_request(normalized_request)
 
         return self.instruct_tokenizer.encode_instruct(
             instruct_request,
@@ -438,7 +438,14 @@ class MistralTokenizer(
 
         Returns:
             The tokenized transcription request.
+
+        Raises:
+            InvalidRequestException: If request parameters are incompatible with
+                the tokenizer's transcription configuration.
+            UnsupportedTokenizerFeatureException: If the tokenizer does not
+                support transcription or lacks required audio special tokens.
         """
+        request = self._instruct_request_validator.validate_transcription_request(request)
         return self.instruct_tokenizer.encode_transcription(request)
 
     def encode_speech_request(self, request: SpeechRequest) -> TokenizedType:
@@ -449,7 +456,14 @@ class MistralTokenizer(
 
         Returns:
             The tokenized speech request.
+
+        Raises:
+            InvalidRequestException: If request parameters are invalid (e.g.
+                neither `ref_audio` nor `voice` is provided, or `voice` is unknown).
+            UnsupportedTokenizerFeatureException: If the tokenizer does not
+                support speech synthesis or lacks required audio special tokens.
         """
+        request = self._instruct_request_validator.validate_speech_request(request)
         return self.instruct_tokenizer.encode_speech_request(request)
 
     def encode_fim(self, request: FIMRequest) -> TokenizedType:
@@ -466,9 +480,9 @@ class MistralTokenizer(
 
         Raises:
             InvalidRequestException: If FIM validation fails (e.g. missing
-                `[PREFIX]` or `[SUFFIX]` special tokens on v3+).
+                `[PREFIX]` or `[SUFFIX]` special tokens).
         """
-        request = self._chat_completion_request_validator.validate_fim_request(request)
+        request = self._instruct_request_validator.validate_fim_request(request)
         return self.instruct_tokenizer.encode_fim(request)
 
     def decode(self, tokens: list[int], special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE) -> str:

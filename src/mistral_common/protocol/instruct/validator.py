@@ -14,6 +14,7 @@ from mistral_common.exceptions import (
     InvalidToolSchemaException,
     InvalidUserMessageException,
     MistralCommonException,
+    UnsupportedTokenizerFeatureException,
 )
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import (
@@ -44,7 +45,9 @@ from mistral_common.protocol.instruct.tool_calls import (
     Tool,
     ToolCall,
 )
-from mistral_common.tokens.tokenizers.audio import AudioConfig
+from mistral_common.protocol.speech.request import SpeechRequest
+from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
+from mistral_common.tokens.tokenizers.audio import AudioConfig, TranscriptionFormat
 from mistral_common.tokens.tokenizers.base import InstructRequestType, SpecialTokens, TokenizerVersion
 from mistral_common.tokens.tokenizers.image import ImageConfig
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
@@ -257,7 +260,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         return request
 
     def validate_fim_request(self, request: FIMRequest) -> FIMRequest:
-        r"""Validate a FIM request.
+        r"""Validate a FIM request against the tokenizer's special tokens.
 
         Args:
             request: The FIM request to validate.
@@ -266,11 +269,60 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             The same FIM request after validation.
 
         Raises:
-            InvalidRequestException: If `request` is not a `FIMRequest`.
+            InvalidRequestException: If `request` is not a `FIMRequest`, or if
+                `special_tokens` does not contain both `[PREFIX]` and `[SUFFIX]`.
         """
         if not isinstance(request, FIMRequest):
             raise InvalidRequestException(f"validate_fim_request expects a FIMRequest, got {type(request).__name__}.")
+        if not self._supports_fim:
+            missing = sorted(token.value for token in _FIM_SPECIAL_TOKENS - self._special_tokens)
+            raise InvalidRequestException(
+                f"FIM is not supported by this tokenizer: missing special token"
+                f"{'s' if len(missing) > 1 else ''} {', '.join(missing)}."
+            )
         return request
+
+    def validate_transcription_request(self, request: TranscriptionRequest) -> TranscriptionRequest:
+        r"""Validate a transcription request.
+
+        Transcription is only supported on tokenizer versions >= v7.
+
+        Args:
+            request: The transcription request to validate.
+
+        Returns:
+            The validated transcription request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `TranscriptionRequest`.
+            UnsupportedTokenizerFeatureException: Always on tokenizer versions < v7.
+        """
+        if not isinstance(request, TranscriptionRequest):
+            raise InvalidRequestException(
+                f"validate_transcription_request expects a TranscriptionRequest, got {type(request).__name__}."
+            )
+        raise UnsupportedTokenizerFeatureException("Transcription is not supported by this tokenizer version.")
+
+    def validate_speech_request(self, request: SpeechRequest) -> SpeechRequest:
+        r"""Validate a speech synthesis request.
+
+        Speech synthesis is only supported on tokenizer versions >= v7.
+
+        Args:
+            request: The speech request to validate.
+
+        Returns:
+            The validated speech request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `SpeechRequest`.
+            UnsupportedTokenizerFeatureException: Always on tokenizer versions < v7.
+        """
+        if not isinstance(request, SpeechRequest):
+            raise InvalidRequestException(
+                f"validate_speech_request expects a SpeechRequest, got {type(request).__name__}."
+            )
+        raise UnsupportedTokenizerFeatureException("Speech request is not supported by this tokenizer version.")
 
     def _validate_content_chunks(
         self,
@@ -653,28 +705,6 @@ class MistralRequestValidatorV3(MistralRequestValidator):
             role=Roles.user,
         )
 
-    def validate_fim_request(self, request: FIMRequest) -> FIMRequest:
-        r"""Validate a FIM request against the tokenizer's special tokens.
-
-        Args:
-            request: The FIM request to validate.
-
-        Returns:
-            The same FIM request after validation.
-
-        Raises:
-            InvalidRequestException: If `request` is not a `FIMRequest`, or if
-                `special_tokens` does not contain both `[PREFIX]` and `[SUFFIX]`.
-        """
-        super().validate_fim_request(request)
-        if not self._supports_fim:
-            missing = sorted(token.value for token in _FIM_SPECIAL_TOKENS - self._special_tokens)
-            raise InvalidRequestException(
-                f"FIM is not supported by this tokenizer: missing special token"
-                f"{'s' if len(missing) > 1 else ''} {', '.join(missing)}."
-            )
-        return request
-
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
         r"""Check that a tool message's call ID is defined.
 
@@ -792,6 +822,119 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
     def _validate_message_list_structure(self, messages: list[UATS]) -> None:
         super()._validate_message_list_structure(messages=messages)
         self._validate_system_prompt_and_audio(messages)
+
+    def validate_transcription_request(self, request: TranscriptionRequest) -> TranscriptionRequest:
+        r"""Validate a transcription request against the tokenizer's audio config and special tokens.
+
+        Args:
+            request: The transcription request to validate.
+
+        Returns:
+            The validated transcription request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `TranscriptionRequest`,
+                `transcription_format` is invalid, or `streaming` / `audio`
+                parameters are incompatible with `transcription_format`.
+            UnsupportedTokenizerFeatureException: If `audio_config` is `None` or
+                required transcription special tokens are absent.
+        """
+        if not isinstance(request, TranscriptionRequest):
+            raise InvalidRequestException(
+                f"validate_transcription_request expects a TranscriptionRequest, got {type(request).__name__}."
+            )
+        if self._audio_config is None:
+            raise UnsupportedTokenizerFeatureException(
+                "This tokenizer does not provide an audio encoder for transcription."
+            )
+        transcription_format = self._audio_config.transcription_format
+        if transcription_format == TranscriptionFormat.INSTRUCT:
+            if request.streaming != StreamingMode.DISABLED:
+                raise InvalidRequestException(
+                    f"Instruct transcription requires streaming mode DISABLED, got {request.streaming.upper()}."
+                )
+            if SpecialTokens.transcribe not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "This tokenizer does not provide the TRANSCRIBE marker required for transcription."
+                )
+            if SpecialTokens.begin_audio not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the begin_audio marker required for transcription."
+                )
+            if SpecialTokens.audio not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the audio marker required for transcription."
+                )
+        elif transcription_format == TranscriptionFormat.STREAMING:
+            if request.streaming not in {StreamingMode.OFFLINE, StreamingMode.ONLINE}:
+                raise InvalidRequestException(
+                    f"Streaming transcription requires mode OFFLINE or ONLINE, got {request.streaming.upper()}."
+                )
+            if SpecialTokens.streaming_pad not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the streaming_pad marker required for transcription."
+                )
+            if request.streaming == StreamingMode.ONLINE and request.audio:
+                raise InvalidRequestException(
+                    "Online streaming transcription requests must not contain audio: pass empty audio, "
+                    "the audio is streamed separately."
+                )
+        else:
+            raise InvalidRequestException(
+                f"Transcription format should be one of 'instruct', 'streaming', got {transcription_format=}."
+            )
+        return request
+
+    def validate_speech_request(self, request: SpeechRequest) -> SpeechRequest:
+        r"""Validate a speech synthesis request against the tokenizer's audio config and special tokens.
+
+        Args:
+            request: The speech request to validate.
+
+        Returns:
+            The validated speech request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `SpeechRequest`,
+                neither `ref_audio` nor `voice` is provided, or `voice` is unknown.
+            UnsupportedTokenizerFeatureException: If `audio_config` is `None`,
+                preset voices are unconfigured when `voice` is requested without
+                `ref_audio`, or required speech special tokens are absent.
+        """
+        if not isinstance(request, SpeechRequest):
+            raise InvalidRequestException(
+                f"validate_speech_request expects a SpeechRequest, got {type(request).__name__}."
+            )
+        if self._audio_config is None:
+            raise UnsupportedTokenizerFeatureException("This tokenizer does not provide an audio encoder for speech.")
+        if request.ref_audio is None and request.voice is None:
+            raise InvalidRequestException("Either audio or voice must be defined to encode speech.")
+        if request.ref_audio is None:
+            if self._audio_config.voice_num_audio_tokens is None:
+                raise UnsupportedTokenizerFeatureException(
+                    "Preset voices are not configured for this audio configuration."
+                )
+            if request.voice not in self._audio_config.voice_num_audio_tokens:
+                raise InvalidRequestException(
+                    f"Unknown voice, expected one of {list(self._audio_config.voice_num_audio_tokens)}."
+                )
+        if SpecialTokens.begin_audio not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the begin_audio marker required for speech."
+            )
+        if SpecialTokens.audio not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the audio marker required for speech."
+            )
+        if SpecialTokens.text_to_audio not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "This tokenizer does not provide the text_to_audio marker required for speech."
+            )
+        if SpecialTokens.audio_to_text not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "This tokenizer does not provide the audio_to_text marker required for speech."
+            )
+        return request
 
 
 class MistralRequestValidatorV13(MistralRequestValidatorV5):

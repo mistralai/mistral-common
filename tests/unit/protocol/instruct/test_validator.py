@@ -27,6 +27,7 @@ from mistral_common.exceptions import (
     InvalidToolMessageException,
     InvalidToolSchemaException,
     InvalidUserMessageException,
+    UnsupportedTokenizerFeatureException,
 )
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import (
@@ -60,7 +61,9 @@ from mistral_common.protocol.instruct.validator import (
     ValidationMode,
     get_validator,
 )
-from mistral_common.tokens.tokenizers.audio import AudioConfig, AudioSpectrogramConfig
+from mistral_common.protocol.speech.request import SpeechRequest
+from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
+from mistral_common.tokens.tokenizers.audio import AudioConfig, AudioSpectrogramConfig, TranscriptionFormat
 from mistral_common.tokens.tokenizers.base import (
     MediaEncodingPolicy,
     SpecialTokenPolicy,
@@ -173,11 +176,29 @@ def _dummy_image_config() -> ImageConfig:
     return ImageConfig(image_patch_size=14, max_image_size=1024)
 
 
-def _dummy_audio_config() -> AudioConfig:
+def _dummy_audio_config(
+    *,
+    transcription_format: TranscriptionFormat = TranscriptionFormat.INSTRUCT,
+    voice_num_audio_tokens: dict[str, int] | None = None,
+) -> AudioConfig:
+    if transcription_format == TranscriptionFormat.STREAMING:
+        return AudioConfig(
+            sampling_rate=16_000,
+            frame_rate=12.5,
+            encoding_config=AudioSpectrogramConfig(num_mel_bins=128, hop_length=160, window_size=400),
+            transcription_format=TranscriptionFormat.STREAMING,
+            transcription_delay_ms=480.0,
+            streaming_look_ahead_ms=2.5,
+            streaming_look_back_ms=52.5,
+            streaming_n_left_pad_tokens=16,
+            voice_num_audio_tokens=voice_num_audio_tokens,
+        )
     return AudioConfig(
         sampling_rate=16_000,
         frame_rate=12.5,
         encoding_config=AudioSpectrogramConfig(num_mel_bins=128, hop_length=160, window_size=400),
+        transcription_format=transcription_format,
+        voice_num_audio_tokens=voice_num_audio_tokens,
     )
 
 
@@ -1866,7 +1887,7 @@ class TestTokenizerCapabilityValidation:
                 special_tokens=missing_tokens,
             ).validate_messages(messages)
 
-    @pytest.mark.parametrize("version", _V3_AND_LATER_VERSIONS, ids=lambda v: v.value)
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
     @pytest.mark.parametrize("mode", list(ValidationMode))
     @pytest.mark.parametrize(
         "missing_tokens",
@@ -1877,7 +1898,7 @@ class TestTokenizerCapabilityValidation:
         ],
         ids=["none", "missing-suffix", "missing-prefix"],
     )
-    def test_validate_fim_request_requires_prefix_and_suffix_on_v3_plus(
+    def test_validate_fim_request_requires_prefix_and_suffix(
         self, version: TokenizerVersion, mode: ValidationMode, missing_tokens: frozenset[SpecialTokens]
     ) -> None:
         fim_request = FIMRequest(prompt="def f(", suffix="return 1")
@@ -1906,6 +1927,256 @@ class TestTokenizerCapabilityValidation:
         validator = _make_validator(TokenizerVersion.v3, ValidationMode.serving)
         with pytest.raises(InvalidRequestException, match=r"validate_fim_request expects a FIMRequest"):
             validator.validate_fim_request("not-a-fim-request")  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("version", _PRE_V7_VERSIONS, ids=lambda v: v.value)
+    def test_validate_transcription_request_rejects_pre_v7(self, version: TokenizerVersion) -> None:
+        validator = _make_validator(version, ValidationMode.serving)
+        request = TranscriptionRequest(audio=b"audio", language=None, target_streaming_delay_ms=None)
+        with pytest.raises(UnsupportedTokenizerFeatureException, match=r"Transcription is not supported"):
+            validator.validate_transcription_request(request)
+
+    def test_validate_transcription_request_rejects_non_transcription_request(self) -> None:
+        validator = _make_validator(TokenizerVersion.v7, ValidationMode.serving)
+        with pytest.raises(InvalidRequestException, match=r"validate_transcription_request expects"):
+            validator.validate_transcription_request("not-a-request")  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("audio_config", "special_tokens", "request_obj", "expected_error", "match"),
+        [
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.INSTRUCT),
+                frozenset({SpecialTokens.transcribe, SpecialTokens.begin_audio, SpecialTokens.audio}),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.DISABLED, language=None),
+                None,
+                None,
+                id="instruct-valid",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.STREAMING),
+                frozenset({SpecialTokens.streaming_pad}),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.OFFLINE, language=None),
+                None,
+                None,
+                id="streaming-offline-valid",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.STREAMING),
+                frozenset({SpecialTokens.streaming_pad}),
+                TranscriptionRequest(audio="", streaming=StreamingMode.ONLINE, language=None),
+                None,
+                None,
+                id="streaming-online-valid",
+            ),
+            pytest.param(
+                None,
+                frozenset(SpecialTokens),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.DISABLED, language=None),
+                UnsupportedTokenizerFeatureException,
+                r"does not provide an audio encoder for transcription",
+                id="no-audio-config",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.INSTRUCT),
+                frozenset(SpecialTokens),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.OFFLINE, language=None),
+                InvalidRequestException,
+                r"Instruct transcription requires streaming mode DISABLED, got OFFLINE\.",
+                id="instruct-rejects-offline",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.INSTRUCT),
+                frozenset({SpecialTokens.begin_audio, SpecialTokens.audio}),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.DISABLED, language=None),
+                UnsupportedTokenizerFeatureException,
+                r"the TRANSCRIBE marker required for transcription",
+                id="instruct-missing-transcribe",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.INSTRUCT),
+                frozenset({SpecialTokens.transcribe, SpecialTokens.audio}),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.DISABLED, language=None),
+                UnsupportedTokenizerFeatureException,
+                r"the begin_audio marker required for transcription",
+                id="instruct-missing-begin-audio",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.INSTRUCT),
+                frozenset({SpecialTokens.transcribe, SpecialTokens.begin_audio}),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.DISABLED, language=None),
+                UnsupportedTokenizerFeatureException,
+                r"the audio marker required for transcription",
+                id="instruct-missing-audio",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.STREAMING),
+                frozenset({SpecialTokens.streaming_pad}),
+                TranscriptionRequest(audio=b"audio", streaming=StreamingMode.DISABLED, language=None),
+                InvalidRequestException,
+                r"Streaming transcription requires mode OFFLINE or ONLINE, got DISABLED\.",
+                id="streaming-rejects-disabled",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.STREAMING),
+                frozenset(),
+                TranscriptionRequest(audio="", streaming=StreamingMode.ONLINE, language=None),
+                UnsupportedTokenizerFeatureException,
+                r"the streaming_pad marker required for transcription",
+                id="streaming-missing-pad",
+            ),
+            pytest.param(
+                _dummy_audio_config(transcription_format=TranscriptionFormat.STREAMING),
+                frozenset({SpecialTokens.streaming_pad}),
+                TranscriptionRequest(audio="YWJj", streaming=StreamingMode.ONLINE, language=None),
+                InvalidRequestException,
+                r"Online streaming transcription requests must not contain audio",
+                id="streaming-online-non-empty-audio",
+            ),
+        ],
+    )
+    def test_validate_transcription_request_capabilities(
+        self,
+        audio_config: AudioConfig | None,
+        special_tokens: frozenset[SpecialTokens],
+        request_obj: TranscriptionRequest,
+        expected_error: type[Exception] | None,
+        match: str | None,
+    ) -> None:
+        validator = get_validator(
+            TokenizerVersion.v7,
+            ValidationMode.serving,
+            image_config=None,
+            audio_config=audio_config,
+            special_tokens=special_tokens,
+        )
+        if expected_error is None:
+            assert validator.validate_transcription_request(request_obj) is request_obj
+        else:
+            with pytest.raises(expected_error, match=match):
+                validator.validate_transcription_request(request_obj)
+
+    @pytest.mark.parametrize("version", _PRE_V7_VERSIONS, ids=lambda v: v.value)
+    def test_validate_speech_request_rejects_pre_v7(self, version: TokenizerVersion) -> None:
+        validator = _make_validator(version, ValidationMode.serving)
+        request = SpeechRequest(input="hello", voice="preset")
+        with pytest.raises(UnsupportedTokenizerFeatureException, match=r"Speech request is not supported"):
+            validator.validate_speech_request(request)
+
+    def test_validate_speech_request_rejects_non_speech_request(self) -> None:
+        validator = _make_validator(TokenizerVersion.v7, ValidationMode.serving)
+        with pytest.raises(InvalidRequestException, match=r"validate_speech_request expects"):
+            validator.validate_speech_request("not-a-request")  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("audio_config", "special_tokens", "request_obj", "expected_error", "match"),
+        [
+            pytest.param(
+                _dummy_audio_config(voice_num_audio_tokens={"preset": 16}),
+                frozenset(
+                    {
+                        SpecialTokens.begin_audio,
+                        SpecialTokens.audio,
+                        SpecialTokens.text_to_audio,
+                        SpecialTokens.audio_to_text,
+                    }
+                ),
+                SpeechRequest(input="hello", voice="preset"),
+                None,
+                None,
+                id="preset-voice-valid",
+            ),
+            pytest.param(
+                _dummy_audio_config(),
+                frozenset(
+                    {
+                        SpecialTokens.begin_audio,
+                        SpecialTokens.audio,
+                        SpecialTokens.text_to_audio,
+                        SpecialTokens.audio_to_text,
+                    }
+                ),
+                SpeechRequest(input="hello", ref_audio="YWJj", voice="ignored-unknown"),
+                None,
+                None,
+                id="ref-audio-takes-precedence-over-voice",
+            ),
+            pytest.param(
+                None,
+                frozenset(SpecialTokens),
+                SpeechRequest(input="hello", voice="preset"),
+                UnsupportedTokenizerFeatureException,
+                r"does not provide an audio encoder for speech",
+                id="no-audio-config",
+            ),
+            pytest.param(
+                _dummy_audio_config(),
+                frozenset(SpecialTokens),
+                SpeechRequest(input="hello", voice="preset"),
+                UnsupportedTokenizerFeatureException,
+                r"(?i)preset voices.*not configured",
+                id="missing-voice-map",
+            ),
+            pytest.param(
+                _dummy_audio_config(voice_num_audio_tokens={"preset": 16}),
+                frozenset(SpecialTokens),
+                SpeechRequest(input="hello", voice="unknown"),
+                InvalidRequestException,
+                r"Unknown voice, expected one of \['preset'\]\.",
+                id="unknown-voice",
+            ),
+            pytest.param(
+                _dummy_audio_config(voice_num_audio_tokens={"preset": 16}),
+                frozenset({SpecialTokens.audio, SpecialTokens.text_to_audio, SpecialTokens.audio_to_text}),
+                SpeechRequest(input="hello", voice="preset"),
+                UnsupportedTokenizerFeatureException,
+                r"the begin_audio marker required for speech",
+                id="missing-begin-audio",
+            ),
+            pytest.param(
+                _dummy_audio_config(voice_num_audio_tokens={"preset": 16}),
+                frozenset({SpecialTokens.begin_audio, SpecialTokens.text_to_audio, SpecialTokens.audio_to_text}),
+                SpeechRequest(input="hello", voice="preset"),
+                UnsupportedTokenizerFeatureException,
+                r"the audio marker required for speech",
+                id="missing-audio",
+            ),
+            pytest.param(
+                _dummy_audio_config(voice_num_audio_tokens={"preset": 16}),
+                frozenset({SpecialTokens.begin_audio, SpecialTokens.audio, SpecialTokens.audio_to_text}),
+                SpeechRequest(input="hello", voice="preset"),
+                UnsupportedTokenizerFeatureException,
+                r"the text_to_audio marker required for speech",
+                id="missing-text-to-audio",
+            ),
+            pytest.param(
+                _dummy_audio_config(voice_num_audio_tokens={"preset": 16}),
+                frozenset({SpecialTokens.begin_audio, SpecialTokens.audio, SpecialTokens.text_to_audio}),
+                SpeechRequest(input="hello", voice="preset"),
+                UnsupportedTokenizerFeatureException,
+                r"the audio_to_text marker required for speech",
+                id="missing-audio-to-text",
+            ),
+        ],
+    )
+    def test_validate_speech_request_capabilities(
+        self,
+        audio_config: AudioConfig | None,
+        special_tokens: frozenset[SpecialTokens],
+        request_obj: SpeechRequest,
+        expected_error: type[Exception] | None,
+        match: str | None,
+    ) -> None:
+        validator = get_validator(
+            TokenizerVersion.v7,
+            ValidationMode.serving,
+            image_config=None,
+            audio_config=audio_config,
+            special_tokens=special_tokens,
+        )
+        if expected_error is None:
+            assert validator.validate_speech_request(request_obj) is request_obj
+        else:
+            with pytest.raises(expected_error, match=match):
+                validator.validate_speech_request(request_obj)
 
     @pytest.mark.parametrize("missing_kwarg", ["image_config", "audio_config", "special_tokens"])
     def test_capability_kwargs_are_required(self, missing_kwarg: str) -> None:

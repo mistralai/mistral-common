@@ -17,7 +17,6 @@ from mistral_common.exceptions import (
     InvalidAssistantMessageException,
     InvalidRequestException,
     TokenizerException,
-    UnsupportedTokenizerFeatureException,
 )
 from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import (
@@ -40,6 +39,8 @@ from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from mistral_common.protocol.instruct.validator import MistralRequestValidatorV3, ValidationMode, get_validator
+from mistral_common.protocol.speech.request import SpeechRequest
+from mistral_common.protocol.transcription.request import TranscriptionRequest
 from mistral_common.tokens.tokenizers.base import (
     InstructRequest,
     MediaEncodingPolicy,
@@ -166,7 +167,7 @@ def test_round_trip_keeps_custom_validator_and_normalizer(
 
     restored = round_trip(tokenizer)
 
-    assert type(restored._chat_completion_request_validator) is _CustomValidator
+    assert type(restored._instruct_request_validator) is _CustomValidator
     assert type(restored._instruct_request_normalizer) is _CustomNormalizer
     assert restored.mode == ValidationMode.serving
     assert (
@@ -237,9 +238,8 @@ _V3_TEKKEN_WITH_SUFFIX_TEXT = "<s>[SUFFIX]return a + b[PREFIX]def f("
 _V3_SPM_WITHOUT_SUFFIX_TEXT = "<s>[SUFFIX][PREFIX]▁def▁f("
 
 _DECODE_SPECIAL_TOKENS_MESSAGE = r"^Decoding `tokens` that contain special tokens"
-_FIM_NOT_AVAILABLE_MESSAGE = r"^FIM not available for v1$"
 _FIM_MISSING_MARKERS_MESSAGE = (
-    r"^Tokenizer v2 does not provide the \[PREFIX\] and \[SUFFIX\] special tokens required for FIM\.$"
+    r"^FIM is not supported by this tokenizer: missing special tokens \[PREFIX\], \[SUFFIX\]\.$"
 )
 _UNRECOGNIZED_FILE_MESSAGE = r"^Unrecognized tokenizer file: .+[/\\]tokenizer\.json$"
 _MULTIMODAL_SPM_MESSAGE = r"^Multimodal tokenizer is currently only supported for tekken$"
@@ -290,7 +290,7 @@ def _worker_decode_function(
 ) -> str:
     r"""Decode in a worker process, checking the pickled validation mode."""
     tokenizer_instance, token_ids, validation_mode = tokenizer_instance_and_token_ids_and_validation_mode
-    assert tokenizer_instance._chat_completion_request_validator._mode == validation_mode
+    assert tokenizer_instance._instruct_request_validator._mode == validation_mode
     return tokenizer_instance.decode(tokens=token_ids)
 
 
@@ -469,7 +469,7 @@ def test_mode(mode: ValidationMode) -> None:
     tokenizer = MistralTokenizer.from_file(
         tokenizer_filename=str(MistralTokenizer._data_path() / "tokenizer.model.v1"), mode=mode
     )
-    assert tokenizer.mode == tokenizer._chat_completion_request_validator.mode == mode
+    assert tokenizer.mode == tokenizer._instruct_request_validator.mode == mode
 
 
 @pytest.mark.parametrize(
@@ -751,18 +751,18 @@ def test_encode_fim(
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
 
-def test_encode_fim_rejected(request: pytest.FixtureRequest) -> None:
-    r"""Reject a v1 FIM request at the public façade."""
-    tokenizer: MistralTokenizer = request.getfixturevalue(argname="v1_tokenizer")
-    fim_request = _build_with_suffix_request()
-    with pytest.raises(expected_exception=TokenizerException, match=_FIM_NOT_AVAILABLE_MESSAGE):
-        tokenizer.encode_fim(request=fim_request)
-
-
-def test_encode_fim_v2_missing_markers_rejected(v2_tokenizer: MistralTokenizer) -> None:
-    r"""Reject a v2 FIM request instead of silently emitting <unk> for the markers."""
-    with pytest.raises(expected_exception=UnsupportedTokenizerFeatureException, match=_FIM_MISSING_MARKERS_MESSAGE):
-        v2_tokenizer.encode_fim(request=_build_with_suffix_request())
+@pytest.mark.parametrize(
+    argnames="tokenizer_fixture",
+    argvalues=[
+        pytest.param("v1_tokenizer", id="v1"),
+        pytest.param("v2_tokenizer", id="v2"),
+    ],
+)
+def test_encode_fim_missing_markers_rejected(request: pytest.FixtureRequest, tokenizer_fixture: str) -> None:
+    r"""Reject FIM requests at the public façade when the tokenizer lacks `[PREFIX]`/`[SUFFIX]`."""
+    tokenizer: MistralTokenizer = request.getfixturevalue(argname=tokenizer_fixture)
+    with pytest.raises(expected_exception=InvalidRequestException, match=_FIM_MISSING_MARKERS_MESSAGE):
+        tokenizer.encode_fim(request=_build_with_suffix_request())
 
 
 def test_encode_chat_completion_rejects_invalid_media_encoding_policy() -> None:
@@ -890,3 +890,39 @@ def test_encode_fim_v3_missing_special_tokens_raises_invalid_request() -> None:
     with pytest.raises(InvalidRequestException, match=r"FIM is not supported by this tokenizer"):
         tokenizer.encode_fim(request=_build_with_suffix_request())
     encoder.encode_fim.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("method_name", "validator_method", "request_obj"),
+    [
+        pytest.param(
+            "encode_transcription",
+            "validate_transcription_request",
+            TranscriptionRequest(audio=b"audio", language=None),
+            id="transcription",
+        ),
+        pytest.param(
+            "encode_speech_request",
+            "validate_speech_request",
+            SpeechRequest(input="hello", voice="preset"),
+            id="speech",
+        ),
+    ],
+)
+def test_encode_audio_requests_validate_before_encoding(
+    method_name: str,
+    validator_method: str,
+    request_obj: TranscriptionRequest | SpeechRequest,
+) -> None:
+    r"""Forward audio requests through the validator before calling the encoder."""
+    validator, normalizer, encoder = _build_mocks()
+    getattr(validator, validator_method).return_value = request_obj
+    tokenizer: MistralTokenizer = MistralTokenizer(
+        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
+    )
+
+    result = getattr(tokenizer, method_name)(request_obj)
+
+    getattr(validator, validator_method).assert_called_once_with(request_obj)
+    getattr(encoder, method_name).assert_called_once_with(request_obj)
+    assert result is getattr(encoder, method_name).return_value
