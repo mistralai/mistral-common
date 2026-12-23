@@ -121,10 +121,19 @@ def test_chunk_direct_construction_rejects_extra_fields(constructor: Callable[[]
             AudioChunk(input_audio="audio-data"),
             id="input-audio-data-and-extra-field",
         ),
+        pytest.param(
+            {
+                "type": "image_url",
+                "image_url": {"url": "https://example.com/image.png", "detail": "low", "format": "image/png"},
+                "extra": True,
+            },
+            ImageURLChunk(image_url=ImageURL(url="https://example.com/image.png", detail="low")),
+            id="image-url-extra-fields",
+        ),
     ],
 )
 def test_from_openai_drops_unknown_fields_and_converts_known_data(
-    openai_chunk: dict[str, Any], expected: TextChunk | ThinkChunk | AudioURLChunk | AudioChunk
+    openai_chunk: dict[str, Any], expected: TextChunk | ThinkChunk | AudioURLChunk | AudioChunk | ImageURLChunk
 ) -> None:
     chunk_type = expected.__class__
 
