@@ -2,6 +2,7 @@ import json
 from typing import Generic, Sequence, assert_never
 
 from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
     InvalidRequestException,
     InvalidSystemPromptException,
     InvalidToolMessageException,
@@ -327,12 +328,16 @@ class InstructRequestNormalizer(
         for message in messages:
             assert isinstance(message, self._assistant_message_class), "Expected assistant message"
 
+            # The validator only sees the merged message, so it cannot tell which part had the prefix.
+            if prefix:
+                raise InvalidAssistantMessageException("Assistant message with prefix True must be last message")
+
             if message.tool_calls:
                 for tool_call in message.tool_calls:
                     normalized_tool_call = self._normalize_tool_call(tool_call)
                     tool_calls.append(normalized_tool_call)
 
-            prefix |= message.prefix
+            prefix = message.prefix
 
             if isinstance(message, FinetuningAssistantMessage):
                 is_finetuning = True

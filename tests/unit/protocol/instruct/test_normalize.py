@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
     InvalidRequestException,
     InvalidSystemPromptException,
     InvalidToolMessageException,
@@ -1804,6 +1805,38 @@ class TestCrossVersionNormalization:
             settings=_expected_settings(version),
         )
         assert _normalizer_for(version).from_chat_completion_request(request) == expected
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_assistant_prefix_preserved_on_merged_messages(self, version: TokenizerVersion) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="a"),
+                AssistantMessage(content="b"),
+                AssistantMessage(content="c", prefix=True),
+            ]
+        )
+        expected = InstructRequest[ChatMessage, Tool](
+            messages=[UserMessage(content="a"), AssistantMessage(content="b\n\nc", prefix=True)],
+            settings=_expected_settings(version),
+        )
+        assert _normalizer_for(version).from_chat_completion_request(request) == expected
+
+    @pytest.mark.parametrize("last_prefix", [False, True])
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_assistant_prefix_rejected_before_another_assistant_message(
+        self, version: TokenizerVersion, last_prefix: bool
+    ) -> None:
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="a"),
+                AssistantMessage(content="b", prefix=True),
+                AssistantMessage(content="c", prefix=last_prefix),
+            ]
+        )
+        with pytest.raises(
+            InvalidAssistantMessageException, match="^Assistant message with prefix True must be last message$"
+        ):
+            _normalizer_for(version).from_chat_completion_request(request)
 
     @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
     def test_available_tools_preserved(self, version: TokenizerVersion) -> None:
