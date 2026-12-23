@@ -191,7 +191,7 @@ class Audio:
         """
         assert_soundfile_installed()
 
-        if isinstance(file, str) and file.startswith("file://"):
+        if isinstance(file, str) and file[:7].lower() == "file://":
             parsed = urlparse(file)
             if parsed.netloc not in ("", "localhost"):
                 raise ValueError("Unsupported file URI host: only local files are supported.")
