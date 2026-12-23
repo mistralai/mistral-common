@@ -39,11 +39,12 @@ from mistral_common.protocol.instruct.messages import (
 from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
-from mistral_common.protocol.instruct.validator import MistralRequestValidatorV3, ValidationMode
+from mistral_common.protocol.instruct.validator import MistralRequestValidatorV3, ValidationMode, get_validator
 from mistral_common.tokens.tokenizers.base import (
     InstructRequest,
     MediaEncodingPolicy,
     SpecialTokenPolicy,
+    SpecialTokens,
     Tokenized,
     TokenizerVersion,
 )
@@ -152,7 +153,12 @@ def test_round_trip_keeps_custom_validator_and_normalizer(
     loaded = MistralTokenizer.from_file(MistralTokenizer._data_path() / "mistral_instruct_tokenizer_240323.model.v3")
     tokenizer = MistralTokenizer(
         loaded.instruct_tokenizer,
-        validator=_CustomValidator(mode=ValidationMode.serving),
+        validator=_CustomValidator(
+            mode=ValidationMode.serving,
+            image_config=None,
+            audio_config=None,
+            special_tokens=loaded.instruct_tokenizer.tokenizer.special_tokens,
+        ),
         request_normalizer=_CustomNormalizer(
             UserMessage, AssistantMessage, ToolMessage, SystemMessage, InstructRequest, None
         ),
@@ -542,7 +548,12 @@ def test_encode_chat_completion_serving_requires_model() -> None:
     _, normalizer, encoder = _build_mocks()
     tokenizer: MistralTokenizer = MistralTokenizer(
         instruct_tokenizer=encoder,
-        validator=MistralRequestValidatorV3(mode=ValidationMode.serving),
+        validator=MistralRequestValidatorV3(
+            mode=ValidationMode.serving,
+            image_config=None,
+            audio_config=None,
+            special_tokens=frozenset(),
+        ),
         request_normalizer=normalizer,
     )
     with pytest.raises(expected_exception=InvalidRequestException, match="Model name parameter is required"):
@@ -861,3 +872,21 @@ def test_encode_chat_completion_audio_placeholder_skips_io_and_decoding() -> Non
     text = decode_keep(tokenizer=tokenizer, tokenized=tokenized)
     assert "[BEGIN_AUDIO]" not in text
     assert text == "<s>[INST][AUDIO]a[AUDIO][AUDIO][/INST]c</s>[INST]b[AUDIO][/INST]"
+
+
+def test_encode_fim_v3_missing_special_tokens_raises_invalid_request() -> None:
+    r"""Reject `encode_fim` on a v3+ validator lacking `[PREFIX]`/`[SUFFIX]` with `InvalidRequestException`."""
+    _, normalizer, encoder = _build_mocks()
+    validator = get_validator(
+        TokenizerVersion.v3,
+        ValidationMode.serving,
+        image_config=None,
+        audio_config=None,
+        special_tokens=frozenset({SpecialTokens.bos, SpecialTokens.eos}),
+    )
+    tokenizer: MistralTokenizer = MistralTokenizer(
+        instruct_tokenizer=encoder, validator=validator, request_normalizer=normalizer
+    )
+    with pytest.raises(InvalidRequestException, match=r"FIM is not supported by this tokenizer"):
+        tokenizer.encode_fim(request=_build_with_suffix_request())
+    encoder.encode_fim.assert_not_called()

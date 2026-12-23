@@ -329,7 +329,13 @@ class MistralTokenizer(
             audio_encoder = load_audio_encoder(audio_config, tokenizer)
 
         request_normalizer = get_normalizer(tokenizer.version, tokenizer.model_settings_builder)
-        validator = get_validator(tokenizer.version, mode=mode)
+        validator = get_validator(
+            tokenizer.version,
+            mode=mode,
+            image_config=image_config,
+            audio_config=audio_config,
+            special_tokens=tokenizer.special_tokens,
+        )
 
         if tokenizer.version == TokenizerVersion.v1:
             assert image_encoder is None, "Tokenizer version needs to be >= v3"
@@ -457,7 +463,12 @@ class MistralTokenizer(
 
         Returns:
             The tokenized fill-in-the-middle request.
+
+        Raises:
+            InvalidRequestException: If FIM validation fails (e.g. missing
+                `[PREFIX]` or `[SUFFIX]` special tokens on v3+).
         """
+        request = self._chat_completion_request_validator.validate_fim_request(request)
         return self.instruct_tokenizer.encode_fim(request)
 
     def decode(self, tokens: list[int], special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE) -> str:

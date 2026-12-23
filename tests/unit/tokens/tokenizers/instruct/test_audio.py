@@ -201,7 +201,13 @@ def build_synthetic_v7_audio_tokenizer(profile: SyntheticV7AudioProfile) -> Mist
         instruct_tokenizer = InstructTokenizerV7(tokenizer=tekkenizer, audio_encoder=audio_encoder)
     return MistralTokenizer(
         instruct_tokenizer=instruct_tokenizer,
-        validator=get_validator(version=TokenizerVersion.v7, mode=ValidationMode.test),
+        validator=get_validator(
+            version=TokenizerVersion.v7,
+            mode=ValidationMode.test,
+            image_config=None,
+            audio_config=audio_encoder.audio_config if audio_encoder is not None else None,
+            special_tokens=tekkenizer.special_tokens,
+        ),
         request_normalizer=get_normalizer(version=TokenizerVersion.v7),
     )
 
