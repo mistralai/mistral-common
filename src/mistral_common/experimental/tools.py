@@ -75,7 +75,7 @@ def _decode_tool_call_arguments(args_tokens: list[int], tokenizer: Tokenizer) ->
     if not isinstance(arguments, dict):
         raise InvalidArgsToolCallError("Invalid tool call arguments tokenization. Expected a dict.")
 
-    return json.dumps(arguments)
+    return json.dumps(arguments, ensure_ascii=False)
 
 
 def _decode_tool_calls_v2_up_to_v7(tool_call_tokens: list[int], tokenizer: Tokenizer) -> list[ToolCall]:

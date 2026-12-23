@@ -150,6 +150,9 @@ _TWO_TOOL_CALLS = [
     ToolCall(id="call_1", function=FunctionCall(name="ab", arguments="{}")),
     ToolCall(id="call_2", function=FunctionCall(name="cd", arguments='{"a": "b", "c": "d"}')),
 ]
+_NON_ASCII_TOOL_CALL = [
+    ToolCall(id="call_1", function=FunctionCall(name="ab", arguments='{"city": "São Paulo", "note": "東京 😀"}'))
+]
 
 _VERSIONED_TOKENIZERS = [
     pytest.param(MistralTokenizer.v2(), id="v2"),
@@ -173,7 +176,12 @@ def _encode_tool_calls(tokenizer: MistralTokenizer, tool_calls: list[ToolCall]) 
 
 @pytest.mark.parametrize("tokenizer", _VERSIONED_TOKENIZERS)
 @pytest.mark.parametrize(
-    "tool_calls", [pytest.param(_ONE_TOOL_CALL, id="one-call"), pytest.param(_TWO_TOOL_CALLS, id="two-calls")]
+    "tool_calls",
+    [
+        pytest.param(_ONE_TOOL_CALL, id="one-call"),
+        pytest.param(_TWO_TOOL_CALLS, id="two-calls"),
+        pytest.param(_NON_ASCII_TOOL_CALL, id="non-ascii"),
+    ],
 )
 def test_decode_tool_calls_round_trip(tokenizer: MistralTokenizer, tool_calls: list[ToolCall]) -> None:
     splitted_tool_calls = _encode_tool_calls(tokenizer, tool_calls)
