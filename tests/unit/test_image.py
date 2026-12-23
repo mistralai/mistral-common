@@ -102,6 +102,28 @@ def test_image_from_chunk_data_url_ignores_case_and_decodes_percent_escapes(pref
     assert image.size == (8, 8)
 
 
+@pytest.mark.parametrize("scheme", ["FILE://", "File://"])
+def test_image_from_chunk_file_uri_ignores_scheme_case(tmp_path: Path, scheme: str) -> None:
+    path = tmp_path / "pic.png"
+    _create_test_image((8, 8)).save(path)
+    uri = path.as_uri().replace("file://", scheme, 1)
+
+    image = image_from_chunk(chunk=ImageURLChunk(image_url=uri))
+
+    assert image.size == (8, 8)
+
+
+@pytest.mark.parametrize("url", ["HTTP://example.com/image.png", "HTTPS://example.com/image.png"])
+def test_image_from_chunk_http_uri_ignores_scheme_case(url: str) -> None:
+    mock_response = _mock_png_response()
+
+    with patch("mistral_common.image.requests.get", return_value=mock_response) as mock_get:
+        image = image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    assert image.size == (8, 8)
+    assert mock_get.call_args.args[0] == url
+
+
 def test_image_download_timeout_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(DOWNLOAD_TIMEOUT_ENV_KEY, raising=False)
     assert resolve_env_download_timeout() == 10.0
