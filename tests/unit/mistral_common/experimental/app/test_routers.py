@@ -409,6 +409,43 @@ def test_detokenize_assistant_message_think_chunks(
     assert AssistantMessage.model_validate(response.json()) == expected
 
 
+@pytest.mark.parametrize("bad_id", [-1, 10**9])
+def test_detokenize_assistant_invalid_token_id_returns_400(tekken_app: FastAPI, bad_id: int) -> None:
+    with TestClient(tekken_app, raise_server_exceptions=False) as client:
+        response = client.post("/v1/detokenize/", json=[bad_id])
+
+    assert response.status_code == 400
+    assert "Token ID must be in" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("in_think", [False, True])
+@pytest.mark.parametrize("bad_id", [-1, 10**9])
+def test_detokenize_assistant_v13_invalid_token_id_returns_400(
+    tekken_v13_app: FastAPI, mistral_tokenizer_v13: MistralTokenizer, in_think: bool, bad_id: int
+) -> None:
+    instruct = mistral_tokenizer_v13.instruct_tokenizer
+    assert isinstance(instruct, InstructTokenizerV13)
+    assert instruct.BEGIN_THINK is not None and instruct.END_THINK is not None
+    tokens = [instruct.BEGIN_THINK, bad_id, instruct.END_THINK] if in_think else [bad_id]
+
+    with TestClient(tekken_v13_app, raise_server_exceptions=False) as client:
+        response = client.post("/v1/detokenize/", json=tokens)
+
+    assert response.status_code == 400
+    assert "Token ID must be in" in response.json()["detail"]
+
+
+def test_detokenize_assistant_v13_eos_only_returns_empty_string(
+    tekken_v13_client: TestClient, mistral_tokenizer_v13: MistralTokenizer
+) -> None:
+    eos_id = mistral_tokenizer_v13.instruct_tokenizer.tokenizer.eos_id
+
+    response = tekken_v13_client.post("/v1/detokenize/", json=[eos_id])
+
+    assert response.status_code == 200
+    assert AssistantMessage.model_validate(response.json()) == AssistantMessage(content="", prefix=False)
+
+
 def _generate_request_body(request_shape: str) -> tuple[object, ChatCompletionRequest]:
     r"""Build a fresh (HTTP body, expected converted request) pair for a generate request shape."""
     if request_shape == "raw-dict":
