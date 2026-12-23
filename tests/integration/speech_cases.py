@@ -14,7 +14,7 @@ license. Synthetic preset mappings establish no released voice fidelity.
 
 from dataclasses import dataclass
 
-from mistral_common.exceptions import AudioDecodeException
+from mistral_common.exceptions import AudioDecodeException, UnsupportedTokenizerFeatureException
 from tests.integration.speech_recipes import (
     SPEECH_INVALID_BASE64,
     SPEECH_MULTICHANNEL,
@@ -93,10 +93,10 @@ SPEECH_ERROR_CASES: tuple[PublicSpeechErrorCase, ...] = (
         message_pattern=r"^Could not decode the audio",
     ),
     PublicSpeechErrorCase(
-        case_id="audio-v7-speech-decoding-precedes-marker-test",
+        case_id="audio-v7-speech-marker-precedes-decoding-test",
         recipe=SPEECH_INVALID_BASE64,
         configuration=SYNTHETIC_V7_SPEECH_NO_MARKER_AUDIO_TEST,
-        expected_exception=AudioDecodeException,
-        message_pattern=r"^Could not decode the audio",
+        expected_exception=UnsupportedTokenizerFeatureException,
+        message_pattern=r"the text_to_audio marker required for speech\.$",
     ),
 )
