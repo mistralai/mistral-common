@@ -6,7 +6,6 @@ from functools import partial
 import numpy as np
 import pytest
 
-from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.instruct.chunk import (
     AudioURL,
     AudioURLChunk,
@@ -1074,49 +1073,49 @@ def test_encode_instruct(
         pytest.param(
             "no_think",
             partial(build_none_content_no_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="no-think-shared-none-content-no-calls",
         ),
         pytest.param(
             "no_think",
             partial(build_none_content_empty_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="no-think-shared-none-content-empty-calls",
         ),
         pytest.param(
             "no_think",
             partial(build_empty_content_no_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="no-think-shared-empty-content-no-calls",
         ),
         pytest.param(
             "no_think",
             partial(build_empty_content_empty_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="no-think-shared-empty-content-empty-calls",
         ),
         pytest.param(
             "no_think",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="no-think-shared-empty-assistant",
         ),
         pytest.param(
             "with_think",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="with-think-shared-empty-assistant",
         ),
         pytest.param(
             "audio",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="audio-shared-empty-assistant",
         ),

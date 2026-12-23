@@ -19,6 +19,7 @@ from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURLChunk,
     ContentChunk,
+    ImageChunk,
     ImageURLChunk,
     TextChunk,
     ThinkChunk,
@@ -737,6 +738,27 @@ def _build_system_then_audio_user() -> ChatCompletionRequest[ChatMessage]:
 
 
 SYSTEM_THEN_AUDIO_USER = ChatRecipe(recipe_id="system-then-audio-user", build=_build_system_then_audio_user)
+
+
+def _build_user_image() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a user message carrying an image chunk."""
+    return build_user_content_request(
+        content=[TextChunk(text="Describe this image."), ImageChunk(image=build_red_image())]
+    )
+
+
+USER_IMAGE = ChatRecipe(recipe_id="released-user-image", build=_build_user_image)
+
+
+def _build_user_audio() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a user message carrying an audio chunk."""
+    return build_user_media_request(
+        prompt="Transcribe this audio.",
+        content_chunk=get_dummy_audio_chunk(),
+    )
+
+
+USER_AUDIO = ChatRecipe(recipe_id="released-user-audio", build=_build_user_audio)
 
 
 def _build_mid_conversation_system() -> ChatCompletionRequest[ChatMessage]:

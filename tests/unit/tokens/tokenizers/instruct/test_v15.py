@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from mistral_common.exceptions import InvalidRequestException, TokenizerException
+from mistral_common.exceptions import InvalidRequestException
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk
 from mistral_common.protocol.instruct.messages import ChatMessage
 from mistral_common.protocol.instruct.request import InstructRequest, ModelSettings, ReasoningEffort
@@ -991,56 +991,56 @@ def test_encode_instruct(
         pytest.param(
             "default",
             partial(build_none_content_no_calls_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-none-content-no-calls",
         ),
         pytest.param(
             "default",
             partial(build_none_content_empty_calls_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-none-content-empty-calls",
         ),
         pytest.param(
             "default",
             partial(build_empty_content_no_calls_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-empty-content-no-calls",
         ),
         pytest.param(
             "default",
             partial(build_empty_content_empty_calls_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-empty-content-empty-calls",
         ),
         pytest.param(
             "default",
             partial(build_system_think_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _SYSTEM_THINK_MESSAGE,
             id="default-system-think",
         ),
         pytest.param(
             "default",
             partial(build_system_text_then_think_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _SYSTEM_THINK_MESSAGE,
             id="default-system-text-then-think",
         ),
         pytest.param(
             "default",
             partial(build_empty_assistant_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-empty-assistant",
         ),
         pytest.param(
             "audio",
             partial(build_empty_assistant_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="audio-shared-empty-assistant",
         ),
@@ -1054,7 +1054,7 @@ def test_encode_instruct(
         pytest.param(
             "default",
             partial(build_system_think_chunk_request, settings=_SETTINGS),
-            TokenizerException,
+            AssertionError,
             _SYSTEM_THINK_MESSAGE,
             id="default-shared-system-think-chunk",
         ),

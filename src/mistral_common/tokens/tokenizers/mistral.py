@@ -150,7 +150,7 @@ class MistralTokenizer(
             request_normalizer: Normalizer converting ChatCompletionRequests
                 into InstructRequests before validation and tokenization.
         """
-        self._chat_completion_request_validator = validator
+        self._instruct_request_validator = validator
         self._instruct_request_normalizer = request_normalizer
         self.instruct_tokenizer: InstructTokenizer[InstructRequest, FIMRequest, TokenizedType] = instruct_tokenizer
 
@@ -162,7 +162,7 @@ class MistralTokenizer(
             The [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
             used by this tokenizer's validator.
         """
-        return self._chat_completion_request_validator.mode
+        return self._instruct_request_validator.mode
 
     @property
     def version(self) -> TokenizerVersion:
@@ -303,9 +303,9 @@ class MistralTokenizer(
 
         Raises:
             TokenizerException: If the file is neither a tekken nor a sentencepiece
-                tokenizer, or the tokenizer version is unrecognized.
-            AssertionError: If the file declares image/audio support that its
-                tokenizer version does not support.
+                tokenizer, the tokenizer version is unrecognized, the file declares
+                image/audio support that its tokenizer version does not support, or a
+                sentencepiece file declares version v13.
         """
         tokenizer: SentencePieceTokenizer | Tekkenizer
 
@@ -321,6 +321,15 @@ class MistralTokenizer(
         else:
             raise TokenizerException(f"Unrecognized tokenizer file: {tokenizer_filename}")
 
+        if image_config is not None and tokenizer.version < TokenizerVersion.v3:
+            raise TokenizerException(
+                f"Tokenizer version needs to be >= v3 for images, got {tokenizer.version.value} in {tokenizer_filename}"
+            )
+        if audio_config is not None and tokenizer.version < TokenizerVersion.v7:
+            raise TokenizerException(
+                f"Tokenizer version needs to be >= v7 for audio, got {tokenizer.version.value} in {tokenizer_filename}"
+            )
+
         image_encoder = load_image_encoder(image_config, tokenizer) if image_config is not None else None
 
         audio_encoder = None
@@ -329,26 +338,27 @@ class MistralTokenizer(
             audio_encoder = load_audio_encoder(audio_config, tokenizer)
 
         request_normalizer = get_normalizer(tokenizer.version, tokenizer.model_settings_builder)
-        validator = get_validator(tokenizer.version, mode=mode)
+        validator = get_validator(
+            tokenizer.version,
+            mode=mode,
+            image_config=image_config,
+            audio_config=audio_config,
+            special_tokens=tokenizer.special_tokens,
+        )
 
         if tokenizer.version == TokenizerVersion.v1:
-            assert image_encoder is None, "Tokenizer version needs to be >= v3"
-            assert audio_encoder is None, "Tokenizer version needs to be >= v7"
             return MistralTokenizer(
                 InstructTokenizerV1(tokenizer),
                 validator=validator,
                 request_normalizer=request_normalizer,
             )
         elif tokenizer.version == TokenizerVersion.v2:
-            assert image_encoder is None, "Tokenizer version needs to be >= v3"
-            assert audio_encoder is None, "Tokenizer version needs to be >= v7"
             return MistralTokenizer(
                 InstructTokenizerV2(tokenizer),
                 validator=validator,
                 request_normalizer=request_normalizer,
             )
         elif tokenizer.version == TokenizerVersion.v3:
-            assert audio_encoder is None, "Tokenizer version needs to be >= v7"
             return MistralTokenizer(
                 InstructTokenizerV3(tokenizer, image_encoder=image_encoder),
                 validator=validator,
@@ -417,7 +427,7 @@ class MistralTokenizer(
             raise InvalidRequestException("Model name parameter is required for serving mode")
 
         normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
-        instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)
+        instruct_request = self._instruct_request_validator.validate_request(normalized_request)
 
         return self.instruct_tokenizer.encode_instruct(
             instruct_request,
@@ -432,7 +442,14 @@ class MistralTokenizer(
 
         Returns:
             The tokenized transcription request.
+
+        Raises:
+            InvalidRequestException: If request parameters are incompatible with
+                the tokenizer's transcription configuration.
+            UnsupportedTokenizerFeatureException: If the tokenizer does not
+                support transcription or lacks required audio special tokens.
         """
+        request = self._instruct_request_validator.validate_transcription_request(request)
         return self.instruct_tokenizer.encode_transcription(request)
 
     def encode_speech_request(self, request: SpeechRequest) -> TokenizedType:
@@ -443,7 +460,14 @@ class MistralTokenizer(
 
         Returns:
             The tokenized speech request.
+
+        Raises:
+            InvalidRequestException: If request parameters are invalid (e.g.
+                neither `ref_audio` nor `voice` is provided, or `voice` is unknown).
+            UnsupportedTokenizerFeatureException: If the tokenizer does not
+                support speech synthesis or lacks required audio special tokens.
         """
+        request = self._instruct_request_validator.validate_speech_request(request)
         return self.instruct_tokenizer.encode_speech_request(request)
 
     def encode_fim(self, request: FIMRequest) -> TokenizedType:
@@ -457,7 +481,12 @@ class MistralTokenizer(
 
         Returns:
             The tokenized fill-in-the-middle request.
+
+        Raises:
+            InvalidRequestException: If FIM validation fails (e.g. missing
+                `[PREFIX]` or `[SUFFIX]` special tokens).
         """
+        request = self._instruct_request_validator.validate_fim_request(request)
         return self.instruct_tokenizer.encode_fim(request)
 
     def decode(self, tokens: list[int], special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE) -> str:

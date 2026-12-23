@@ -59,6 +59,16 @@ class PublicTranscriptionErrorCase:
 
 TRANSCRIPTION_SUCCESS_CASES: tuple[PublicTranscriptionSuccessCase, ...] = (
     PublicTranscriptionSuccessCase(
+        case_id="audio-v7-instruct-multichannel-downmix-test",
+        recipe=TRANSCRIPTION_MULTICHANNEL,
+        configuration=SYNTHETIC_V7_INSTRUCT_AUDIO_TEST,
+    ),
+    PublicTranscriptionSuccessCase(
+        case_id="audio-v7-offline-multichannel-downmix-test",
+        recipe=TRANSCRIPTION_OFFLINE_MULTICHANNEL,
+        configuration=SYNTHETIC_V7_STREAMING_AUDIO_TEST,
+    ),
+    PublicTranscriptionSuccessCase(
         case_id="transcription-pinned-v7-audio-instruct-no-language",
         recipe=TRANSCRIPTION_INSTRUCT_NO_LANGUAGE,
         configuration=PINNED_V7_AUDIO_TEST,
@@ -102,13 +112,6 @@ TRANSCRIPTION_ERROR_CASES: tuple[PublicTranscriptionErrorCase, ...] = (
         message_pattern=r"^Could not decode the audio",
     ),
     PublicTranscriptionErrorCase(
-        case_id="audio-v7-instruct-multichannel-rejected-test",
-        recipe=TRANSCRIPTION_MULTICHANNEL,
-        configuration=SYNTHETIC_V7_INSTRUCT_AUDIO_TEST,
-        expected_exception=AudioDecodeException,
-        message_pattern=r"^Could not decode the audio",
-    ),
-    PublicTranscriptionErrorCase(
         case_id="audio-v7-instruct-empty-audio-rejected-test",
         recipe=TRANSCRIPTION_EMPTY_BYTES,
         configuration=SYNTHETIC_V7_INSTRUCT_AUDIO_TEST,
@@ -125,13 +128,6 @@ TRANSCRIPTION_ERROR_CASES: tuple[PublicTranscriptionErrorCase, ...] = (
     PublicTranscriptionErrorCase(
         case_id="audio-v7-offline-non-audio-bytes-rejected-test",
         recipe=TRANSCRIPTION_OFFLINE_NON_AUDIO_BYTES,
-        configuration=SYNTHETIC_V7_STREAMING_AUDIO_TEST,
-        expected_exception=AudioDecodeException,
-        message_pattern=r"^Could not decode the audio",
-    ),
-    PublicTranscriptionErrorCase(
-        case_id="audio-v7-offline-multichannel-rejected-test",
-        recipe=TRANSCRIPTION_OFFLINE_MULTICHANNEL,
         configuration=SYNTHETIC_V7_STREAMING_AUDIO_TEST,
         expected_exception=AudioDecodeException,
         message_pattern=r"^Could not decode the audio",

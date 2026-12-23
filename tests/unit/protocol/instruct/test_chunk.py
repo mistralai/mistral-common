@@ -26,6 +26,8 @@ from mistral_common.protocol.instruct.chunk import (
     TextChunk,
     ThinkChunk,
 )
+from mistral_common.protocol.instruct.messages import UserMessage
+from mistral_common.protocol.instruct.request import ChatCompletionRequest
 
 
 @pytest.mark.parametrize(
@@ -162,6 +164,23 @@ def test_audio_chunk_conversion_preserves_data_and_detected_format(format: str, 
 
     assert openai_chunk == expected_openai_chunk
     assert AudioChunk.from_openai(openai_chunk) == AudioChunk(input_audio=expected_data)
+
+
+@pytest.mark.parametrize("raw_audio", [b"RIFF\xff\xfb\xef", b"text"], ids=["invalid-utf8", "valid-utf8"])
+def test_audio_chunk_json_serializes_bytes_as_base64(raw_audio: bytes) -> None:
+    request = ChatCompletionRequest(messages=[UserMessage(content=[AudioChunk(input_audio=raw_audio)])])
+    expected_chunk = AudioChunk(input_audio=base64.b64encode(raw_audio).decode("ascii"))
+    expected = ChatCompletionRequest(messages=[UserMessage(content=[expected_chunk])])
+
+    assert ChatCompletionRequest.model_validate_json(request.model_dump_json()) == expected
+    assert ChatCompletionRequest.model_validate(request.model_dump(mode="json")) == expected
+
+
+def test_audio_chunk_serialization_keeps_python_bytes_and_json_strings() -> None:
+    data_url = "data:audio/wav;base64,YXVkaW8="
+
+    assert AudioChunk(input_audio=b"\xff").model_dump()["input_audio"] == b"\xff"
+    assert AudioChunk(input_audio=data_url).model_dump(mode="json")["input_audio"] == data_url
 
 
 @pytest.mark.parametrize(

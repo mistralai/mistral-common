@@ -5,7 +5,7 @@ from enum import StrEnum, auto
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from mistral_common.base import MistralBase
 from mistral_common.exceptions import InvalidRequestException
@@ -64,6 +64,26 @@ def _detect_audio_format(data: str | bytes) -> str:
     except RuntimeError as e:
         raise ValueError("Failed to detect audio format. Verify that the given file is valid wav or mp3.") from e
     return _normalize_audio_format(format=info.format)
+
+
+def _serialize_audio_to_base64(audio: str | bytes) -> str:
+    r"""Serialize audio data to a base64-encoded string.
+
+    Args:
+        audio: The audio data as a base64-encoded string or raw bytes.
+
+    Returns:
+        The base64-encoded bytes, or the input unchanged if it is already a string.
+    """
+    return base64.b64encode(audio).decode("ascii") if isinstance(audio, bytes) else audio
+
+
+# Pydantic's `ser_json_bytes="base64"` uses the URL-safe alphabet, which our base64 decoding does not support.
+SerializableAudio = Annotated[
+    str | bytes,
+    PlainSerializer(func=_serialize_audio_to_base64, when_used="json"),
+    "Base64 string or raw bytes audio that supports JSON serialization to a base64 string.",
+]
 
 
 class ChunkTypes(StrEnum):
@@ -148,9 +168,10 @@ class ImageChunk(BaseContentChunk):
     image encoder.
 
     Attributes:
-        image: The image to send to the model. Accepts a PIL image, a URL
-            (http/https), a base64-encoded string (optionally with a
-            data:...;base64, prefix), or a local file path.
+        image: The image to send to the model. Accepts a PIL image, raw
+            encoded image bytes, or a base64-encoded string (optionally with a
+            data:...;base64, prefix). Use `ImageURLChunk` for http(s) and file
+            URLs.
 
     Examples:
         >>> from PIL import Image
@@ -177,7 +198,8 @@ class ImageChunk(BaseContentChunk):
 
         Args:
             openai_chunk: Dictionary with "type" set to `image_url` and an
-                `image_url` -> "url" entry (URL or base64 data URL).
+                `image_url` -> "url" entry holding a base64 data URL. Use
+                `ImageURLChunk.from_openai` for http(s) and file URLs.
 
         Returns:
             An ImageChunk with the base64 prefix stripped if present.
@@ -385,7 +407,7 @@ class AudioChunk(BaseContentChunk):
     """
 
     type: Literal[ChunkTypes.input_audio] = ChunkTypes.input_audio
-    input_audio: str | bytes
+    input_audio: SerializableAudio
 
     @model_validator(mode="before")
     @classmethod

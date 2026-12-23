@@ -67,7 +67,11 @@ def _mistral_tokenizer_v11() -> MistralTokenizer:
                 version=TokenizerVersion.v11,
             ),
         ),
-        validator=MistralRequestValidatorV5(),
+        validator=MistralRequestValidatorV5(
+            image_config=None,
+            audio_config=None,
+            special_tokens=frozenset(),
+        ),
         request_normalizer=InstructRequestNormalizerV7(
             UserMessage, AssistantMessage, ToolMessage, SystemMessage, InstructRequest, None
         ),
@@ -113,7 +117,11 @@ def _mistral_tokenizer_v13() -> MistralTokenizer:
                 version=TokenizerVersion.v13,
             )
         ),
-        validator=MistralRequestValidatorV13(),
+        validator=MistralRequestValidatorV13(
+            image_config=None,
+            audio_config=None,
+            special_tokens=frozenset(),
+        ),
         request_normalizer=InstructRequestNormalizerV13(
             UserMessage, AssistantMessage, ToolMessage, SystemMessage, InstructRequest, None
         ),

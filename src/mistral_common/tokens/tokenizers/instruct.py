@@ -5,8 +5,6 @@ from typing import Any, Generic, Sequence, assert_never, overload
 import numpy as np
 
 from mistral_common.exceptions import (
-    InvalidMessageStructureException,
-    InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
 )
@@ -405,11 +403,9 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         assert isinstance(message, AssistantMessage), f"Expected AssistantMessage, got {type(message).__name__}."
         if message.tool_calls is not None and len(message.tool_calls) > 0:
             raise TokenizerException("Tools not implemented for tokenizer V1")
-        elif message.content:
-            assert isinstance(message.content, str), "Message content must be a string for tokenizer < V13"
-            curr_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
-        else:
-            raise TokenizerException("Invalid assistant message: must have non-empty content.")
+        assert message.content, "Invalid assistant message: must have non-empty content."
+        assert isinstance(message.content, str), "Message content must be a string for tokenizer < V13"
+        curr_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
@@ -701,18 +697,20 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         Returns:
             The encoded tokens.
         """
-        if message.tool_calls and message.content:
-            raise ValueError("Cannot have tool calls and content defined in the same assistant message.")
+        assert not (message.tool_calls and message.content), (
+            "Cannot have tool calls and content defined in the same assistant message."
+        )
+        assert message.tool_calls or message.content, (
+            "Invalid assistant message: must have non-empty content or tool_calls."
+        )
         if message.tool_calls:
             if is_before_last_user_message:
                 # don't tokenize tool call before last user message
                 return []
             curr_tokens = self._encode_tool_calls_in_assistant_message(message)
-        elif message.content:
+        else:
             assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
             curr_tokens = self._encode_normal_content_assistant_message(message)
-        else:
-            raise TokenizerException("Invalid assistant message: must have non-empty content or tool_calls.")
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
@@ -731,16 +729,12 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         Returns:
             The encoded tokens.
         """
-        missing = [
-            name
-            for name, tok in (("[PREFIX]", self.PREFIX), ("[SUFFIX]", self.SUFFIX))
-            if tok is None or not self.tokenizer.is_special(tok)
-        ]
-        if missing:
-            raise UnsupportedTokenizerFeatureException(
-                f"Tokenizer {self.tokenizer.version.value} does not provide the {' and '.join(missing)} "
-                f"special token{'s' if len(missing) > 1 else ''} required for FIM."
-            )
+        assert self.PREFIX is not None and self.tokenizer.is_special(self.PREFIX), (
+            f"Tokenizer {self.tokenizer.version.value} does not provide the [PREFIX] special token required for FIM."
+        )
+        assert self.SUFFIX is not None and self.tokenizer.is_special(self.SUFFIX), (
+            f"Tokenizer {self.tokenizer.version.value} does not provide the [SUFFIX] special token required for FIM."
+        )
         prefix_tokens = self.tokenizer.encode(request.prompt, bos=False, eos=False)
         suffix_tokens = self._encode_infilling(request.suffix) if request.suffix else []
         tokens = [
@@ -1173,39 +1167,32 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Returns:
             Tokenized: The tokenized representation of the audio data, including processed audio and tokens
         """
-        if self.audio_encoder is None:
-            raise UnsupportedTokenizerFeatureException(
-                f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for transcription."
-            )
+        assert self.audio_encoder is not None, (
+            f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for transcription."
+        )
         if self.audio_encoder.audio_config.transcription_format == TranscriptionFormat.INSTRUCT:
             return self._encode_instruct_transcription(request)
-        elif self.audio_encoder.audio_config.transcription_format == TranscriptionFormat.STREAMING:
-            return self._encode_streaming_transcription(request)
-
-        raise InvalidRequestException(
+        assert self.audio_encoder.audio_config.transcription_format == TranscriptionFormat.STREAMING, (
             "Transcription format should be one of 'instruct', 'streaming', got "
             f"{self.audio_encoder.audio_config.transcription_format=}."
         )
+        return self._encode_streaming_transcription(request)
 
     def _encode_instruct_transcription(self, request: TranscriptionRequest) -> Tokenized:
-        if request.streaming != StreamingMode.DISABLED:
-            raise InvalidRequestException(
-                f"Instruct transcription requires streaming mode DISABLED, got {request.streaming.upper()}."
-            )
-        if self.TRANSCRIBE is None:
-            raise UnsupportedTokenizerFeatureException(
-                f"Tokenizer {self.tokenizer.version.value} does not provide the TRANSCRIBE marker required for "
-                "transcription."
-            )
+        assert request.streaming == StreamingMode.DISABLED, (
+            f"Instruct transcription requires streaming mode DISABLED, got {request.streaming.upper()}."
+        )
+        assert self.TRANSCRIBE is not None, (
+            f"Tokenizer {self.tokenizer.version.value} does not provide the TRANSCRIBE marker required for "
+            "transcription."
+        )
         assert self.audio_encoder is not None
-        if self.audio_encoder.special_ids.begin_audio is None:
-            raise UnsupportedTokenizerFeatureException(
-                "Audio encoder does not provide the begin_audio marker required for transcription."
-            )
-        if self.audio_encoder.special_ids.audio is None:
-            raise UnsupportedTokenizerFeatureException(
-                "Audio encoder does not provide the audio marker required for transcription."
-            )
+        assert self.audio_encoder.special_ids.begin_audio is not None, (
+            "Audio encoder does not provide the begin_audio marker required for transcription."
+        )
+        assert self.audio_encoder.special_ids.audio is not None, (
+            "Audio encoder does not provide the audio marker required for transcription."
+        )
         prefix = self.start()
         tokens, images, audio = self.encode_user_message(
             message=UserMessage(content=[AudioChunk(input_audio=request.audio)]),
@@ -1246,38 +1233,30 @@ class InstructTokenizerV7(InstructTokenizerV3):
         )
 
     def _encode_streaming_transcription(self, request: TranscriptionRequest) -> Tokenized:
+        assert self.audio_encoder is not None
+        assert request.streaming in {StreamingMode.OFFLINE, StreamingMode.ONLINE}, (
+            f"Streaming transcription requires mode OFFLINE or ONLINE, got {request.streaming.upper()}."
+        )
+        assert self.audio_encoder.special_ids.streaming_pad is not None, (
+            "Audio encoder does not provide the streaming_pad marker required for transcription."
+        )
         if request.streaming == StreamingMode.OFFLINE:
-            assert self.audio_encoder is not None
-            if self.audio_encoder.special_ids.streaming_pad is None:
-                raise UnsupportedTokenizerFeatureException(
-                    "Audio encoder does not provide the streaming_pad marker required for transcription."
-                )
             tokenized = self._encode_audio(request.audio, request.target_streaming_delay_ms)
 
             # we also add a BOS token in the beginning
             tokens = self.start() + tokenized.tokens
 
             audios = tokenized.audios
-        elif request.streaming == StreamingMode.ONLINE:
-            assert self.audio_encoder is not None
-            if self.audio_encoder.special_ids.streaming_pad is None:
-                raise UnsupportedTokenizerFeatureException(
-                    "Audio encoder does not provide the streaming_pad marker required for transcription."
-                )
-            if request.audio:
-                raise InvalidRequestException(
-                    "Online streaming transcription requests must not contain audio: pass empty audio, "
-                    "the audio is streamed separately."
-                )
+        else:
+            assert not request.audio, (
+                "Online streaming transcription requests must not contain audio: pass empty audio, "
+                "the audio is streamed separately."
+            )
             left_pad, right_pad = self.audio_encoder.get_padding_audio(request.target_streaming_delay_ms)
             audios = [left_pad, right_pad]
 
             # we also add a BOS token in the beginning
             tokens = self.start() + self.audio_encoder.encode_streaming_tokens(request.target_streaming_delay_ms)
-        else:
-            raise InvalidRequestException(
-                f"Streaming transcription requires mode OFFLINE or ONLINE, got {request.streaming.upper()}."
-            )
 
         tokenized = Tokenized(
             tokens=tokens,
@@ -1288,17 +1267,11 @@ class InstructTokenizerV7(InstructTokenizerV3):
 
     @classmethod
     def validate_messages(cls, messages: list[UATS]) -> None:
-        r"""Validate that system prompts and audio chunks are not used together in v7.
-
-        Args:
-            messages: The messages to validate.
-
-        Raises:
-            InvalidMessageStructureException: If audio chunks are present alongside a system message.
-        """
+        r"""Assert that system prompts and audio chunks are not used together in v7."""
         if cls._has_audio(messages):
-            if any(isinstance(message, SystemMessage) for message in messages):
-                raise InvalidMessageStructureException("System messages are not yet allowed when audio is present")
+            assert not any(isinstance(message, SystemMessage) for message in messages), (
+                "System messages are not yet allowed when audio is present"
+            )
 
     @staticmethod
     def _has_audio(messages: list[UATS]) -> bool:
@@ -1356,8 +1329,9 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Returns:
             The encoded tokens.
         """
-        if not message.content and not message.tool_calls:
-            raise TokenizerException("Invalid assistant message: must have non-empty content or tool_calls.")
+        assert message.content or message.tool_calls, (
+            "Invalid assistant message: must have non-empty content or tool_calls."
+        )
         curr_tokens: list = []
         if message.content:
             if isinstance(message.content, str):
@@ -1415,26 +1389,21 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Returns:
             Tokenized object with the full token sequence and optional audio data.
         """
-        if self.audio_encoder is None:
-            raise UnsupportedTokenizerFeatureException(
-                f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for speech."
-            )
+        assert self.audio_encoder is not None, (
+            f"Tokenizer {self.tokenizer.version.value} does not provide an audio encoder for speech."
+        )
         init_tokens = self.start()
         tokenized = Tokenized(tokens=init_tokens, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
         tokenized_audio = self._encode_audio_for_speech_request(request.ref_audio, request.voice)
         tokenized.tokens.extend(tokenized_audio.tokens)
         tokenized.audios.extend(tokenized_audio.audios)
         tokens: list[int] = tokenized.tokens
-        if self.audio_encoder.special_ids.text_to_audio is None:
-            raise UnsupportedTokenizerFeatureException(
-                f"Tokenizer {self.tokenizer.version.value} does not provide the text_to_audio marker required for "
-                "speech."
-            )
-        if self.audio_encoder.special_ids.audio_to_text is None:
-            raise UnsupportedTokenizerFeatureException(
-                f"Tokenizer {self.tokenizer.version.value} does not provide the audio_to_text marker required for "
-                "speech."
-            )
+        assert self.audio_encoder.special_ids.text_to_audio is not None, (
+            f"Tokenizer {self.tokenizer.version.value} does not provide the text_to_audio marker required for speech."
+        )
+        assert self.audio_encoder.special_ids.audio_to_text is not None, (
+            f"Tokenizer {self.tokenizer.version.value} does not provide the audio_to_text marker required for speech."
+        )
         tokens.append(self.audio_encoder.text_to_audio_token)
         tokens.extend(self.tokenizer.encode(request.input, bos=False, eos=False))
         tokens.append(self.audio_encoder.audio_to_text_token)
@@ -1499,7 +1468,10 @@ class InstructTokenizerV13(InstructTokenizerV11):
         audio_encoder: AudioEncoder | None = None,
     ) -> None:
         super().__init__(tokenizer, image_encoder, audio_encoder)
-        assert isinstance(tokenizer, Tekkenizer), f"Tokenizer must be a Tekkenizer. Got {type(tokenizer)}"
+        if not isinstance(tokenizer, Tekkenizer):
+            raise TokenizerException(
+                f"Tokenizer version {tokenizer.version.value} requires a Tekkenizer. Got {type(tokenizer).__name__}"
+            )
         if (
             SpecialTokens.begin_think.value in tokenizer._special_tokens_reverse_vocab
             and SpecialTokens.end_think.value in tokenizer._special_tokens_reverse_vocab
@@ -1646,6 +1618,7 @@ class InstructTokenizerV15(InstructTokenizerV13):
     ) -> tuple[list[int], list[Audio]]:
         r"""Encode a system message, rejecting ThinkChunk content."""
         if isinstance(message.content, list):
-            if any(isinstance(chunk, ThinkChunk) for chunk in message.content):
-                raise TokenizerException("ThinkChunk in system message is not supported for this model")
+            assert not any(isinstance(chunk, ThinkChunk) for chunk in message.content), (
+                "ThinkChunk in system message is not supported for this model"
+            )
         return super().encode_system_message(message=message, media_encoding_policy=media_encoding_policy)

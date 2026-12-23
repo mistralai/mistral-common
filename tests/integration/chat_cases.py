@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from mistral_common.exceptions import (
     InvalidMessageStructureException,
     InvalidSystemPromptException,
+    InvalidUserMessageException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
 )
@@ -23,6 +24,8 @@ from tests.integration.chat_recipes import (
     PARALLEL_TOOL_RESULTS,
     SEVERAL_CALLS,
     SYSTEM_THINK,
+    USER_AUDIO,
+    USER_IMAGE,
     WEATHER_FULL,
     WEATHER_NO_HISTORY,
     WEATHER_NO_SYSTEM,
@@ -36,6 +39,8 @@ from tests.integration.tokenizer_configurations import (
     BUNDLED_SPM_V2_TEST,
     BUNDLED_SPM_V3_FINETUNING,
     BUNDLED_SPM_V3_TEST,
+    BUNDLED_SPM_V7_MM_TEST,
+    BUNDLED_TEKKEN_V3_TEXT_TEST,
     TokenizerConfiguration,
 )
 
@@ -173,5 +178,19 @@ SAMPLE_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         configuration=BUNDLED_SPM_V3_FINETUNING,
         expected_exception=InvalidMessageStructureException,
         message_pattern=r"Expected last role Assistant for finetuning but got tool",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v3-text-image-rejected",
+        recipe=USER_IMAGE,
+        configuration=BUNDLED_TEKKEN_V3_TEXT_TEST,
+        expected_exception=InvalidUserMessageException,
+        message_pattern=r"Image chunks in user message are not supported",
+    ),
+    PublicChatErrorCase(
+        case_id="chat-v7-mm-audio-rejected",
+        recipe=USER_AUDIO,
+        configuration=BUNDLED_SPM_V7_MM_TEST,
+        expected_exception=InvalidUserMessageException,
+        message_pattern=r"Audio chunks in user message are not supported",
     ),
 )

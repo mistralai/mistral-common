@@ -7,7 +7,9 @@ from openai.types.audio.transcription_create_params import TranscriptionCreatePa
 from pydantic import ValidationError
 from pydantic_extra_types.language_code import LanguageAlpha2
 
+from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
+from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
 
 
@@ -102,6 +104,16 @@ def test_transcription_request_to_openai_names_extensible_wav_as_wav(representat
     assert file.name == "audio.wav"
 
 
+def test_transcription_request_from_openai_multichannel_strict_option() -> None:
+    samples = np.array([[0.5, -0.25], [-0.5, 0.25]], dtype=np.float32)
+    raw_audio = audio_bytes(samples=samples, fmt="wav")
+    request = TranscriptionRequest.from_openai({"file": io.BytesIO(raw_audio)})
+    assert isinstance(request.audio, str)
+    np.testing.assert_array_equal(Audio.from_base64(request.audio).audio_array, samples.mean(axis=1))
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio: .* expected mono\.$"):
+        TranscriptionRequest.from_openai({"file": io.BytesIO(raw_audio)}, strict=True)
+
+
 def test_transcription_request_to_openai_rejects_invalid_audio_bytes() -> None:
     request = TranscriptionRequest(
         audio=b"not valid audio data", model="model", language=None, target_streaming_delay_ms=None
@@ -188,3 +200,10 @@ def test_transcription_request_from_openai_rejects_both_seed_and_random_seed(
         TranscriptionRequest.from_openai(
             openai_request={"file": io.BytesIO(raw_audio), "seed": seed, "random_seed": random_seed}
         )
+
+
+def test_transcription_request_json_serializes_bytes_as_base64() -> None:
+    request = TranscriptionRequest(audio=b"RIFF\xff\xfb\xef", language=None)
+    expected = TranscriptionRequest(audio=base64.b64encode(b"RIFF\xff\xfb\xef").decode("ascii"), language=None)
+
+    assert TranscriptionRequest.model_validate_json(request.model_dump_json()) == expected
