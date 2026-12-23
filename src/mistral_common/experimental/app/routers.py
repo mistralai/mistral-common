@@ -135,7 +135,8 @@ def detokenize_to_assistant_message(
         The detokenized assistant message with content and tool calls.
 
     Raises:
-        HTTPException: 400 if the tokens list is empty.
+        HTTPException: 400 if the tokens list is empty, contains invalid token IDs,
+            or has malformed think chunks or tool calls.
     """
     if len(tokens) == 0:
         raise HTTPException(status_code=400, detail="Tokens list cannot be empty.")
@@ -166,21 +167,29 @@ def detokenize_to_assistant_message(
         eos = settings.tokenizer.instruct_tokenizer.tokenizer.eos_id
 
         if content_or_think_tokens:
-            content = [
-                TextChunk(text=settings.tokenizer.decode(chunk, special_token_policy=SpecialTokenPolicy.IGNORE))
-                if not is_think
-                else ThinkChunk(
-                    thinking=settings.tokenizer.decode(chunk, special_token_policy=SpecialTokenPolicy.IGNORE),
-                    closed=chunk[-1] == end_think,
-                )
-                for chunk, is_think in content_or_think_tokens
-                if chunk != [eos]  # Don't add a TextChunk with just the EOS token
-            ]
-            if len(content) == 1 and isinstance(content[0], TextChunk):
+            try:
+                content = [
+                    TextChunk(text=settings.tokenizer.decode(chunk, special_token_policy=SpecialTokenPolicy.IGNORE))
+                    if not is_think
+                    else ThinkChunk(
+                        thinking=settings.tokenizer.decode(chunk, special_token_policy=SpecialTokenPolicy.IGNORE),
+                        closed=chunk[-1] == end_think,
+                    )
+                    for chunk, is_think in content_or_think_tokens
+                    if chunk != [eos]  # Don't add a TextChunk with just the EOS token
+                ]
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            if not content:
+                content = ""
+            elif len(content) == 1 and isinstance(content[0], TextChunk):
                 content = content[0].text
 
     elif content_tokens:
-        content = settings.tokenizer.decode(content_tokens, special_token_policy=SpecialTokenPolicy.IGNORE)
+        try:
+            content = settings.tokenizer.decode(content_tokens, special_token_policy=SpecialTokenPolicy.IGNORE)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     if tool_calls_tokens:
         try:
