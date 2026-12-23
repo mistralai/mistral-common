@@ -398,6 +398,53 @@ def test_from_file_rejected(tmp_path: Path) -> None:
         MistralTokenizer.from_file(tokenizer_filename=path)
 
 
+@pytest.mark.parametrize(
+    argnames="source, target, match",
+    argvalues=[
+        pytest.param(
+            "tokenizer.model.v1",
+            "tokenizer.model.v1m1",
+            r"needs to be >= v3 for images, got v1",
+            id="v1m1-spm",
+        ),
+        pytest.param(
+            "mistral_instruct_tokenizer_240216.model.v2",
+            "tokenizer.model.v2m1",
+            r"needs to be >= v3 for images, got v2",
+            id="v2m1-spm",
+        ),
+        pytest.param(
+            "mistral_instruct_tokenizer_241114.model.v7",
+            "tokenizer.model.v13",
+            r"v13 requires a Tekkenizer",
+            id="v13-spm",
+        ),
+    ],
+)
+def test_from_file_rejects_unsupported_sentencepiece_file(tmp_path: Path, source: str, target: str, match: str) -> None:
+    r"""Reject SentencePiece files declaring unsupported image or v13 versions."""
+    path = tmp_path / target
+    shutil.copy(src=MistralTokenizer._data_path() / source, dst=path)
+
+    with pytest.raises(expected_exception=TokenizerException, match=match):
+        MistralTokenizer.from_file(tokenizer_filename=str(path))
+
+
+def test_from_file_rejects_audio_before_v7(tmp_path: Path) -> None:
+    r"""Reject a Tekken file declaring audio support below v7."""
+    data = json.loads(s=(MistralTokenizer._data_path() / "tekken_240718.json").read_text(encoding="utf-8"))
+    data["audio"] = {
+        "sampling_rate": 16000,
+        "frame_rate": 12.5,
+        "audio_encoding_config": {"num_mel_bins": 128, "hop_length": 160, "window_size": 400},
+    }
+    path = tmp_path / "tekken.json"
+    path.write_text(data=json.dumps(obj=data), encoding="utf-8")
+
+    with pytest.raises(expected_exception=TokenizerException, match=r"needs to be >= v7 for audio, got v3"):
+        MistralTokenizer.from_file(tokenizer_filename=str(path))
+
+
 def test_v3_rejected() -> None:
     r"""Reject a SentencePiece multimodal v3 tokenizer."""
     with pytest.raises(expected_exception=ValueError, match=_MULTIMODAL_SPM_MESSAGE):

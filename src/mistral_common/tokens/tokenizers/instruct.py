@@ -1468,7 +1468,10 @@ class InstructTokenizerV13(InstructTokenizerV11):
         audio_encoder: AudioEncoder | None = None,
     ) -> None:
         super().__init__(tokenizer, image_encoder, audio_encoder)
-        assert isinstance(tokenizer, Tekkenizer), f"Tokenizer must be a Tekkenizer. Got {type(tokenizer)}"
+        if not isinstance(tokenizer, Tekkenizer):
+            raise TokenizerException(
+                f"Tokenizer version {tokenizer.version.value} requires a Tekkenizer. Got {type(tokenizer).__name__}"
+            )
         if (
             SpecialTokens.begin_think.value in tokenizer._special_tokens_reverse_vocab
             and SpecialTokens.end_think.value in tokenizer._special_tokens_reverse_vocab
