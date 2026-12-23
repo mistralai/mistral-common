@@ -155,9 +155,10 @@ class ImageChunk(BaseContentChunk):
     image encoder.
 
     Attributes:
-        image: The image to send to the model. Accepts a PIL image, a URL
-            (http/https), a base64-encoded string (optionally with a
-            data:...;base64, prefix), or a local file path.
+        image: The image to send to the model. Accepts a PIL image, raw
+            encoded image bytes, or a base64-encoded string (optionally with a
+            data:...;base64, prefix). Use `ImageURLChunk` for http(s) and file
+            URLs.
 
     Examples:
         >>> from PIL import Image
@@ -184,7 +185,8 @@ class ImageChunk(BaseContentChunk):
 
         Args:
             openai_chunk: Dictionary with "type" set to `image_url` and an
-                `image_url` -> "url" entry (URL or base64 data URL).
+                `image_url` -> "url" entry holding a base64 data URL. Use
+                `ImageURLChunk.from_openai` for http(s) and file URLs.
 
         Returns:
             An ImageChunk with the base64 prefix stripped if present.
