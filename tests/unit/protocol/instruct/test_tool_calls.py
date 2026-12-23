@@ -193,7 +193,7 @@ def test_tool_choice_enum_coerces_any_and_excludes_it_from_members_and_schema() 
 
 
 def test_function_call_validate_arguments_dict_preserves_utf8() -> None:
-    function_call = FunctionCall(name="get_weather", arguments={"city": "München", "unit": "°C"})
+    function_call = FunctionCall.model_validate({"name": "get_weather", "arguments": {"city": "München", "unit": "°C"}})
     assert function_call.arguments == '{"city": "München", "unit": "°C"}'
 
 
@@ -204,4 +204,4 @@ def test_function_call_validate_arguments_str_preserved_verbatim() -> None:
 
 
 def test_function_call_validate_arguments_none_becomes_empty_object() -> None:
-    assert FunctionCall(name="get_weather", arguments=None).arguments == "{}"
+    assert FunctionCall.model_validate({"name": "get_weather", "arguments": None}).arguments == "{}"
