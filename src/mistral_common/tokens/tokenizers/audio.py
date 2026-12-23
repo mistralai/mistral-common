@@ -99,7 +99,7 @@ class Audio:
         return duration
 
     @staticmethod
-    def from_url(url: str, strict: bool, timeout: TimeoutType | None) -> "Audio":
+    def from_url(url: str, strict: bool = False, timeout: TimeoutType | None = None) -> "Audio":
         r"""Create an Audio instance from a URL.
 
         Downloads the audio file and decodes it into samples.
@@ -107,7 +107,7 @@ class Audio:
         Args:
             url: The URL of the audio file (http or https).
             strict: If `True`, strictly enforce mono audio; multi-channel audio
-                raises an error. If `False`, extra channels are dropped.
+                raises an error. If `False`, channels are averaged to mono.
             timeout: Seconds to wait for the download, converted to float. If
                 None, uses the `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` environment
                 variable.
@@ -136,7 +136,7 @@ class Audio:
             raise AudioDecodeException("Could not decode the audio from the provided URL.") from None
 
     @staticmethod
-    def from_base64(audio_base64: str, strict: bool = True) -> "Audio":
+    def from_base64(audio_base64: str, strict: bool = False) -> "Audio":
         r"""Create an Audio instance from a base64 encoded string.
 
         Args:
@@ -144,7 +144,7 @@ class Audio:
                 with a data:audio/<format>;base64, URL prefix (stripped
                 automatically).
             strict: If `True`, strictly enforce mono audio; multi-channel audio
-                raises an error. If `False`, extra channels are dropped.
+                raises an error. If `False`, channels are averaged to mono.
 
         Returns:
             An instance of the Audio class.
@@ -172,13 +172,13 @@ class Audio:
             raise AudioDecodeException("Could not decode the audio.") from e
 
     @staticmethod
-    def from_file(file: str, strict: bool = True) -> "Audio":
+    def from_file(file: str, strict: bool = False) -> "Audio":
         r"""Create an Audio instance from an audio file.
 
         Args:
             file: Local path or file:// URI to the audio file.
             strict: If `True`, strictly enforce mono audio; multi-channel audio
-                raises an error. If `False`, extra channels are dropped.
+                raises an error. If `False`, channels are averaged to mono.
 
         Returns:
             An instance of the Audio class.
@@ -206,7 +206,7 @@ class Audio:
         return Audio.from_bytes(audio_bytes, strict=strict)
 
     @staticmethod
-    def from_bytes(audio_bytes: bytes, strict: bool = True) -> "Audio":
+    def from_bytes(audio_bytes: bytes, strict: bool = False) -> "Audio":
         r"""Create an Audio instance from bytes.
 
         Args:
@@ -273,20 +273,21 @@ class Audio:
         return base64_str
 
     @staticmethod
-    def from_audio_chunk(chunk: "AudioChunk") -> "Audio":
+    def from_audio_chunk(chunk: "AudioChunk", strict: bool = False) -> "Audio":
         r"""Create an Audio instance from an AudioChunk.
 
         Args:
             chunk: An AudioChunk with `input_audio` as str (base64) or bytes.
+            strict: If `True`, reject multi-channel audio; otherwise average channels to mono.
 
         Returns:
             An instance of the Audio class.
         """
         input_audio = chunk.input_audio
         if isinstance(input_audio, bytes):
-            return Audio.from_bytes(input_audio)
+            return Audio.from_bytes(input_audio, strict=strict)
         elif isinstance(input_audio, str):
-            return Audio.from_base64(input_audio)
+            return Audio.from_base64(input_audio, strict=strict)
         else:
             raise ValueError(f"Unsupported input_audio type: {type(input_audio)}")
 
@@ -871,7 +872,7 @@ class AudioEncoder:
         if url_type == AudioURLType.file_uri:
             audio = Audio.from_file(content.url)
         elif url_type == AudioURLType.url:
-            audio = Audio.from_url(content.url, strict=True, timeout=None)
+            audio = Audio.from_url(content.url)
         else:
             audio = Audio.from_base64(content.url)
 

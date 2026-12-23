@@ -53,6 +53,11 @@ class PublicSpeechErrorCase:
 
 SPEECH_SUCCESS_CASES: tuple[PublicSpeechSuccessCase, ...] = (
     PublicSpeechSuccessCase(
+        case_id="audio-v7-speech-multichannel-downmix-test",
+        recipe=SPEECH_MULTICHANNEL,
+        configuration=SYNTHETIC_V7_SPEECH_AUDIO_TEST,
+    ),
+    PublicSpeechSuccessCase(
         case_id="speech-synthetic-v7-reference-audio",
         recipe=SPEECH_REFERENCE_AUDIO,
         configuration=SYNTHETIC_V7_SPEECH_AUDIO_TEST,
@@ -81,13 +86,6 @@ SPEECH_ERROR_CASES: tuple[PublicSpeechErrorCase, ...] = (
     PublicSpeechErrorCase(
         case_id="audio-v7-speech-non-audio-bytes-rejected-test",
         recipe=SPEECH_NON_AUDIO_BYTES,
-        configuration=SYNTHETIC_V7_SPEECH_AUDIO_TEST,
-        expected_exception=AudioDecodeException,
-        message_pattern=r"^Could not decode the audio",
-    ),
-    PublicSpeechErrorCase(
-        case_id="audio-v7-speech-multichannel-rejected-test",
-        recipe=SPEECH_MULTICHANNEL,
         configuration=SYNTHETIC_V7_SPEECH_AUDIO_TEST,
         expected_exception=AudioDecodeException,
         message_pattern=r"^Could not decode the audio",

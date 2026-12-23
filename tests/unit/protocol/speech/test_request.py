@@ -82,6 +82,14 @@ def test_speech_request_from_openai_rejects_undecodable_reference_audio(ref_audi
         SpeechRequest.from_openai({"input": "Hello world", "ref_audio": io.BytesIO(ref_audio)}, strict=strict)
 
 
+def test_speech_request_from_openai_downmixes_multichannel() -> None:
+    samples = np.array([[0.5, -0.25], [-0.5, 0.25]], dtype=np.float32)
+    raw_audio = audio_bytes(samples=samples, fmt="wav")
+    request = SpeechRequest.from_openai({"input": "Hello", "ref_audio": io.BytesIO(raw_audio)})
+    assert isinstance(request.ref_audio, str)
+    np.testing.assert_array_equal(Audio.from_base64(request.ref_audio).audio_array, samples.mean(axis=1))
+
+
 @pytest.mark.parametrize(
     ("fmt", "representation"),
     [
