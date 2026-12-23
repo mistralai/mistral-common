@@ -5,7 +5,7 @@ from enum import StrEnum, auto
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import ConfigDict, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from mistral_common.base import MistralBase
 from mistral_common.exceptions import InvalidRequestException
@@ -51,6 +51,26 @@ def _detect_audio_format(data: str | bytes) -> str:
         raise ValueError("Failed to detect audio format. Verify that the given file is valid wav or mp3.") from e
     fmt: str = info.format.lower()
     return fmt
+
+
+def _serialize_audio_to_base64(audio: str | bytes) -> str:
+    r"""Serialize audio data to a base64-encoded string.
+
+    Args:
+        audio: The audio data as a base64-encoded string or raw bytes.
+
+    Returns:
+        The base64-encoded bytes, or the input unchanged if it is already a string.
+    """
+    return base64.b64encode(audio).decode("ascii") if isinstance(audio, bytes) else audio
+
+
+# Pydantic's `ser_json_bytes="base64"` uses the URL-safe alphabet, which our base64 decoding does not support.
+SerializableAudio = Annotated[
+    str | bytes,
+    PlainSerializer(func=_serialize_audio_to_base64, when_used="json"),
+    "Base64 string or raw bytes audio that supports JSON serialization to a base64 string.",
+]
 
 
 class ChunkTypes(StrEnum):
@@ -372,7 +392,7 @@ class AudioChunk(BaseContentChunk):
     """
 
     type: Literal[ChunkTypes.input_audio] = ChunkTypes.input_audio
-    input_audio: str | bytes
+    input_audio: SerializableAudio
 
     @model_validator(mode="before")
     @classmethod

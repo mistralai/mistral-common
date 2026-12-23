@@ -178,3 +178,10 @@ def test_transcription_request_from_openai_rejects_both_seed_and_random_seed(
         TranscriptionRequest.from_openai(
             openai_request={"file": io.BytesIO(raw_audio), "seed": seed, "random_seed": random_seed}
         )
+
+
+def test_transcription_request_json_serializes_bytes_as_base64() -> None:
+    request = TranscriptionRequest(audio=b"RIFF\xff\xfb\xef", language=None)
+    expected = TranscriptionRequest(audio=base64.b64encode(b"RIFF\xff\xfb\xef").decode("ascii"), language=None)
+
+    assert TranscriptionRequest.model_validate_json(request.model_dump_json()) == expected

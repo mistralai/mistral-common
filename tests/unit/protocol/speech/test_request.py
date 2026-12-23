@@ -239,3 +239,14 @@ def test_speech_request_from_openai_rejects_voice_dict_without_id(voice_payload:
     with pytest.raises(ValueError, match="Voice object must contain an 'id' key") as exc_info:
         SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": voice_payload})
     assert "secret-voice-name" not in str(exc_info.value)
+
+
+def test_speech_request_json_serializes_bytes_as_base64() -> None:
+    request = SpeechRequest(input="Hello", ref_audio=b"RIFF\xff\xfb\xef")
+    expected = SpeechRequest(input="Hello", ref_audio=base64.b64encode(b"RIFF\xff\xfb\xef").decode("ascii"))
+
+    assert SpeechRequest.model_validate_json(request.model_dump_json()) == expected
+
+
+def test_speech_request_json_serializes_missing_reference_audio_as_null() -> None:
+    assert SpeechRequest(input="Hello", voice="female").model_dump(mode="json")["ref_audio"] is None

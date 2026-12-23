@@ -7,7 +7,7 @@ from pydantic_extra_types.language_code import LanguageAlpha2
 
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
-from mistral_common.protocol.instruct.chunk import _detect_audio_format
+from mistral_common.protocol.instruct.chunk import SerializableAudio, _detect_audio_format
 from mistral_common.tokens.tokenizers.audio import Audio
 
 if is_soundfile_installed():
@@ -65,7 +65,7 @@ class TranscriptionRequest(BaseCompletionRequest):
 
     id: str | None = None
     model: str | None = None
-    audio: str | bytes
+    audio: SerializableAudio
     language: LanguageAlpha2 | None = Field(
         None,
         description=(
