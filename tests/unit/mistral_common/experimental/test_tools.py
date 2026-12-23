@@ -374,3 +374,75 @@ def test_decode_tool_calls_v11_without_id() -> None:
     decoded_tool_call = _decode_tool_calls([encoded_tool_call], tokenizer.instruct_tokenizer.tokenizer)
     assert len(decoded_tool_call) == 1
     assert decoded_tool_call[0].model_dump(exclude={"id"}) == tool_call.model_dump(exclude={"id"})
+
+
+@pytest.mark.parametrize(
+    ("tokenizer", "tokens_spec", "expected_message"),
+    (
+        pytest.param(
+            _mistral_tokenizer_v11(),
+            ["ab", "{}"],
+            "Control token [ARGS] not found in the list of tokens.",
+            id="v11-missing-args",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v11(),
+            ["ab", "[ARGS]", "{}", "[ARGS]", "{}"],
+            "Control token [ARGS] found more than once in the list of tokens.",
+            id="v11-duplicate-args",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v11(),
+            ["ab", "[CALL_ID]", "call_1", "{}"],
+            "Control token [ARGS] not found in the list of tokens.",
+            id="v11-with-call-id-missing-args",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v11(),
+            ["ab", "[CALL_ID]", "call_1", "[CALL_ID]", "call_2", "[ARGS]", "{}"],
+            "Control token [CALL_ID] found more than once in the list of tokens.",
+            id="v11-duplicate-call-id",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v11(),
+            ["ab", "[CALL_ID]", "call_1", "[ARGS]", "{}", "[ARGS]", "{}"],
+            "Control token [ARGS] found more than once in the list of tokens.",
+            id="v11-with-call-id-duplicate-args",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v11(),
+            ["ab", "[ARGS]", "{}", "[CALL_ID]", "call_1"],
+            "Control token [ARGS] not found in the list of tokens.",
+            id="v11-args-before-call-id",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v13(),
+            ["ab", "{}"],
+            "Control token [ARGS] not found in the list of tokens.",
+            id="v13-missing-args",
+        ),
+        pytest.param(
+            _mistral_tokenizer_v13(),
+            ["ab", "[ARGS]", "{}", "[ARGS]", "{}"],
+            "Control token [ARGS] found more than once in the list of tokens.",
+            id="v13-duplicate-args",
+        ),
+    ),
+)
+def test_decode_tool_calls_v11_plus_malformed_control_tokens(
+    tokenizer: MistralTokenizer,
+    tokens_spec: list[str],
+    expected_message: str,
+) -> None:
+    raw_tokenizer = tokenizer.instruct_tokenizer.tokenizer
+    tool_call_tokens = [raw_tokenizer.get_special_token("[TOOL_CALLS]")]
+    for part in tokens_spec:
+        if part in {"[CALL_ID]", "[ARGS]"}:
+            tool_call_tokens.append(raw_tokenizer.get_special_token(part))
+        else:
+            tool_call_tokens.extend(raw_tokenizer.encode(part, bos=False, eos=False))
+
+    with pytest.raises(InvalidToolCallError, match=re.escape(expected_message)) as exc_info:
+        _decode_tool_calls(tool_call_tokens=[tool_call_tokens], tokenizer=raw_tokenizer)
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
