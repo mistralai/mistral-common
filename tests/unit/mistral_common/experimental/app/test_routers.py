@@ -369,22 +369,22 @@ def _think_chunk_case(case_id: str) -> tuple[AssistantMessage, AssistantMessage]
             TextChunk(text="Here is my final answer."),
         ]
         return AssistantMessage(content=content), AssistantMessage(content=expected_content)
-    unclosed: list[ContentChunk] = [think_1, ThinkChunk(thinking="I need to consider all options.", closed=False)]
-    unclosed_expected: list[ContentChunk] = [
+    prefixed: list[ContentChunk] = [think_1, think_2]
+    prefixed_expected: list[ContentChunk] = [
         ThinkChunk(thinking="Let me think about this..."),
-        ThinkChunk(thinking="I need to consider all options.", closed=False),
+        ThinkChunk(thinking="I need to consider all options."),
     ]
-    if case_id == "unclosed-think-prefix":
-        return AssistantMessage(content=unclosed, prefix=True), AssistantMessage(
-            content=unclosed_expected,
+    if case_id == "think-prefix":
+        return AssistantMessage(content=prefixed, prefix=True), AssistantMessage(
+            content=prefixed_expected,
             prefix=True,
         )
-    assert case_id == "unclosed-think-prefix-with-tool-call"
+    assert case_id == "think-prefix-with-tool-call"
     tool_call = ToolCall(
         id="call_1", function=FunctionCall(name="get_current_weather", arguments='{"location": "Paris"}')
     )
-    return AssistantMessage(content=unclosed, prefix=True, tool_calls=[tool_call]), AssistantMessage(
-        content=unclosed_expected,
+    return AssistantMessage(content=prefixed, prefix=True, tool_calls=[tool_call]), AssistantMessage(
+        content=prefixed_expected,
         prefix=True,
         # v13 does not encode the call ID; the decoded call gets the default id.
         tool_calls=[ToolCall(function=FunctionCall(name="get_current_weather", arguments='{"location": "Paris"}'))],
@@ -397,8 +397,8 @@ def _think_chunk_case(case_id: str) -> tuple[AssistantMessage, AssistantMessage]
         "single-text-chunk",
         "single-think-chunk",
         "think-think-text",
-        "unclosed-think-prefix",
-        "unclosed-think-prefix-with-tool-call",
+        "think-prefix",
+        "think-prefix-with-tool-call",
     ],
 )
 def test_detokenize_assistant_message_think_chunks(
@@ -411,6 +411,26 @@ def test_detokenize_assistant_message_think_chunks(
 
     assert response.status_code == 200
     assert AssistantMessage.model_validate(response.json()) == expected
+
+
+def test_detokenize_assistant_message_truncated_think_chunk(
+    mistral_tokenizer_v13: MistralTokenizer, tekken_v13_client: TestClient
+) -> None:
+    message = AssistantMessage(
+        content=[
+            ThinkChunk(thinking="Let me think about this..."),
+            ThinkChunk(thinking="I need to consider all options."),
+        ],
+        prefix=True,
+    )
+    encoded_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(message, False)  # type: ignore[attr-defined]
+    # Drop the trailing END_THINK token to simulate a truncated mid-think generation.
+    truncated_tokens = encoded_tokens[:-1]
+
+    response = tekken_v13_client.post("/v1/detokenize/", json=truncated_tokens)
+
+    assert response.status_code == 200
+    assert AssistantMessage.model_validate(response.json()) == message
 
 
 def _generate_request_body(request_shape: str) -> tuple[object, ChatCompletionRequest]:

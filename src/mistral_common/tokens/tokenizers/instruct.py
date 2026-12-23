@@ -1547,10 +1547,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
         assert self.BEGIN_THINK is not None, "think tokens are not available for this tokenizer."
         assert self.END_THINK is not None, "think tokens are not available for this tokenizer."
         tokens = self.tokenizer.encode(chunk.thinking, bos=False, eos=False)
-        think_tokens = [self.BEGIN_THINK, *tokens]
-        if chunk.closed:
-            think_tokens.append(self.END_THINK)
-        return think_tokens
+        return [self.BEGIN_THINK, *tokens, self.END_THINK]
 
     @classmethod
     def validate_messages(cls, messages: list[UATS]) -> None:

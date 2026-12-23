@@ -267,11 +267,9 @@ class TestClosedAttribute:
             (TokenizerVersion.v15, True),
         ],
     )
-    def test_closed_true_emits_close_tag(self, version: TokenizerVersion, image: bool) -> None:
+    def test_thinking_block_emits_close_tag(self, version: TokenizerVersion, image: bool) -> None:
         template = build_test_template(TestConfig(version=version, image=image, think=True))
-        request = build_thinking_assistant_request(
-            user_content="Hi", thinking="Done thinking", text="Hello!", closed=True
-        )
+        request = build_thinking_assistant_request(user_content="Hi", thinking="Done thinking", text="Hello!")
 
         output = render_template(
             template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
@@ -287,15 +285,15 @@ class TestClosedAttribute:
             (TokenizerVersion.v15, True),
         ],
     )
-    def test_closed_false_omits_close_tag(self, version: TokenizerVersion, image: bool) -> None:
+    def test_thinking_block_ignores_legacy_closed_false(self, version: TokenizerVersion, image: bool) -> None:
         template = build_test_template(TestConfig(version=version, image=image, think=True))
-        request = build_thinking_assistant_request(user_content="Hi", thinking="Ongoing thought", closed=False)
+        messages = [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "Thought", "closed": False}]},
+        ]
 
-        output = render_template(
-            template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-        )
-        assert "[THINK]Ongoing thought" in output
-        assert "[/THINK]" not in output
+        output = render_template(template, messages=messages)
+        assert "[THINK]Thought[/THINK]" in output
 
 
 class TestPlainThink:
@@ -334,15 +332,15 @@ class TestPlainThink:
         assert "<think>Let me add.</think>4." in output
         assert "[THINK]" not in output
 
-    def test_plain_think_closed_false(self) -> None:
+    def test_plain_think_ignores_legacy_closed_false(self) -> None:
         template = build_test_template(TestConfig(version=TokenizerVersion.v11, plain_think=True))
-        request = build_thinking_assistant_request(user_content="Hi", thinking="Still thinking...", closed=False)
+        messages = [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "Still thinking...", "closed": False}]},
+        ]
 
-        output = render_template(
-            template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-        )
-        assert "<think>Still thinking..." in output
-        assert "</think>" not in output
+        output = render_template(template, messages=messages)
+        assert "<think>Still thinking...</think>" in output
 
     def test_plain_think_image_template(self) -> None:
         from mistral_common.protocol.instruct.chunk import ImageURLChunk

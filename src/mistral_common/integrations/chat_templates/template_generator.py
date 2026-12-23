@@ -692,9 +692,7 @@ def _generate_macros(config: TemplateConfig) -> str:
         lines.extend(
             [
                 "            {%- elif support_thinking and block['type'] == 'thinking' -%}",
-                "                {{- '" + begin_tag + "' ~ block['thinking'] -}}",
-                "                {%- if (block['closed'] if 'closed' in block else true) -%}"
-                "{{- '" + end_tag + "' -}}{%- endif -%}",
+                "                {{- '" + begin_tag + "' ~ block['thinking'] ~ '" + end_tag + "' -}}",
             ]
         )
 

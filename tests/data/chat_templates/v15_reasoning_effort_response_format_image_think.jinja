@@ -99,8 +99,7 @@
             {%- if block['type'] == 'text' -%}
                 {{- block['text'] -}}
             {%- elif support_thinking and block['type'] == 'thinking' -%}
-                {{- '[THINK]' ~ block['thinking'] -}}
-                {%- if (block['closed'] if 'closed' in block else true) -%}{{- '[/THINK]' -}}{%- endif -%}
+                {{- '[THINK]' ~ block['thinking'] ~ '[/THINK]' -}}
             {%- elif support_images and block['type'] in ['image', 'image_url'] -%}
                 {{- '[IMG]' -}}
             {%- else -%}

@@ -350,10 +350,8 @@ class AssistantMessage(BaseMessage):
 
         Raises:
             InvalidAssistantMessageException: If ThinkChunks are not leading (must
-                appear before any other content chunks), if any ThinkChunk has
-                ``closed=False`` when using flat ``reasoning``/``reasoning_content``
-                formats (use ``reasoning_field_format="thinking_chunks"`` instead),
-                or if `reasoning_field_format` is not supported.
+                appear before any other content chunks), or if `reasoning_field_format`
+                is not supported.
             RuntimeError: If content chunks are not all ThinkChunk or TextChunk
                 when using `reasoning`/`reasoning_content` formats.
         """
@@ -399,12 +397,6 @@ class AssistantMessage(BaseMessage):
                 think_chunks, content_chunks = self.content[: last_think_idx + 1], self.content[last_think_idx + 1 :]
                 if not _are_think_chunks(think_chunks) or not _are_text_chunks(content_chunks):
                     raise RuntimeError("Impossible, only think or content chunks should have been present.")
-                if any(not tc.closed for tc in think_chunks):
-                    raise InvalidAssistantMessageException(
-                        f"to_openai with reasoning_field_format={reasoning_field_format.value!r} "
-                        "does not support open ThinkChunks (closed=False). "
-                        "Use reasoning_field_format='thinking_chunks' to preserve the closed flag."
-                    )
                 if len(think_chunks) > 0:
                     out_dict[reasoning_field_format.value] = "\n".join(tc.thinking for tc in think_chunks)
 
@@ -478,7 +470,7 @@ class AssistantMessage(BaseMessage):
                     " `reasoning` or `reasoning_content` field."
                 )
 
-            reasoning_chunk = ThinkChunk(thinking=openai_thinking, closed=True)
+            reasoning_chunk = ThinkChunk(thinking=openai_thinking)
             if isinstance(content, str):
                 content = [reasoning_chunk, TextChunk(text=content)]
             elif content is None:
