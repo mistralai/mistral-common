@@ -19,6 +19,20 @@ if TYPE_CHECKING:
     from mistral_common.tokens.tokenizers.audio import Audio
 
 
+def _normalize_audio_format(format: str) -> str:
+    r"""Convert a soundfile format name to the name used outside of soundfile.
+
+    Args:
+        format: The major format name reported by soundfile (e.g. "WAV", "MP3").
+
+    Returns:
+        The lowercase format name, with "WAVEX" reported as "wav".
+    """
+    # libsndfile reports WAV files with a WAVE_FORMAT_EXTENSIBLE header as a separate "WAVEX" format,
+    # which is neither a file extension nor a format name that OpenAI accepts.
+    return "wav" if format == "WAVEX" else format.lower()
+
+
 def _detect_audio_format(data: str | bytes) -> str:
     r"""Detect audio format from base64-encoded string or raw bytes.
 
@@ -49,8 +63,7 @@ def _detect_audio_format(data: str | bytes) -> str:
         info = sf.info(io.BytesIO(audio_bytes))
     except RuntimeError as e:
         raise ValueError("Failed to detect audio format. Verify that the given file is valid wav or mp3.") from e
-    fmt: str = info.format.lower()
-    return fmt
+    return _normalize_audio_format(format=info.format)
 
 
 def _serialize_audio_to_base64(audio: str | bytes) -> str:

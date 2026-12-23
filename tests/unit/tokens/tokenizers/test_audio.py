@@ -436,6 +436,15 @@ def test_audio_encoder_downmixes_multichannel_http() -> None:
     np.testing.assert_array_equal(result.audio.audio_array, samples.mean(axis=1))
 
 
+def test_from_bytes_reports_extensible_wav_as_wav() -> None:
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.zeros(160, dtype=np.float32), samplerate=16_000, format="WAVEX")
+    audio = Audio.from_bytes(audio_bytes=buffer.getvalue())
+
+    assert audio.format == "wav"
+    assert audio.to_base64(format=audio.format, prefix=True).startswith("data:audio/wav;base64,")
+
+
 def test_from_bytes_rejects_undecodable() -> None:
     with pytest.raises(Exception):
         Audio.from_bytes(b"<html>this is not audio</html>")

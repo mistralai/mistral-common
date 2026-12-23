@@ -481,6 +481,17 @@ def test_audio_chunk_to_openai_strips_data_url_with_media_type_parameter() -> No
     assert result["input_audio"] == {"format": "wav", "data": b64}
 
 
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_audio_chunk_to_openai_reports_extensible_wav_as_wav(representation: str) -> None:
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.zeros(160, dtype=np.float32), samplerate=16_000, format="WAVEX", subtype="PCM_24")
+    raw_audio = buffer.getvalue()
+    b64 = base64.b64encode(raw_audio).decode("ascii")
+    chunk = AudioChunk(input_audio=b64 if representation == "base64" else raw_audio)
+
+    assert chunk.to_openai()["input_audio"] == {"data": b64, "format": "wav"}
+
+
 def test_audio_chunk_to_openai_rejects_malformed_data_url() -> None:
     r"""Reject a malformed data URL when serializing to OpenAI."""
     chunk = AudioChunk(input_audio="data:text/plain,hello")
