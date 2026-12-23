@@ -638,8 +638,8 @@ _UNDECODABLE_IMAGE: dict[str, Any] = {"type": "image_url", "image_url": {"url": 
 # `max_completion_tokens` is not a `ChatCompletionRequest` field, so these bodies are parsed as OpenAI requests.
 _REJECTED_REQUESTS = [
     pytest.param(
-        {"messages": [{"role": "function", "content": "Hello"}]},
-        "Unknown message role: function",
+        {"messages": [_USER], "max_tokens": 8, "max_completion_tokens": 16},
+        "Cannot specify different values for `max_tokens` (8) and `max_completion_tokens` (16).",
         id="openai-conversion-value-error",
     ),
     pytest.param(

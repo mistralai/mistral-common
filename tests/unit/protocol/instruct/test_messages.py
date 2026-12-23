@@ -7,7 +7,14 @@ import pytest
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
-from mistral_common.exceptions import InvalidAssistantMessageException, InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+    InvalidUserMessageException,
+    MistralCommonException,
+)
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURL, ImageURLChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -83,8 +90,10 @@ def test_tool_preserves_non_thinking_content() -> None:
 
 
 def test_tool_message_from_openai_rejects_missing_tool_call_id() -> None:
-    with pytest.raises(InvalidRequestException, match="tool_call_id must be provided for tool messages."):
+    with pytest.raises(InvalidToolMessageException, match="tool_call_id must be provided for tool messages.") as exc:
         ToolMessage.from_openai({"role": "tool", "content": "sunny"})
+
+    assert not isinstance(exc.value, InvalidRequestException)
 
 
 def test_tool_message_from_openai_accepts_explicit_none_tool_call_id() -> None:
@@ -94,24 +103,57 @@ def test_tool_message_from_openai_accepts_explicit_none_tool_call_id() -> None:
 
 
 def test_tool_message_to_openai_rejects_missing_tool_call_id() -> None:
-    with pytest.raises(InvalidRequestException, match="tool_call_id must be provided for tool messages."):
+    with pytest.raises(InvalidToolMessageException, match="tool_call_id must be provided for tool messages.") as exc:
         ToolMessage(content="sunny").to_openai()
+
+    assert not isinstance(exc.value, InvalidRequestException)
 
 
 @pytest.mark.parametrize(
-    ("message_cls", "openai_message"),
+    ("message_cls", "openai_message", "expected_exc"),
     [
-        pytest.param(UserMessage, {"role": "user"}, id="user"),
-        pytest.param(SystemMessage, {"role": "system"}, id="system"),
-        pytest.param(ToolMessage, {"role": "tool", "tool_call_id": "c1"}, id="tool"),
+        pytest.param(UserMessage, {"role": "user"}, InvalidUserMessageException, id="user"),
+        pytest.param(SystemMessage, {"role": "system"}, InvalidSystemPromptException, id="system"),
+        pytest.param(ToolMessage, {"role": "tool", "tool_call_id": "c1"}, InvalidToolMessageException, id="tool"),
     ],
 )
 def test_message_from_openai_rejects_missing_content(
-    message_cls: type[UserMessage | SystemMessage | ToolMessage], openai_message: dict[str, Any]
+    message_cls: type[UserMessage | SystemMessage | ToolMessage],
+    openai_message: dict[str, Any],
+    expected_exc: type[MistralCommonException],
 ) -> None:
     role = openai_message["role"]
-    with pytest.raises(InvalidRequestException, match=f"content must be provided for {role} messages."):
+    with pytest.raises(expected_exc, match=f"content must be provided for {role} messages.") as exc:
         message_cls.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+@pytest.mark.parametrize(
+    ("message_cls", "openai_message", "expected_exc"),
+    [
+        pytest.param(UserMessage, {"role": "user", "content": 123}, InvalidUserMessageException, id="user"),
+        pytest.param(SystemMessage, {"role": "system", "content": 123}, InvalidSystemPromptException, id="system"),
+        pytest.param(
+            AssistantMessage, {"role": "assistant", "content": 123}, InvalidAssistantMessageException, id="assistant"
+        ),
+        pytest.param(
+            ToolMessage,
+            {"role": "tool", "tool_call_id": "c1", "content": 123},
+            InvalidToolMessageException,
+            id="tool",
+        ),
+    ],
+)
+def test_message_from_openai_rejects_unsupported_content_type(
+    message_cls: type[UserMessage | SystemMessage | AssistantMessage | ToolMessage],
+    openai_message: dict[str, Any],
+    expected_exc: type[MistralCommonException],
+) -> None:
+    with pytest.raises(expected_exc, match=r"^Unknown content type: int$") as exc:
+        message_cls.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
 
 
 @pytest.mark.parametrize(
@@ -427,8 +469,34 @@ def test_from_openai_reasoning_in_assistant_message(openai_message: dict[str, An
 def test_from_openai_rejects_differing_reasoning_fields() -> None:
     openai_message = {"role": "assistant", "content": "Hi", "reasoning": "Primary", "reasoning_content": "Fallback"}
 
-    with pytest.raises(ValueError, match=r"`reasoning_content` and `reasoning` should be equal"):
+    with pytest.raises(
+        InvalidAssistantMessageException, match=r"`reasoning_content` and `reasoning` should be equal"
+    ) as exc:
         AssistantMessage.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+def test_assistant_message_from_openai_rejects_non_list_tool_calls() -> None:
+    openai_message: dict[str, Any] = {"role": "assistant", "content": "Hi", "tool_calls": {"name": "secret"}}
+
+    with pytest.raises(InvalidAssistantMessageException, match=r"^tool_calls must be a list, got dict\.$") as exc:
+        AssistantMessage.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
+    assert "secret" not in str(exc.value)
+
+
+def test_assistant_message_to_openai_rejects_unsupported_reasoning_field_format() -> None:
+    message = AssistantMessage(content=[ThinkChunk(thinking="secret"), TextChunk(text="Hi")])
+
+    with pytest.raises(
+        InvalidAssistantMessageException, match=r"^Unsupported reasoning_field_format\. Expected one of: "
+    ) as exc:
+        message.to_openai(reasoning_field_format="secret_format")  # type: ignore[arg-type]
+
+    assert not isinstance(exc.value, InvalidRequestException)
+    assert "secret_format" not in str(exc.value)
 
 
 @pytest.mark.parametrize(

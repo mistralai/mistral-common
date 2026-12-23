@@ -5,7 +5,19 @@ from typing import Any, Generic, assert_never
 from pydantic import ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from mistral_common.base import MistralBase
-from mistral_common.exceptions import InvalidMessageStructureException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidContentChunkException,
+    InvalidFunctionCallException,
+    InvalidMessageStructureException,
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolException,
+    InvalidToolMessageException,
+    InvalidToolSchemaException,
+    InvalidUserMessageException,
+    MistralCommonException,
+)
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.converters import (
     convert_openai_messages,
@@ -23,6 +35,18 @@ from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 _CONTINUE_FINAL_MESSAGE_ERROR = "continue_final_message=True requires final message to be an assistant."
 
 _JSON_OBJECT_OR_ARRAY_SCHEMA: dict[str, Any] = {"anyOf": [{"type": "object"}, {"type": "array"}]}
+
+_REQUEST_SUBLEVEL_EXCEPTIONS: tuple[type[MistralCommonException], ...] = (
+    InvalidAssistantMessageException,
+    InvalidContentChunkException,
+    InvalidFunctionCallException,
+    InvalidMessageStructureException,
+    InvalidSystemPromptException,
+    InvalidToolException,
+    InvalidToolMessageException,
+    InvalidToolSchemaException,
+    InvalidUserMessageException,
+)
 
 
 def _map_continue_final_message(messages: Iterable[ChatMessage], continue_final_message: bool) -> list[ChatMessage]:
@@ -257,7 +281,10 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             Dictionary matching the OpenAI ChatCompletion request schema.
 
         Raises:
-            InvalidAssistantMessageException: If an assistant message has interleaved thinking.
+            InvalidRequestException: If a message or tool cannot be converted to
+                OpenAI format (for example, an assistant message has interleaved
+                thinking, an unsupported `reasoning_field_format` is provided, or
+                a tool message is missing `tool_call_id`).
             ValueError: If kwargs contains duplicate or conflicting keys.
 
         Examples:
@@ -312,16 +339,19 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             elif kwarg in ChatCompletionRequest.model_fields:
                 raise ValueError(f"Keyword argument {kwarg} is already set in the request.")
 
-        openai_messages = []
-        for message in self.messages:
-            if isinstance(message, AssistantMessage):
-                openai_messages.append(message.to_openai(reasoning_field_format=reasoning_field_format))
-            else:
-                openai_messages.append(message.to_openai())
+        try:
+            openai_messages = []
+            for message in self.messages:
+                if isinstance(message, AssistantMessage):
+                    openai_messages.append(message.to_openai(reasoning_field_format=reasoning_field_format))
+                else:
+                    openai_messages.append(message.to_openai())
 
-        openai_request["messages"] = openai_messages
-        if self.tools is not None:
-            openai_request["tools"] = [tool.to_openai() for tool in self.tools]
+            openai_request["messages"] = openai_messages
+            if self.tools is not None:
+                openai_request["tools"] = [tool.to_openai() for tool in self.tools]
+        except _REQUEST_SUBLEVEL_EXCEPTIONS as e:
+            raise InvalidRequestException(str(e)) from e
         # OpenAI rejects `parallel_tool_calls` and `tool_choice` when no tools are given.
         if self.tools:
             openai_request["parallel_tool_calls"] = self.parallel_tool_calls
@@ -369,6 +399,9 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             from OpenAI format.
 
         Raises:
+            InvalidRequestException: If any message, content chunk, or tool is invalid,
+                or if `continue_final_message` is `True` and the final message is not
+                an assistant message.
             ValueError: If both "seed" and `random_seed` are specified in kwargs, or if
                 `max_tokens` and "max_completion_tokens" are both set to different values.
         """
@@ -405,13 +438,15 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
             json_schema = {k: v for k, v in response_format["json_schema"].items() if not (k == "strict" and v is None)}
             kwargs["response_format"] = {**response_format, "json_schema": json_schema}
 
-        converted_messages: list[ChatMessage] = convert_openai_messages(messages)
-        converted_messages = _map_continue_final_message(
-            messages=converted_messages,
-            continue_final_message=TypeAdapter(bool).validate_python(continue_final_message),
-        )
-
-        converted_tools = convert_openai_tools(tools) if tools is not None else None
+        try:
+            converted_messages: list[ChatMessage] = convert_openai_messages(messages)
+            converted_messages = _map_continue_final_message(
+                messages=converted_messages,
+                continue_final_message=TypeAdapter(bool).validate_python(continue_final_message),
+            )
+            converted_tools = convert_openai_tools(tools) if tools is not None else None
+        except _REQUEST_SUBLEVEL_EXCEPTIONS as e:
+            raise InvalidRequestException(str(e)) from e
 
         return cls.model_validate(
             {

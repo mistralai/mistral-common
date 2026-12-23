@@ -14,7 +14,7 @@ from openai.types.chat.chat_completion_content_part_image_param import (
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import InvalidContentChunkException, InvalidRequestException
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURL,
@@ -25,6 +25,7 @@ from mistral_common.protocol.instruct.chunk import (
     ImageURLChunk,
     TextChunk,
     ThinkChunk,
+    _convert_openai_content_chunks,
 )
 from mistral_common.protocol.instruct.messages import UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
@@ -351,11 +352,43 @@ def test_image_chunk_from_openai_does_not_mutate_input() -> None:
     assert openai_chunk == original_openai_chunk
 
 
-def test_image_chunk_from_openai_rejects_missing_nested_url() -> None:
-    openai_chunk = {"type": "image_url", "image_url": {"detail": "high"}}
-
-    with pytest.raises(AssertionError, match=r"\{'detail': 'high'\}"):
+@pytest.mark.parametrize(
+    ("openai_chunk", "match", "secret"),
+    [
+        pytest.param(
+            {"type": "text", "text": "secret-payload"},
+            "Expected chunk type 'image_url'.",
+            "secret-payload",
+            id="wrong-type",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": {"detail": "secret-detail"}},
+            "image_url must be a mapping containing a 'url' key.",
+            "secret-detail",
+            id="missing-nested-url",
+        ),
+        pytest.param(
+            {"type": "image_url"},
+            "image_url must be a mapping containing a 'url' key.",
+            "secret",
+            id="missing-image-url",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": "https://secret.example/img.png"},
+            "image_url must be a mapping containing a 'url' key.",
+            "secret.example",
+            id="non-mapping-image-url",
+        ),
+    ],
+)
+def test_image_chunk_from_openai_rejects_malformed_chunks(
+    openai_chunk: dict[str, Any], match: str, secret: str
+) -> None:
+    with pytest.raises(InvalidContentChunkException, match=match) as exc_info:
         ImageChunk.from_openai(openai_chunk)
+
+    assert not isinstance(exc_info.value, InvalidRequestException)
+    assert secret not in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
@@ -402,8 +435,34 @@ def test_image_url_chunk_conversion(
 
 
 def test_image_url_chunk_from_openai_rejects_missing_image_url() -> None:
-    with pytest.raises(InvalidRequestException, match="image_url must be provided for image_url chunks."):
+    with pytest.raises(InvalidContentChunkException, match="image_url must be provided for image_url chunks.") as exc:
         ImageURLChunk.from_openai({"type": "image_url"})
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+@pytest.mark.parametrize(
+    ("chunk", "match", "secret"),
+    [
+        pytest.param("secret-text", r"^Content chunk must be a mapping, got str\.$", "secret-text", id="non-mapping"),
+        pytest.param(
+            {"text": "secret-text"}, "Content chunk must have a type field.", "secret-text", id="missing-type"
+        ),
+        pytest.param(
+            {"type": "secret_chunk_type"},
+            r"^Unknown content chunk type\. Expected one of: ",
+            "secret_chunk_type",
+            id="unknown-type",
+        ),
+    ],
+)
+def test_convert_openai_content_chunks_rejects_invalid_chunks(chunk: Any, match: str, secret: str) -> None:
+    with pytest.raises(InvalidContentChunkException, match=match) as exc_info:
+        _convert_openai_content_chunks(chunk)
+
+    assert not isinstance(exc_info.value, InvalidRequestException)
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
 
 
 def _png_b64() -> str:
