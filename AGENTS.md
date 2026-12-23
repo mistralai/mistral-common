@@ -153,6 +153,7 @@ mistral-common/
 - Use `raise ... from None` when wrapping exceptions whose messages may contain sensitive user data (such as `requests`, `OSError`, or `jsonschema.exceptions.SchemaError`), and do not attach `request`/`response` objects to re-raised HTTP exceptions
 - Prefer raising explicit exceptions over silent catch-and-fallback; do not swallow errors on malformed input or incompatible arguments
 - Only catch and fall back when there is a concrete, documented rationale (e.g. a known compatibility boundary), and narrow the caught exception types so unrelated errors are never masked
+- Handle enums, message roles, content chunk types, and tokenizer versions exhaustively with explicit branches and an `else: raise ...` or `typing.assert_never(...)` fallback—never rely on implicit `else:` fallthroughs or silent skips.
 
 ### FastAPI / Async
 - Do NOT declare FastAPI route handlers as `async def` when they perform synchronous blocking I/O (e.g. `requests`) or CPU-bound work (e.g. tokenization/decoding); use plain `def` so FastAPI dispatches them to its worker threadpool instead of blocking the asyncio event loop.

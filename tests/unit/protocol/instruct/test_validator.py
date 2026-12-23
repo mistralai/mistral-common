@@ -2190,3 +2190,17 @@ class TestTokenizerCapabilityValidation:
             get_validator(TokenizerVersion.v3, ValidationMode.serving, **kwargs)
         with pytest.raises(TypeError, match=missing_kwarg):
             MistralRequestValidatorV3(ValidationMode.serving, **kwargs)
+
+
+@pytest.mark.parametrize("validator_cls", [MistralRequestValidator, MistralRequestValidatorV13])
+def test_unexpected_validation_mode_raises(validator_cls: type[MistralRequestValidator]) -> None:
+    validator = validator_cls(
+        mode="unexpected",  # type: ignore[arg-type]
+        image_config=None,
+        audio_config=None,
+        special_tokens=frozenset(),
+    )
+    with pytest.raises(expected_exception=AssertionError):
+        validator._validate_last_message(message=UserMessage(content="hi"))
+    with pytest.raises(expected_exception=AssertionError):
+        validator._validate_tool_calls_followed_by_tool_messages(messages=[UserMessage(content="hi")])
