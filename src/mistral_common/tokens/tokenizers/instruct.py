@@ -1348,9 +1348,7 @@ class InstructTokenizerV7(InstructTokenizerV3):
                 )
                 curr_tokens += content_tokens
             else:
-                raise TokenizerException(
-                    f"Unexpected assistant message content type: {type(message.content).__name__}."
-                )
+                assert_never(message.content)
         if message.tool_calls:
             curr_tokens += self._encode_tool_calls_in_assistant_message(message)
         if not message.prefix:
@@ -1533,7 +1531,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
                 media_encoding_policy=media_encoding_policy,
             )
         else:
-            raise TokenizerException(f"Unexpected tool message content type: {type(message.content).__name__}.")
+            assert_never(message.content)
 
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,

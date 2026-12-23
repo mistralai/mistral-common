@@ -6,7 +6,6 @@ from functools import partial
 import numpy as np
 import pytest
 
-from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.instruct.chunk import (
     AudioURL,
     AudioURLChunk,
@@ -1260,7 +1259,7 @@ def test_encode_tool_message_rejects_unexpected_content_type(
 ) -> None:
     r"""Reject v13+ tool messages whose content is neither str nor list."""
     message = ToolMessage.model_construct(content=123, tool_call_id="123456789")
-    with pytest.raises(expected_exception=TokenizerException, match=r"Unexpected tool message content type: int"):
+    with pytest.raises(expected_exception=AssertionError):
         with_think_tokenizer.encode_tool_message(
             message=message,
             is_before_last_user_message=False,

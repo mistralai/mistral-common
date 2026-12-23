@@ -1570,5 +1570,5 @@ def test_encode_assistant_message_rejects_unexpected_content_type(no_audio_token
     r"""Reject v7+ assistant messages whose content is neither str nor list."""
     assert isinstance(no_audio_tokenizer, InstructTokenizerV7)
     message = AssistantMessage.model_construct(content=123, tool_calls=None, prefix=False)
-    with pytest.raises(expected_exception=TokenizerException, match=r"Unexpected assistant message content type: int"):
+    with pytest.raises(expected_exception=AssertionError):
         no_audio_tokenizer.encode_assistant_message(message=message, is_before_last_user_message=False)
