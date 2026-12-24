@@ -15,4 +15,5 @@ See the following sections for more details:
 - The [requests](./requests.md) and their different types.
 - The [images](./images.md).
 - The [tools](./tools.md).
+- The [guided generation](./guided_generation.md) of tool calls and JSON.
 - The [tokenizers](./tokenizers.md) and their different layer of abstractions that we use.
