@@ -2,6 +2,7 @@ import base64
 import io
 import logging
 import math
+from copy import copy
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from typing import TYPE_CHECKING
@@ -778,6 +779,7 @@ class AudioEncoder:
 
     def encode_audio(self, audio: Audio, transcription_delay_ms: float | None = None) -> AudioEncoding:
         r"""Encode an audio optionally with transcription delay."""
+        audio = copy(audio)  # `resample` and the padding would otherwise change the caller's audio
         audio.resample(self.audio_config.sampling_rate)
         audio.audio_array = self.pad(audio.audio_array, self.audio_config.sampling_rate, transcription_delay_ms)
 
@@ -835,6 +837,7 @@ class AudioEncoder:
             raise InvalidRequestException("Either audio or voice must be defined to encode speech.")
 
         if audio is not None:
+            audio = copy(audio)  # `resample` would otherwise change the caller's audio
             audio.resample(self.audio_config.sampling_rate)
             num_audio_tokens = self._get_num_audio_token_for_speech_request(len(audio.audio_array))
         else:
