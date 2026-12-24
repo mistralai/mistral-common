@@ -210,6 +210,7 @@ print(response.json())
     - Chat completion request in either:
         - Mistral-common format ([ChatCompletionRequest][mistral_common.protocol.instruct.request.ChatCompletionRequest])
         - OpenAI-compatible format ([OpenAIChatCompletionRequest][mistral_common.experimental.app.models.OpenAIChatCompletionRequest]). Streaming is not supported.
+    - Images and audio are not supported, because only the tokens are sent to the engine.
 - **Response**: Chat completion response in OpenAI-compatible format
 
 Example request:

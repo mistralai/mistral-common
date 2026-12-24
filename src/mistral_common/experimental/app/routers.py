@@ -54,6 +54,33 @@ def _convert_openai_request(request: OpenAIChatCompletionRequest) -> tuple[ChatC
         raise HTTPException(status_code=400, detail=str(e))
 
 
+def _encode_request(request: ChatCompletionRequest, settings: Settings) -> Tokenized:
+    r"""Validate and encode a chat completion request.
+
+    Args:
+        request: The request in Mistral format.
+        settings: The app settings providing the tokenizer.
+
+    Returns:
+        The encoded request.
+
+    Raises:
+        HTTPException: 400 if the request has no messages or is rejected by the tokenizer.
+    """
+    if request.messages == []:
+        raise HTTPException(status_code=400, detail="Messages list cannot be empty.")
+
+    try:
+        tokenized = settings.tokenizer.encode_chat_completion(
+            request=request,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
+    except _REQUEST_ERRORS as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    assert isinstance(tokenized, Tokenized), type(tokenized)
+    return tokenized
+
+
 @tokenize_router.post("/")
 def tokenize_request(
     request: ChatCompletionRequest | OpenAIChatCompletionRequest,
@@ -75,18 +102,7 @@ def tokenize_request(
     if isinstance(request, OpenAIChatCompletionRequest):
         request = _convert_openai_request(request=request)[0]
 
-    if request.messages == []:
-        raise HTTPException(status_code=400, detail="Messages list cannot be empty.")
-
-    try:
-        tokenized = settings.tokenizer.encode_chat_completion(
-            request=request,
-            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
-        )
-    except _REQUEST_ERRORS as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    assert isinstance(tokenized, Tokenized), type(tokenized)
-    return tokenized.tokens
+    return _encode_request(request=request, settings=settings).tokens
 
 
 @decode_router.post("/string")
@@ -214,13 +230,17 @@ def generate(
         The generated assistant message.
 
     Raises:
-        HTTPException: 400 on invalid request or empty messages; 502 if the
-            engine fails.
+        HTTPException: 400 on invalid request, empty messages, images or audio;
+            502 if the engine fails.
     """
     extra_fields: dict[str, Any] = {}
     if isinstance(request, OpenAIChatCompletionRequest):
         request, extra_fields = _convert_openai_request(request=request)
-    tokens_ids = tokenize_request(request=request, settings=settings)
+    tokenized = _encode_request(request=request, settings=settings)
+    if tokenized.images or tokenized.audios:
+        # Only the tokens are sent to the engine, it would answer without seeing the media.
+        raise HTTPException(status_code=400, detail="Images and audio are not supported for chat completions.")
+    tokens_ids = tokenized.tokens
 
     exclude_fields = {"messages", "tools"}
 

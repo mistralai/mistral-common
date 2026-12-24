@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -25,6 +26,8 @@ from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTo
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
+from tests.fixtures.chunks import get_content_chunk
+from tests.utils.chat_templates.helpers import TestConfig, build_tekken_json
 from tests.utils.special_tokens import get_special_tokens, quick_vocab
 
 _TEKKEN_FILE = MistralTokenizer._data_path() / "tekken_240911.json"
@@ -647,6 +650,25 @@ def test_generate_streaming_rejected_before_engine(app_kind: str, request: pytes
     assert response.status_code == 400
     assert response.json() == {"detail": "Streaming is not supported."}
     assert mock_generate.call_count == 0
+
+
+@pytest.mark.parametrize("media", ["image", "audio"])
+def test_generate_media_rejected_before_engine(media: str, tmp_path: Path) -> None:
+    config = TestConfig(version=TokenizerVersion.v13, image=media == "image", audio=media == "audio")
+    client = TestClient(create_app(build_tekken_json(config=config, output_dir=tmp_path)))
+    chat_request = ChatCompletionRequest(
+        messages=[UserMessage(content=[get_content_chunk(media), TextChunk(text="What is this?")])]
+    )
+    body = jsonable_encoder(chat_request)
+
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_engine:
+        response = client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Images and audio are not supported for chat completions."}
+    mock_engine.assert_not_called()
+
+    assert client.post("/v1/tokenize/", json=body).status_code == 200
 
 
 _USER: dict[str, Any] = {"role": "user", "content": "Hello"}
