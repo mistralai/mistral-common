@@ -1460,9 +1460,7 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
         # =================================================================
         if config.spm and config.image_support:
             lines.append(f"        {{{{- '{inst_open}' }}}}")
-            lines.append("        {%- set added_sp = false %}")
             lines.append("        {%- if (ns.index == ns.max_idx_user) and system_message != '' %}")
-            lines.append("            {%- set added_sp = true %}")
             lines.append("            {{- ' ' ~ system_message ~ '\\n\\n' }}")
             lines.append("        {%- elif message['content'] is string and message['content'] %}")
             lines.append("            {{- ' '  }}")
@@ -1470,8 +1468,7 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
             lines.append("")
             lines.append("")
             lines.append("        {%- if message['content'] is string %}")
-            # Pre-v7 SPM+image string branch (call site 2): initial_prev_img irrelevant
-            # for string content but added_sp is in scope so use "not added_sp" consistently.
+            # Pre-v7 SPM+image string branch (call site 2): initial_prev_img irrelevant for string content.
             rc_str = _render_content_call(
                 config=config,
                 content_expr="message['content']",
@@ -1480,7 +1477,7 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
                 support_thinking=False,
                 support_images=config.image_support,
                 support_audio=config.audio_support,
-                initial_prev_img="not added_sp",
+                initial_prev_img="false",
             )
             lines.append("            {{- " + rc_str + " -}}")
             lines.append("        {%- elif message['content'] | length > 0 %}")
@@ -1520,7 +1517,9 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
             support_thinking=False,
             support_images=config.image_support,
             support_audio=config.audio_support,
-            initial_prev_img="not added_sp",
+            # The tokenizer encodes the system prompt and each chunk separately, so SentencePiece
+            # adds a space before a leading text chunk even after the system prompt.
+            initial_prev_img="true",
         )
         lines.append("            {{- " + rc_list + " -}}")
 
