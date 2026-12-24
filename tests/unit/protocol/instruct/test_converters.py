@@ -2,6 +2,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
+from openai.types.chat import ChatCompletionMessage
 
 from mistral_common.exceptions import (
     InvalidMessageStructureException,
@@ -10,8 +11,9 @@ from mistral_common.exceptions import (
 )
 from mistral_common.protocol.instruct.chunk import TextChunk
 from mistral_common.protocol.instruct.converters import convert_openai_messages
-from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, UserMessage
+from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 
 
 def test_convert_openai_messages_developer_role_maps_to_system_without_mutating_input() -> None:
@@ -85,3 +87,32 @@ def test_from_openai_chat_completion_request_accepts_mapping_content_chunk() -> 
     request = ChatCompletionRequest.from_openai(messages=[{"role": "user", "content": [chunk]}])
 
     assert request.messages == [UserMessage(content=[TextChunk(text="hi")])]
+
+
+def test_from_openai_chat_completion_request_accepts_client_message() -> None:
+    reply = ChatCompletionMessage.model_validate(
+        {
+            "role": "assistant",
+            "content": None,
+            "refusal": None,
+            "tool_calls": [
+                {"id": "VvvODy9mT", "type": "function", "function": {"name": "get_time", "arguments": "{}"}},
+            ],
+        }
+    )
+
+    request = ChatCompletionRequest.from_openai(
+        messages=[
+            {"role": "user", "content": "What time is it?"},
+            reply,
+            {"role": "tool", "tool_call_id": "VvvODy9mT", "content": "12:00"},
+        ]
+    )
+
+    assert request.messages == [
+        UserMessage(content="What time is it?"),
+        AssistantMessage(
+            tool_calls=[ToolCall(id="VvvODy9mT", function=FunctionCall(name="get_time", arguments="{}"))],
+        ),
+        ToolMessage(content="12:00", tool_call_id="VvvODy9mT"),
+    ]

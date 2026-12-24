@@ -1,4 +1,7 @@
+from collections.abc import Sequence
 from typing import Any
+
+from pydantic import BaseModel
 
 from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.protocol.instruct.messages import (
@@ -12,7 +15,7 @@ from mistral_common.protocol.instruct.tool_calls import Tool
 
 
 def convert_openai_messages(
-    messages: list[dict[str, str | list[dict[str, str | dict[str, Any]]]]],
+    messages: Sequence[dict[str, str | list[dict[str, str | dict[str, Any]]]] | BaseModel],
 ) -> list[ChatMessage]:
     r"""Convert OpenAI messages to Mistral messages.
 
@@ -20,18 +23,22 @@ def convert_openai_messages(
     role class.
 
     Args:
-        messages: Message dicts matching OpenAI's chat schema. Each must have
-            a "role" key of "user", "assistant", "tool", or "system". The
+        messages: Messages matching OpenAI's chat schema, as dicts or as the
+            Pydantic objects returned by the OpenAI and Mistral clients. Each
+            must have a "role" of "user", "assistant", "tool", or "system". The
             OpenAI "developer" role is accepted and remapped to "system".
 
     Returns:
-        The Mistral message instances, one per input dict.
+        The Mistral message instances, one per input message.
 
     Raises:
         InvalidMessageStructureException: If a message has an unknown role.
     """
+    openai_messages: list[dict[str, Any]] = [
+        message.model_dump(exclude_none=True) if isinstance(message, BaseModel) else message for message in messages
+    ]
     converted_messages: list[ChatMessage] = []
-    for openai_message in messages:
+    for openai_message in openai_messages:
         message_role = openai_message.get("role")
         message: ChatMessage
         if message_role == "user":

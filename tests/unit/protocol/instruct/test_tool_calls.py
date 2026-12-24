@@ -2,6 +2,7 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
+from openai.types.chat import ChatCompletionMessage
 from openai.types.chat.chat_completion_message_tool_call_param import (
     ChatCompletionMessageToolCallParam as OpenAIToolCall,
 )
@@ -156,6 +157,16 @@ def test_tool_call_round_trip() -> None:
 )
 def test_tool_call_from_openai_ignores_index(openai_tool_call: dict[str, Any], expected: ToolCall) -> None:
     assert ToolCall.from_openai(openai_tool_call) == expected
+
+
+def test_tool_call_from_openai_accepts_client_tool_call() -> None:
+    openai_tool_call = {"id": "call_123", "type": "function", "function": {"name": "foo", "arguments": "{}"}}
+    reply = ChatCompletionMessage.model_validate({"role": "assistant", "tool_calls": [openai_tool_call]})
+    assert reply.tool_calls is not None
+
+    assert ToolCall.from_openai(reply.tool_calls[0]) == ToolCall(
+        id="call_123", function=FunctionCall(name="foo", arguments="{}")
+    )
 
 
 @pytest.mark.parametrize(
