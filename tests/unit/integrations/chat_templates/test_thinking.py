@@ -42,6 +42,16 @@ _WEATHER_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {"city": 
 
 class TestReasoningContentConversion:
     @pytest.mark.parametrize(("version", "image", "audio"), THINK_CONFIGS)
+    def test_thinking_chunks_rendering(self, version: TokenizerVersion, image: bool, audio: bool) -> None:
+        template = build_test_template(TestConfig(version=version, image=image, audio=audio, think=True))
+        request = build_thinking_assistant_request(user_content="Hi", thinking="Done thinking", text="Hello!")
+
+        output = render_template(
+            template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
+        )
+        assert "[THINK]Done thinking[/THINK]Hello!" in output
+
+    @pytest.mark.parametrize(("version", "image", "audio"), THINK_CONFIGS)
     def test_reasoning_content_to_thinking_chunk(self, version: TokenizerVersion, image: bool, audio: bool) -> None:
         template = build_test_template(TestConfig(version=version, image=image, audio=audio, think=True))
         request = build_thinking_assistant_request(
@@ -257,47 +267,6 @@ class TestReasoningEdgeCases:
         assert "Hello!" in output
 
 
-class TestClosedAttribute:
-    @pytest.mark.parametrize(
-        ("version", "image"),
-        [
-            (TokenizerVersion.v13, False),
-            (TokenizerVersion.v13, True),
-            (TokenizerVersion.v15, False),
-            (TokenizerVersion.v15, True),
-        ],
-    )
-    def test_closed_true_emits_close_tag(self, version: TokenizerVersion, image: bool) -> None:
-        template = build_test_template(TestConfig(version=version, image=image, think=True))
-        request = build_thinking_assistant_request(
-            user_content="Hi", thinking="Done thinking", text="Hello!", closed=True
-        )
-
-        output = render_template(
-            template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-        )
-        assert "[THINK]Done thinking[/THINK]Hello!" in output
-
-    @pytest.mark.parametrize(
-        ("version", "image"),
-        [
-            (TokenizerVersion.v13, False),
-            (TokenizerVersion.v13, True),
-            (TokenizerVersion.v15, False),
-            (TokenizerVersion.v15, True),
-        ],
-    )
-    def test_closed_false_omits_close_tag(self, version: TokenizerVersion, image: bool) -> None:
-        template = build_test_template(TestConfig(version=version, image=image, think=True))
-        request = build_thinking_assistant_request(user_content="Hi", thinking="Ongoing thought", closed=False)
-
-        output = render_template(
-            template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-        )
-        assert "[THINK]Ongoing thought" in output
-        assert "[/THINK]" not in output
-
-
 class TestPlainThink:
     def test_plain_think_template_produces_correct_output(self) -> None:
         template = build_test_template(TestConfig(version=TokenizerVersion.v11, plain_think=True))
@@ -333,16 +302,6 @@ class TestPlainThink:
         )
         assert "<think>Let me add.</think>4." in output
         assert "[THINK]" not in output
-
-    def test_plain_think_closed_false(self) -> None:
-        template = build_test_template(TestConfig(version=TokenizerVersion.v11, plain_think=True))
-        request = build_thinking_assistant_request(user_content="Hi", thinking="Still thinking...", closed=False)
-
-        output = render_template(
-            template, **build_render_args(request, reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-        )
-        assert "<think>Still thinking..." in output
-        assert "</think>" not in output
 
     def test_plain_think_image_template(self) -> None:
         from mistral_common.protocol.instruct.chunk import ImageURLChunk

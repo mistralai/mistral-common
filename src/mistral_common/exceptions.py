@@ -189,3 +189,15 @@ class InvalidToolException(MistralCommonException):
            message: A human-readable message describing the error.
         """
         super().__init__(message)
+
+
+class InvalidContentChunkException(MistralCommonException):
+    r"""Exception raised for invalid content chunks."""
+
+    def __init__(self, message: str) -> None:
+        r"""Initialize the `InvalidContentChunkException` with a message.
+
+        Args:
+           message: A human-readable message describing the error.
+        """
+        super().__init__(message)

@@ -16,7 +16,7 @@ from tests.integration.chat_recipes import (
     build_tool_call_request,
     build_tool_results_request,
 )
-from tests.utils.chat_templates.configs import TestConfig
+from tests.utils.chat_templates.configs import ALL_CONFIGS, TestConfig, format_config_id
 from tests.utils.chat_templates.helpers import (
     build_render_args,
     build_template_config,
@@ -512,6 +512,71 @@ class TestV7ToolCalls:
         output = render_template(template, **build_render_args(request))
         assert "{}" in output
         assert "greet" in output
+
+    @pytest.mark.parametrize("config", [c for c in ALL_CONFIGS if c.version.has_tools], ids=format_config_id)
+    def test_tool_call_null_arguments_render_like_empty_object(self, config: TestConfig) -> None:
+        template = build_test_template(config=config)
+
+        def render(arguments: str | None) -> str:
+            tool_call = {
+                "id": "abc123def",
+                "type": "function",
+                "function": {"name": "greet", "arguments": arguments},
+            }
+            return render_template(
+                template=template,
+                messages=[
+                    {"role": "user", "content": "Say hi"},
+                    {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+                    {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+                ],
+            )
+
+        output = render(arguments=None)
+        assert "greet" in output
+        assert output == render(arguments="{}")
+
+    @pytest.mark.parametrize(
+        ("version", "spm"),
+        [
+            (TokenizerVersion.v2, False),
+            (TokenizerVersion.v2, True),
+            (TokenizerVersion.v3, False),
+            (TokenizerVersion.v3, True),
+            (TokenizerVersion.v7, False),
+            (TokenizerVersion.v7, True),
+            (TokenizerVersion.v11, False),
+            (TokenizerVersion.v13, False),
+            (TokenizerVersion.v15, False),
+        ],
+    )
+    @pytest.mark.parametrize("arguments", [None, "", {}])
+    def test_tool_call_null_and_empty_arguments_render_as_empty_object(
+        self,
+        version: TokenizerVersion,
+        spm: bool,
+        arguments: str | dict[str, object] | None,
+    ) -> None:
+        template = build_test_template(config=TestConfig(version=version, spm=spm))
+        tools = [{"type": "function", "function": {"name": "greet", "parameters": {"type": "object"}}}]
+
+        def _messages(args: str | dict[str, object] | None) -> list[dict[str, Any]]:
+            return [
+                {"role": "user", "content": "Say hi"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "abc123def", "type": "function", "function": {"name": "greet", "arguments": args}}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+            ]
+
+        expected = render_template(template=template, messages=_messages(args="{}"), tools=tools)
+        actual = render_template(template=template, messages=_messages(args=arguments), tools=tools)
+        assert actual == expected
+        assert "null" not in actual
 
 
 class TestV11ToolCalls:

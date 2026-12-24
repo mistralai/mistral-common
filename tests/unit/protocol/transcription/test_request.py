@@ -9,7 +9,7 @@ from openai.types.audio.transcription_create_params import TranscriptionCreatePa
 from pydantic import ValidationError
 from pydantic_extra_types.language_code import LanguageAlpha2
 
-from mistral_common.exceptions import AudioDecodeException
+from mistral_common.exceptions import AudioDecodeException, InvalidRequestException
 from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
@@ -94,6 +94,26 @@ def test_transcription_request_to_openai_preserves_buffer_and_from_openai_canoni
     assert TranscriptionRequest.from_openai(exported) == TranscriptionRequest(
         audio=canonical_audio, model="model", language=None, target_streaming_delay_ms=None
     )
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_transcription_request_to_openai_names_extensible_wav_as_wav(representation: str) -> None:
+    raw_audio = audio_bytes(samples=np.zeros(160, dtype=np.float32), fmt="WAVEX")
+    audio = base64.b64encode(raw_audio).decode("ascii") if representation == "base64" else raw_audio
+    file: object = TranscriptionRequest(audio=audio, language=None).to_openai()["file"]
+
+    assert isinstance(file, io.BytesIO)
+    assert file.name == "audio.wav"
+
+
+def test_transcription_request_from_openai_multichannel_strict_option() -> None:
+    samples = np.array([[0.5, -0.25], [-0.5, 0.25]], dtype=np.float32)
+    raw_audio = audio_bytes(samples=samples, fmt="wav")
+    request = TranscriptionRequest.from_openai({"file": io.BytesIO(raw_audio)})
+    assert isinstance(request.audio, str)
+    np.testing.assert_array_equal(Audio.from_base64(request.audio).audio_array, samples.mean(axis=1))
+    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio: .* expected mono\.$"):
+        TranscriptionRequest.from_openai({"file": io.BytesIO(raw_audio)}, strict=True)
 
 
 def test_transcription_request_to_openai_rejects_invalid_audio_bytes() -> None:
@@ -189,6 +209,11 @@ def test_transcription_request_json_serializes_bytes_as_base64() -> None:
     expected = TranscriptionRequest(audio=base64.b64encode(b"RIFF\xff\xfb\xef").decode("ascii"), language=None)
 
     assert TranscriptionRequest.model_validate_json(request.model_dump_json()) == expected
+
+
+def test_transcription_request_from_openai_rejects_missing_file() -> None:
+    with pytest.raises(InvalidRequestException, match="file must be provided for transcription requests."):
+        TranscriptionRequest.from_openai({"model": "model"})
 
 
 @pytest.mark.parametrize("representation", ["base64", "bytes"])

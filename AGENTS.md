@@ -138,6 +138,7 @@ mistral-common/
 - Use `mistral_common.imports` helpers (`is_package_installed`, `assert_package_installed`, and the `is_*_installed` / `assert_*_installed` helpers) instead of ad-hoc `try/except ImportError` flags
 - Use `TYPE_CHECKING` blocks for type-only imports
 - Do NOT use `from __future__ import annotations`
+- Keep module boundaries clean and avoid backwards imports across layers (e.g. audio utilities belong in `tokens/tokenizers/audio.py`, not imported from `protocol/instruct/chunk.py`)
 
 ### Type Hints (Required)
 - Use Python's type hints extensively
@@ -150,6 +151,9 @@ mistral-common/
 - Never expose sensitive user data in exception messages or chained tracebacks — including message text/chunks, tool names/arguments/JSON schemas/tool-call IDs, image/audio URLs, local file paths, base64 payloads, voice names, or Pydantic `input_value`
 - Inherit Pydantic models from `MistralBase` (which sets `hide_input_in_errors=True`)
 - Use `raise ... from None` when wrapping exceptions whose messages may contain sensitive user data (such as `requests`, `OSError`, or `jsonschema.exceptions.SchemaError`), and do not attach `request`/`response` objects to re-raised HTTP exceptions
+- Prefer raising explicit exceptions over silent catch-and-fallback; do not swallow errors on malformed input or incompatible arguments
+- Only catch and fall back when there is a concrete, documented rationale (e.g. a known compatibility boundary), and narrow the caught exception types so unrelated errors are never masked
+- Handle enums, message roles, content chunk types, and tokenizer versions exhaustively with explicit branches and an `else: raise ...` or `typing.assert_never(...)` fallback—never rely on implicit `else:` fallthroughs or silent skips.
 
 ### FastAPI / Async
 - Do NOT declare FastAPI route handlers as `async def` when they perform synchronous blocking I/O (e.g. `requests`) or CPU-bound work (e.g. tokenization/decoding); use plain `def` so FastAPI dispatches them to its worker threadpool instead of blocking the asyncio event loop.
@@ -168,6 +172,14 @@ mistral-common/
 - Aim for high, meaningful coverage. Prioritise tests that verify behaviour over hitting a line-count target.
 - New and changed code should be covered by tests.
 - Avoid coverage-only comments. Prefer restructuring so branches are genuinely reachable and tested (e.g. validate inputs and test the error path) over excluding lines.
+
+### Test quality
+- Parametrize input, format, and mode variants with `@pytest.mark.parametrize` instead of copy-pasting near-identical test functions.
+- Reuse existing test helpers and fixtures in the file or `tests/utils/` rather than rebuilding setup boilerplate.
+- Test public behavior and contracts rather than private helpers or implementation details (for example, do not assert on internal cache parameters or patch private functions when a public boundary works).
+- Keep unit tests under `tests/unit/` fast and isolated; put cross-component or tokenizer parity checks (such as `MistralTokenizer` against chat templates or HuggingFace Transformers) under `tests/integration/`.
+- Any PR touching `integrations/chat_templates/` or request, tool, or media serialization must add real template-vs-tokenizer parity tests in `tests/integration/chat_templates/transformers/` (comparing `encode_transformers` / `encode_transformers_from_openai` against `encode_mistral_common`), not Jinja-only unit tests.
+- Avoid redundant tests that duplicate coverage already provided by sibling tests in the same file.
 
 ### Test organization
 

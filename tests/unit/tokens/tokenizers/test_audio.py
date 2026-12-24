@@ -28,11 +28,12 @@ _BEGIN_AUDIO = 25
 
 @pytest.mark.parametrize("filename", ["clip one.wav", "clip%20one.wav"])
 @pytest.mark.parametrize("host", ["", "localhost"])
-def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: str) -> None:
+@pytest.mark.parametrize("scheme", ["file://", "FILE://", "File://"])
+def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: str, scheme: str) -> None:
     """A local filename and its encoded file URI load the same samples."""
     path = tmp_path / filename
     sf.write(file=path, data=np.zeros(16, dtype=np.float32), samplerate=16_000)
-    uri = path.as_uri().replace("file://", f"file://{host}", 1)
+    uri = path.as_uri().replace("file://", f"{scheme}{host}", 1)
 
     local_audio = Audio.from_file(file=str(path))
     uri_audio = Audio.from_file(file=uri)
@@ -41,9 +42,10 @@ def test_from_file_decodes_only_file_uris(tmp_path: Path, filename: str, host: s
     np.testing.assert_array_equal(uri_audio.audio_array, local_audio.audio_array)
 
 
-def test_from_file_rejects_remote_file_uri_host() -> None:
+@pytest.mark.parametrize("scheme", ["file://", "FILE://", "File://"])
+def test_from_file_rejects_remote_file_uri_host(scheme: str) -> None:
     with pytest.raises(ValueError, match=r"^Unsupported file URI host: only local files are supported\.$"):
-        Audio.from_file(file="file://remote-host/clip.wav")
+        Audio.from_file(file=f"{scheme}remote-host/clip.wav")
 
 
 def _encode(num_samples: int, chunk_length_s: float | None) -> tuple[np.ndarray, list[int]]:
@@ -394,21 +396,57 @@ def test_from_file_rejects_undecodable(tmp_path: Path) -> None:
         Audio.from_file(str(path))
 
 
-def test_from_bytes_rejects_multichannel_strict() -> None:
-    import io
+@pytest.mark.parametrize("source", ["bytes", "base64", "file", "url", "chunk-bytes", "chunk-base64"])
+def test_multichannel_audio_defaults_to_mean_and_can_be_strict(source: str, tmp_path: Path) -> None:
+    samples = np.array([[0.5, -0.25], [-0.5, 0.25], [0.25, 0.75]], dtype=np.float32)
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=samples, samplerate=16_000, format="WAV", subtype="FLOAT")
+    wav_bytes = buffer.getvalue()
+    encoded = base64.b64encode(wav_bytes).decode("ascii")
+    path = tmp_path / "stereo.wav"
+    path.write_bytes(wav_bytes)
 
-    stereo = np.zeros((1600, 2), dtype=np.float32)
-    with io.BytesIO() as buf:
-        sf.write(buf, stereo, 16_000, format="WAV")
-        wav_bytes = buf.getvalue()
+    def load(strict: bool | None) -> Audio:
+        kwargs = {} if strict is None else {"strict": strict}
+        if source == "bytes":
+            return Audio.from_bytes(wav_bytes, **kwargs)
+        if source == "base64":
+            return Audio.from_base64(encoded, **kwargs)
+        if source == "file":
+            return Audio.from_file(str(path), **kwargs)
+        if source == "url":
+            return Audio.from_url("https://example.com/audio.wav", timeout=None, **kwargs)
+        chunk_audio = wav_bytes if source == "chunk-bytes" else encoded
+        return Audio.from_audio_chunk(AudioChunk(input_audio=chunk_audio), **kwargs)
 
-    with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio"):
-        Audio.from_bytes(wav_bytes, strict=True)
+    with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
+        mock_get.return_value.content = wav_bytes
+        for strict in (None, False):
+            audio = load(strict)
+            np.testing.assert_array_equal(audio.audio_array, samples.mean(axis=1))
+            assert audio.sampling_rate == 16_000
+        with pytest.raises(AudioDecodeException, match=r"^Could not decode the audio: .* expected mono\.$"):
+            load(True)
 
-    # non-strict averages the channels down to mono
-    audio = Audio.from_bytes(wav_bytes, strict=False)
-    assert audio.audio_array.ndim == 1
-    assert audio.audio_array.shape == (1600,)
+
+def test_audio_encoder_downmixes_multichannel_http() -> None:
+    samples = np.tile(np.array([[0.5, -0.25]], dtype=np.float32), (1600, 1))
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=samples, samplerate=24_000, format="WAV", subtype="FLOAT")
+    with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
+        mock_get.return_value.content = buffer.getvalue()
+        result = _audio_encoder()(AudioURLChunk(audio_url="https://example.com/audio.wav"))
+    assert result.audio is not None
+    np.testing.assert_array_equal(result.audio.audio_array, samples.mean(axis=1))
+
+
+def test_from_bytes_reports_extensible_wav_as_wav() -> None:
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.zeros(160, dtype=np.float32), samplerate=16_000, format="WAVEX")
+    audio = Audio.from_bytes(audio_bytes=buffer.getvalue())
+
+    assert audio.format == "wav"
+    assert audio.to_base64(format=audio.format, prefix=True).startswith("data:audio/wav;base64,")
 
 
 def test_from_bytes_rejects_undecodable() -> None:

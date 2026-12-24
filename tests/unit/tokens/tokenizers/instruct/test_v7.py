@@ -25,6 +25,7 @@ from mistral_common.protocol.instruct.chunk import (
     TextChunk,
 )
 from mistral_common.protocol.instruct.messages import (
+    AssistantMessage,
     ChatMessage,
     SystemMessage,
     UserMessage,
@@ -1229,13 +1230,6 @@ def test_encode_instruct_rejected(
 # --- Audio decode-error cases (transcription and speech request paths) ---
 
 
-def multichannel_wav_bytes() -> bytes:
-    r"""Build a fresh two-channel 24 kHz float32 WAV of 2,400 zero frames."""
-    buffer = io.BytesIO()
-    sf.write(file=buffer, data=np.zeros(shape=(2_400, 2), dtype=np.float32), samplerate=24_000, format="WAV")
-    return buffer.getvalue()
-
-
 def assert_audio_decode_error(
     *,
     encode: Callable[[], object],
@@ -1303,13 +1297,6 @@ _TRANSCRIPTION_DECODE_ERROR_CASES: tuple[_DecodeErrorCase, ...] = (
         audio=b"not audio",
         cause_type=sf.LibsndfileError,
         cause_message=r"Format not recognised",
-    ),
-    _DecodeErrorCase(
-        case_id="audio-v7-instruct-multichannel-rejected-test",
-        profile=SYNTHETIC_V7_INSTRUCT,
-        audio=multichannel_wav_bytes(),
-        cause_type=None,
-        cause_message=None,
     ),
     _DecodeErrorCase(
         case_id="audio-v7-instruct-empty-audio-rejected-test",
@@ -1443,16 +1430,6 @@ _STREAMING_DECODE_ERROR_CASES: tuple[_StreamingDecodeErrorCase, ...] = (
         cause_message=r"Format not recognised",
     ),
     _StreamingDecodeErrorCase(
-        case_id="audio-v7-offline-multichannel-rejected-test",
-        profile=SYNTHETIC_V7_STREAMING,
-        streaming=StreamingMode.OFFLINE,
-        audio=multichannel_wav_bytes(),
-        error_type=AudioDecodeException,
-        message=r"^Could not decode the audio",
-        cause_type=None,
-        cause_message=None,
-    ),
-    _StreamingDecodeErrorCase(
         case_id="audio-v7-offline-streaming-pad-precedes-decoding-test",
         profile=SYNTHETIC_V7_STREAMING_NO_PAD,
         streaming=StreamingMode.OFFLINE,
@@ -1499,13 +1476,6 @@ _SPEECH_DECODE_ERROR_CASES: tuple[_DecodeErrorCase, ...] = (
         cause_message=r"Format not recognised",
     ),
     _DecodeErrorCase(
-        case_id="audio-v7-speech-multichannel-rejected-test",
-        profile=SYNTHETIC_V7_SPEECH,
-        audio=multichannel_wav_bytes(),
-        cause_type=None,
-        cause_message=None,
-    ),
-    _DecodeErrorCase(
         case_id="audio-v7-speech-decoding-precedes-marker-test",
         profile=SYNTHETIC_V7_SPEECH_NO_MARKER,
         audio="not base64!",
@@ -1531,10 +1501,29 @@ def test_direct_speech_decode_errors(case: _DecodeErrorCase) -> None:
     )
 
 
+def test_chat_multichannel_audio_matches_mono() -> None:
+    buffer = io.BytesIO()
+    stereo = np.tile(np.array([[0.5, -0.25]], dtype=np.float32), (2_400, 1))
+    sf.write(file=buffer, data=stereo, samplerate=24_000, format="WAV", subtype="FLOAT")
+    tokenizer = build_synthetic_v7_audio_tokenizer(profile=SYNTHETIC_V7_INSTRUCT)
+    actual = tokenizer.encode_chat_completion(
+        ChatCompletionRequest(messages=[UserMessage(content=[AudioChunk(input_audio=buffer.getvalue())])]),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
+    mono = io.BytesIO()
+    sf.write(file=mono, data=stereo.mean(axis=1), samplerate=24_000, format="WAV", subtype="FLOAT")
+    expected = tokenizer.encode_chat_completion(
+        ChatCompletionRequest(messages=[UserMessage(content=[AudioChunk(input_audio=mono.getvalue())])]),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    )
+    assert actual.tokens == expected.tokens
+    assert len(actual.audios) == len(expected.audios) == 1
+    np.testing.assert_array_equal(actual.audios[0].audio_array, expected.audios[0].audio_array)
+
+
 _CHAT_RAW_ERROR_CASES = (
     pytest.param("not base64!", AudioDecodeException, r"^Could not decode the audio", id="invalid-base64"),
     pytest.param(b"not audio", AudioDecodeException, r"^Could not decode the audio", id="non-audio-bytes"),
-    pytest.param(multichannel_wav_bytes(), AudioDecodeException, r"^Could not decode the audio", id="multichannel-wav"),
 )
 
 
@@ -1577,3 +1566,11 @@ def test_v7_system_message_audio_placeholder_skips_audio_encoder(
     assert decode_keep(tokenizer=with_audio_tokenizer, tokenized=tokenized) == (
         "<s>[SYSTEM_PROMPT]a[AUDIO][/SYSTEM_PROMPT][INST]b[/INST]"
     )
+
+
+def test_encode_assistant_message_rejects_unexpected_content_type(no_audio_tokenizer: InstructTokenizer) -> None:
+    r"""Reject v7+ assistant messages whose content is neither str nor list."""
+    assert isinstance(no_audio_tokenizer, InstructTokenizerV7)
+    message = AssistantMessage.model_construct(content=123, tool_calls=None, prefix=False)
+    with pytest.raises(expected_exception=AssertionError):
+        no_audio_tokenizer.encode_assistant_message(message=message, is_before_last_user_message=False)

@@ -68,8 +68,7 @@
             {%- if block['type'] == 'text' -%}
                 {{- block['text'] -}}
             {%- elif support_thinking and block['type'] == 'thinking' -%}
-                {{- '<think>' ~ block['thinking'] -}}
-                {%- if (block['closed'] if 'closed' in block else true) -%}{{- '</think>' -}}{%- endif -%}
+                {{- '<think>' ~ block['thinking'] ~ '</think>' -}}
             {%- elif support_images and block['type'] in ['image', 'image_url'] -%}
                 {{- '[IMG]' -}}
             {%- else -%}
@@ -204,10 +203,10 @@
                 {%- if id is not defined or id|length != 9 %}
                     {{- raise_exception('Tool call must have an id of 9 characters or numbers.') }}
                 {%- endif %}
-                {%- if arguments is not string %}
-                    {%- set arguments = arguments|tojson|safe %}
-                {%- elif arguments == '' %}
+                {%- if arguments is none or arguments == '' %}
                     {%- set arguments = '{}' %}
+                {%- elif arguments is not string %}
+                    {%- set arguments = arguments|tojson|safe %}
                 {%- endif %}
                 {{- name ~ '[CALL_ID]' ~ id ~ '[ARGS]' ~ arguments }}
             {%- endfor %}

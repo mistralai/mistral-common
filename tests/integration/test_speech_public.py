@@ -12,14 +12,18 @@ All success cases use the explicitly synthetic ``synthetic-v7-speech-test``
 profile: no released voice-token fidelity is claimed from synthetic mappings.
 """
 
+import io
 from collections.abc import Callable
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.integration.expected_results import assert_public_success, load_expected_success
 from tests.integration.speech_cases import (
     SPEECH_ERROR_CASES,
+    SPEECH_MULTICHANNEL,
     SPEECH_REFERENCE_AUDIO,
     SPEECH_REFERENCE_OVER_PRESET,
     SPEECH_SUCCESS_CASES,
@@ -28,7 +32,7 @@ from tests.integration.speech_cases import (
     PublicSpeechSuccessCase,
 )
 from tests.integration.tokenizer_configurations import SYNTHETIC_V7_SPEECH_AUDIO_TEST, TokenizerConfiguration
-from tests.utils.tokenized import decode_keep
+from tests.utils.tokenized import TOKENIZED_ATOL, TOKENIZED_RTOL, assert_tokenized_equal, decode_keep
 
 
 @pytest.mark.parametrize(argnames="case", argvalues=SPEECH_SUCCESS_CASES, ids=lambda case: case.case_id)
@@ -45,6 +49,20 @@ def test_public_speech_success(
         tokenizer_configuration_id=case.configuration.configuration_id,
     )
     assert_public_success(expected=expected, tokenized=tokenized, decoded_text=decoded_text)
+
+
+def test_public_multichannel_matches_mono_speech(
+    public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+) -> None:
+    request = SPEECH_MULTICHANNEL.build()
+    assert isinstance(request.ref_audio, bytes)
+    stereo, sample_rate = sf.read(io.BytesIO(request.ref_audio), dtype="float32", always_2d=True)
+    mono = io.BytesIO()
+    sf.write(file=mono, data=np.mean(stereo, axis=1), samplerate=sample_rate, format="WAV", subtype="PCM_16")
+    tokenizer = public_tokenizer(SYNTHETIC_V7_SPEECH_AUDIO_TEST)
+    actual = tokenizer.encode_speech_request(request)
+    expected = tokenizer.encode_speech_request(request.model_copy(update={"ref_audio": mono.getvalue()}))
+    assert_tokenized_equal(actual=actual, expected=expected, atol=TOKENIZED_ATOL, rtol=TOKENIZED_RTOL)
 
 
 @pytest.mark.parametrize(argnames="case", argvalues=SPEECH_ERROR_CASES, ids=lambda case: case.case_id)

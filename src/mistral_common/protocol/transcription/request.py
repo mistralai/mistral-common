@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import Field, model_validator
 from pydantic_extra_types.language_code import LanguageAlpha2
 
+from mistral_common.exceptions import InvalidRequestException
 from mistral_common.imports import assert_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.chunk import SerializableAudio, _detect_audio_format
@@ -187,7 +188,7 @@ class TranscriptionRequest(BaseCompletionRequest):
             A TranscriptionRequest instance with the audio base64-encoded.
 
         Raises:
-            AssertionError: If no "file" entry is present.
+            InvalidRequestException: If no "file" entry is present.
             ValueError: If both "seed" and `random_seed` are specified.
         """
         if "seed" in openai_request and "random_seed" in openai_request:
@@ -200,7 +201,8 @@ class TranscriptionRequest(BaseCompletionRequest):
             if (k in cls.model_fields and not (v is None and k in ["temperature", "top_p"]))
         }
 
-        assert file is not None, file
+        if file is None:
+            raise InvalidRequestException("file must be provided for transcription requests.")
         if isinstance(file, io.BytesIO):
             audio_bytes = file.getvalue()
         else:

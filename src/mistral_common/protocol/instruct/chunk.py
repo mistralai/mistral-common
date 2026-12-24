@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from pydantic import ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
 from mistral_common.base import MistralBase
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import InvalidContentChunkException, InvalidRequestException
 from mistral_common.image import SerializableImage
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
 from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
@@ -17,6 +17,20 @@ if is_soundfile_installed():
     import soundfile as sf
 if TYPE_CHECKING:
     from mistral_common.tokens.tokenizers.audio import Audio
+
+
+def _normalize_audio_format(format: str) -> str:
+    r"""Convert a soundfile format name to the name used outside of soundfile.
+
+    Args:
+        format: The major format name reported by soundfile (e.g. "WAV", "MP3").
+
+    Returns:
+        The lowercase format name, with "WAVEX" reported as "wav".
+    """
+    # libsndfile reports WAV files with a WAVE_FORMAT_EXTENSIBLE header as a separate "WAVEX" format,
+    # which is neither a file extension nor a format name that OpenAI accepts.
+    return "wav" if format == "WAVEX" else format.lower()
 
 
 def _detect_audio_format(data: str | bytes) -> str:
@@ -49,8 +63,7 @@ def _detect_audio_format(data: str | bytes) -> str:
         info = sf.info(io.BytesIO(audio_bytes))
     except RuntimeError as e:
         raise ValueError("Failed to detect audio format. Verify that the given file is valid wav or mp3.") from e
-    fmt: str = info.format.lower()
-    return fmt
+    return _normalize_audio_format(format=info.format)
 
 
 def _serialize_audio_to_base64(audio: str | bytes) -> str:
@@ -155,9 +168,10 @@ class ImageChunk(BaseContentChunk):
     image encoder.
 
     Attributes:
-        image: The image to send to the model. Accepts a PIL image, a URL
-            (http/https), a base64-encoded string (optionally with a
-            data:...;base64, prefix), or a local file path.
+        image: The image to send to the model. Accepts a PIL image, raw
+            encoded image bytes, or a base64-encoded string (optionally with a
+            data:...;base64, prefix). Use `ImageURLChunk` for http(s) and file
+            URLs.
 
     Examples:
         >>> from PIL import Image
@@ -184,20 +198,23 @@ class ImageChunk(BaseContentChunk):
 
         Args:
             openai_chunk: Dictionary with "type" set to `image_url` and an
-                `image_url` -> "url" entry (URL or base64 data URL).
+                `image_url` -> "url" entry holding a base64 data URL. Use
+                `ImageURLChunk.from_openai` for http(s) and file URLs.
 
         Returns:
             An ImageChunk with the base64 prefix stripped if present.
 
         Raises:
-            AssertionError: If the chunk type is not `image_url` or the
+            InvalidContentChunkException: If the chunk type is not `image_url` or the
                 `image_url` entry is malformed.
             ValueError: If the URL is a malformed data URL.
         """
-        assert openai_chunk.get("type") == "image_url", openai_chunk
+        if openai_chunk.get("type") != "image_url":
+            raise InvalidContentChunkException("Expected chunk type 'image_url'.")
 
-        image_url_dict = openai_chunk["image_url"]
-        assert isinstance(image_url_dict, dict) and "url" in image_url_dict, image_url_dict
+        image_url_dict = openai_chunk.get("image_url")
+        if not isinstance(image_url_dict, Mapping) or "url" not in image_url_dict:
+            raise InvalidContentChunkException("image_url must be a mapping containing a 'url' key.")
 
         url = maybe_strip_base64_data_url_prefix(image_url_dict["url"])
 
@@ -278,11 +295,11 @@ class ImageURLChunk(BaseContentChunk):
             An ImageURLChunk with the `image_url` parsed from the OpenAI format.
 
         Raises:
-            InvalidRequestException: If the `image_url` key is missing.
+            InvalidContentChunkException: If the `image_url` key is missing.
         """
         if "image_url" not in openai_chunk:
-            raise InvalidRequestException("image_url must be provided for image_url chunks.")
-        return cls.model_validate({"image_url": openai_chunk["image_url"]})
+            raise InvalidContentChunkException("image_url must be provided for image_url chunks.")
+        return cls.model_validate({"image_url": openai_chunk["image_url"]}, extra="ignore")
 
 
 class AudioURL(MistralBase):
@@ -500,13 +517,10 @@ class ThinkChunk(BaseContentChunk):
 
     Attributes:
         thinking: The thinking text content.
-        closed: If `True` (default), the thinking section is complete. If `False`,
-            the thinking is ongoing (e.g., mid-stream during generation).
     """
 
     type: Literal[ChunkTypes.thinking] = ChunkTypes.thinking
     thinking: str
-    closed: bool = Field(default=True, description="Whether the thinking chunk is closed or not.")
 
     def to_openai(self) -> dict[str, Any]:
         r"""Converts the chunk to the OpenAI format."""
@@ -534,17 +548,24 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
         The ContentChunk instance corresponding to the OpenAI chunk type.
 
     Raises:
-        InvalidRequestException: If the chunk is not a mapping.
-        ValueError: If the chunk has no "type" field or the type is unknown.
+        InvalidContentChunkException: If the chunk is not a mapping, has no
+            "type" field, or has an unknown type.
     """
     if not isinstance(openai_content_chunks, Mapping):
-        raise InvalidRequestException(f"Content chunk must be a mapping, got {type(openai_content_chunks).__name__}.")
+        raise InvalidContentChunkException(
+            f"Content chunk must be a mapping, got {type(openai_content_chunks).__name__}."
+        )
     content_type_str = openai_content_chunks.get("type")
 
     if content_type_str is None:
-        raise ValueError("Content chunk must have a type field.")
+        raise InvalidContentChunkException("Content chunk must have a type field.")
 
-    content_type = ChunkTypes(content_type_str)
+    try:
+        content_type = ChunkTypes(content_type_str)
+    except ValueError:
+        raise InvalidContentChunkException(
+            f"Unknown content chunk type. Expected one of: {', '.join(ChunkTypes)}."
+        ) from None
 
     if content_type == ChunkTypes.text:
         return TextChunk.from_openai(openai_content_chunks)
@@ -561,4 +582,4 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
     elif content_type == ChunkTypes.thinking:
         return ThinkChunk.from_openai(openai_content_chunks)
     else:
-        raise ValueError(f"Unknown content chunk type: {content_type}")
+        raise InvalidContentChunkException(f"Unknown content chunk type. Expected one of: {', '.join(ChunkTypes)}.")

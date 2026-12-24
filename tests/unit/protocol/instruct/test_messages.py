@@ -7,7 +7,14 @@ import pytest
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
-from mistral_common.exceptions import InvalidAssistantMessageException, InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+    InvalidUserMessageException,
+    MistralCommonException,
+)
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURL, ImageURLChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -83,8 +90,10 @@ def test_tool_preserves_non_thinking_content() -> None:
 
 
 def test_tool_message_from_openai_rejects_missing_tool_call_id() -> None:
-    with pytest.raises(InvalidRequestException, match="tool_call_id must be provided for tool messages."):
+    with pytest.raises(InvalidToolMessageException, match="tool_call_id must be provided for tool messages.") as exc:
         ToolMessage.from_openai({"role": "tool", "content": "sunny"})
+
+    assert not isinstance(exc.value, InvalidRequestException)
 
 
 def test_tool_message_from_openai_accepts_explicit_none_tool_call_id() -> None:
@@ -94,24 +103,57 @@ def test_tool_message_from_openai_accepts_explicit_none_tool_call_id() -> None:
 
 
 def test_tool_message_to_openai_rejects_missing_tool_call_id() -> None:
-    with pytest.raises(InvalidRequestException, match="tool_call_id must be provided for tool messages."):
+    with pytest.raises(InvalidToolMessageException, match="tool_call_id must be provided for tool messages.") as exc:
         ToolMessage(content="sunny").to_openai()
+
+    assert not isinstance(exc.value, InvalidRequestException)
 
 
 @pytest.mark.parametrize(
-    ("message_cls", "openai_message"),
+    ("message_cls", "openai_message", "expected_exc"),
     [
-        pytest.param(UserMessage, {"role": "user"}, id="user"),
-        pytest.param(SystemMessage, {"role": "system"}, id="system"),
-        pytest.param(ToolMessage, {"role": "tool", "tool_call_id": "c1"}, id="tool"),
+        pytest.param(UserMessage, {"role": "user"}, InvalidUserMessageException, id="user"),
+        pytest.param(SystemMessage, {"role": "system"}, InvalidSystemPromptException, id="system"),
+        pytest.param(ToolMessage, {"role": "tool", "tool_call_id": "c1"}, InvalidToolMessageException, id="tool"),
     ],
 )
 def test_message_from_openai_rejects_missing_content(
-    message_cls: type[UserMessage | SystemMessage | ToolMessage], openai_message: dict[str, Any]
+    message_cls: type[UserMessage | SystemMessage | ToolMessage],
+    openai_message: dict[str, Any],
+    expected_exc: type[MistralCommonException],
 ) -> None:
     role = openai_message["role"]
-    with pytest.raises(InvalidRequestException, match=f"content must be provided for {role} messages."):
+    with pytest.raises(expected_exc, match=f"content must be provided for {role} messages.") as exc:
         message_cls.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+@pytest.mark.parametrize(
+    ("message_cls", "openai_message", "expected_exc"),
+    [
+        pytest.param(UserMessage, {"role": "user", "content": 123}, InvalidUserMessageException, id="user"),
+        pytest.param(SystemMessage, {"role": "system", "content": 123}, InvalidSystemPromptException, id="system"),
+        pytest.param(
+            AssistantMessage, {"role": "assistant", "content": 123}, InvalidAssistantMessageException, id="assistant"
+        ),
+        pytest.param(
+            ToolMessage,
+            {"role": "tool", "tool_call_id": "c1", "content": 123},
+            InvalidToolMessageException,
+            id="tool",
+        ),
+    ],
+)
+def test_message_from_openai_rejects_unsupported_content_type(
+    message_cls: type[UserMessage | SystemMessage | AssistantMessage | ToolMessage],
+    openai_message: dict[str, Any],
+    expected_exc: type[MistralCommonException],
+) -> None:
+    with pytest.raises(expected_exc, match=r"^Unknown content type: int$") as exc:
+        message_cls.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
 
 
 @pytest.mark.parametrize(
@@ -190,15 +232,15 @@ def test_message_rejects_forbidden_chunk_for_role(
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "thinking", "thinking": "Hello", "closed": True},
-                    {"type": "thinking", "thinking": "Hello", "closed": False},
+                    {"type": "thinking", "thinking": "Hello"},
+                    {"type": "thinking", "thinking": "World"},
                     {"type": "text", "text": "Hi"},
                 ],
             },
             AssistantMessage(
                 content=[
-                    ThinkChunk(thinking="Hello", closed=True),
-                    ThinkChunk(thinking="Hello", closed=False),
+                    ThinkChunk(thinking="Hello"),
+                    ThinkChunk(thinking="World"),
                     TextChunk(text="Hi"),
                 ]
             ),
@@ -265,12 +307,10 @@ def test_message_rejects_forbidden_chunk_for_role(
                 "role": "system",
                 "content": [
                     {"type": "text", "text": "You are a helpful assistant."},
-                    {"type": "thinking", "thinking": "Hello", "closed": False},
+                    {"type": "thinking", "thinking": "Hello"},
                 ],
             },
-            SystemMessage(
-                content=[TextChunk(text="You are a helpful assistant."), ThinkChunk(thinking="Hello", closed=False)]
-            ),
+            SystemMessage(content=[TextChunk(text="You are a helpful assistant."), ThinkChunk(thinking="Hello")]),
             False,
             id="system-text-and-thinking",
         ),
@@ -376,7 +416,7 @@ def test_finetuning_assistant_message_openai_round_trip_omits_weight() -> None:
     [
         pytest.param(
             {"role": "assistant", "content": "Hi", "reasoning": "Let me think..."},
-            AssistantMessage(content=[ThinkChunk(thinking="Let me think...", closed=True), TextChunk(text="Hi")]),
+            AssistantMessage(content=[ThinkChunk(thinking="Let me think..."), TextChunk(text="Hi")]),
             id="reasoning-before-string-content",
         ),
         pytest.param(
@@ -386,12 +426,12 @@ def test_finetuning_assistant_message_openai_round_trip_omits_weight() -> None:
                 "reasoning": "Thinking aloud",
                 "reasoning_content": "Thinking aloud",
             },
-            AssistantMessage(content=[ThinkChunk(thinking="Thinking aloud", closed=True)]),
+            AssistantMessage(content=[ThinkChunk(thinking="Thinking aloud")]),
             id="matching-reasoning-fields-without-content",
         ),
         pytest.param(
             {"role": "assistant", "reasoning": "Thinking aloud"},
-            AssistantMessage(content=[ThinkChunk(thinking="Thinking aloud", closed=True)]),
+            AssistantMessage(content=[ThinkChunk(thinking="Thinking aloud")]),
             id="reasoning-without-content",
         ),
         pytest.param(
@@ -400,12 +440,12 @@ def test_finetuning_assistant_message_openai_round_trip_omits_weight() -> None:
                 "content": [{"type": "text", "text": "Hello"}],
                 "reasoning": "Deep thought",
             },
-            AssistantMessage(content=[ThinkChunk(thinking="Deep thought", closed=True), TextChunk(text="Hello")]),
+            AssistantMessage(content=[ThinkChunk(thinking="Deep thought"), TextChunk(text="Hello")]),
             id="reasoning-before-text-chunk",
         ),
         pytest.param(
             {"role": "assistant", "content": "Hi", "reasoning_content": "Only reasoning"},
-            AssistantMessage(content=[ThinkChunk(thinking="Only reasoning", closed=True), TextChunk(text="Hi")]),
+            AssistantMessage(content=[ThinkChunk(thinking="Only reasoning"), TextChunk(text="Hi")]),
             id="reasoning-content-before-string-content",
         ),
         pytest.param(
@@ -427,8 +467,34 @@ def test_from_openai_reasoning_in_assistant_message(openai_message: dict[str, An
 def test_from_openai_rejects_differing_reasoning_fields() -> None:
     openai_message = {"role": "assistant", "content": "Hi", "reasoning": "Primary", "reasoning_content": "Fallback"}
 
-    with pytest.raises(ValueError, match=r"`reasoning_content` and `reasoning` should be equal"):
+    with pytest.raises(
+        InvalidAssistantMessageException, match=r"`reasoning_content` and `reasoning` should be equal"
+    ) as exc:
         AssistantMessage.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+def test_assistant_message_from_openai_rejects_non_list_tool_calls() -> None:
+    openai_message: dict[str, Any] = {"role": "assistant", "content": "Hi", "tool_calls": {"name": "secret"}}
+
+    with pytest.raises(InvalidAssistantMessageException, match=r"^tool_calls must be a list, got dict\.$") as exc:
+        AssistantMessage.from_openai(openai_message)
+
+    assert not isinstance(exc.value, InvalidRequestException)
+    assert "secret" not in str(exc.value)
+
+
+def test_assistant_message_to_openai_rejects_unsupported_reasoning_field_format() -> None:
+    message = AssistantMessage(content=[ThinkChunk(thinking="secret"), TextChunk(text="Hi")])
+
+    with pytest.raises(
+        InvalidAssistantMessageException, match=r"^Unsupported reasoning_field_format\. Expected one of: "
+    ) as exc:
+        message.to_openai(reasoning_field_format="secret_format")  # type: ignore[arg-type]
+
+    assert not isinstance(exc.value, InvalidRequestException)
+    assert "secret_format" not in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -437,7 +503,7 @@ def test_from_openai_rejects_differing_reasoning_fields() -> None:
         pytest.param(
             {
                 "role": "assistant",
-                "content": [{"type": "thinking", "thinking": "hmm", "closed": True}, {"type": "text", "text": "Hi"}],
+                "content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Hi"}],
                 "reasoning": "also thinking",
             },
             id="reasoning-with-thinking-and-text-chunks",
@@ -445,7 +511,7 @@ def test_from_openai_rejects_differing_reasoning_fields() -> None:
         pytest.param(
             {
                 "role": "assistant",
-                "content": [{"type": "thinking", "thinking": "hmm", "closed": True}],
+                "content": [{"type": "thinking", "thinking": "hmm"}],
                 "reasoning_content": "also thinking",
             },
             id="reasoning-content-with-thinking-chunk",
@@ -453,7 +519,7 @@ def test_from_openai_rejects_differing_reasoning_fields() -> None:
         pytest.param(
             {
                 "role": "assistant",
-                "content": [{"type": "thinking", "thinking": "hmm", "closed": True}],
+                "content": [{"type": "thinking", "thinking": "hmm"}],
                 "reasoning": "also thinking",
                 "reasoning_content": "also thinking",
             },
@@ -469,17 +535,17 @@ def test_from_openai_rejects_thinking_chunks_with_reasoning_fields(openai_messag
 def test_non_leading_think_chunks_are_allowed_at_construction() -> None:
     message = AssistantMessage(
         content=[
-            ThinkChunk(thinking="First", closed=True),
+            ThinkChunk(thinking="First"),
             TextChunk(text="Reply"),
-            ThinkChunk(thinking="Third", closed=False),
+            ThinkChunk(thinking="Third"),
         ]
     )
 
     assert message == AssistantMessage(
         content=[
-            ThinkChunk(thinking="First", closed=True),
+            ThinkChunk(thinking="First"),
             TextChunk(text="Reply"),
-            ThinkChunk(thinking="Third", closed=False),
+            ThinkChunk(thinking="Third"),
         ]
     )
 
@@ -488,15 +554,15 @@ def test_non_leading_think_chunks_are_allowed_at_construction() -> None:
     "content",
     [
         pytest.param(
-            [ThinkChunk(thinking="First", closed=True), TextChunk(text="Reply"), ThinkChunk(thinking="Third")],
+            [ThinkChunk(thinking="First"), TextChunk(text="Reply"), ThinkChunk(thinking="Third")],
             id="think-after-text",
         ),
         pytest.param(
-            [TextChunk(text="Reply"), ThinkChunk(thinking="After", closed=True)],
+            [TextChunk(text="Reply"), ThinkChunk(thinking="After")],
             id="think-after-only-text",
         ),
         pytest.param(
-            [TextChunk(text="A"), TextChunk(text="B"), ThinkChunk(thinking="End", closed=True)],
+            [TextChunk(text="A"), TextChunk(text="B"), ThinkChunk(thinking="End")],
             id="think-after-multiple-text-chunks",
         ),
     ],
@@ -515,12 +581,12 @@ def test_non_leading_think_chunks_are_rejected_by_to_openai(
     ("message", "reasoning_field_format", "expected"),
     [
         pytest.param(
-            AssistantMessage(content=[ThinkChunk(thinking="Deep thought", closed=True), TextChunk(text="Answer")]),
+            AssistantMessage(content=[ThinkChunk(thinking="Deep thought"), TextChunk(text="Answer")]),
             ReasoningFieldFormat.thinking_chunks,
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "thinking", "thinking": "Deep thought", "closed": True},
+                    {"type": "thinking", "thinking": "Deep thought"},
                     {"type": "text", "text": "Answer"},
                 ],
             },
@@ -529,8 +595,8 @@ def test_non_leading_think_chunks_are_rejected_by_to_openai(
         pytest.param(
             AssistantMessage(
                 content=[
-                    ThinkChunk(thinking="First", closed=True),
-                    ThinkChunk(thinking="Second", closed=False),
+                    ThinkChunk(thinking="First"),
+                    ThinkChunk(thinking="Second"),
                     TextChunk(text="Reply"),
                 ]
             ),
@@ -538,21 +604,21 @@ def test_non_leading_think_chunks_are_rejected_by_to_openai(
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "thinking", "thinking": "First", "closed": True},
-                    {"type": "thinking", "thinking": "Second", "closed": False},
+                    {"type": "thinking", "thinking": "First"},
+                    {"type": "thinking", "thinking": "Second"},
                     {"type": "text", "text": "Reply"},
                 ],
             },
-            id="thinking-chunks-preserve-order-and-closure",
+            id="thinking-chunks-preserve-order",
         ),
         pytest.param(
-            AssistantMessage(content=[ThinkChunk(thinking="Let me think", closed=True), TextChunk(text="Done")]),
+            AssistantMessage(content=[ThinkChunk(thinking="Let me think"), TextChunk(text="Done")]),
             ReasoningFieldFormat.reasoning,
             {"role": "assistant", "reasoning": "Let me think", "content": "Done"},
             id="reasoning-single-leading-chunk",
         ),
         pytest.param(
-            AssistantMessage(content=[ThinkChunk(thinking="Pondering", closed=True), TextChunk(text="Result")]),
+            AssistantMessage(content=[ThinkChunk(thinking="Pondering"), TextChunk(text="Result")]),
             ReasoningFieldFormat.reasoning_content,
             {"role": "assistant", "reasoning_content": "Pondering", "content": "Result"},
             id="reasoning-content-single-leading-chunk",
@@ -560,8 +626,8 @@ def test_non_leading_think_chunks_are_rejected_by_to_openai(
         pytest.param(
             AssistantMessage(
                 content=[
-                    ThinkChunk(thinking="Part 1", closed=True),
-                    ThinkChunk(thinking="Part 2", closed=True),
+                    ThinkChunk(thinking="Part 1"),
+                    ThinkChunk(thinking="Part 2"),
                     TextChunk(text="Final"),
                 ]
             ),
@@ -570,13 +636,13 @@ def test_non_leading_think_chunks_are_rejected_by_to_openai(
             id="reasoning-joins-leading-chunks",
         ),
         pytest.param(
-            AssistantMessage(content=[ThinkChunk(thinking="Just thinking", closed=True)]),
+            AssistantMessage(content=[ThinkChunk(thinking="Just thinking")]),
             ReasoningFieldFormat.thinking_chunks,
-            {"role": "assistant", "content": [{"type": "thinking", "thinking": "Just thinking", "closed": True}]},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "Just thinking"}]},
             id="thinking-chunks-without-text",
         ),
         pytest.param(
-            AssistantMessage(content=[ThinkChunk(thinking="Only reasoning", closed=True)]),
+            AssistantMessage(content=[ThinkChunk(thinking="Only reasoning")]),
             ReasoningFieldFormat.reasoning,
             {"role": "assistant", "reasoning": "Only reasoning"},
             id="reasoning-without-text",
@@ -584,7 +650,7 @@ def test_non_leading_think_chunks_are_rejected_by_to_openai(
         pytest.param(
             AssistantMessage(
                 content=[
-                    ThinkChunk(thinking="Think", closed=True),
+                    ThinkChunk(thinking="Think"),
                     TextChunk(text="A"),
                     TextChunk(text="B"),
                 ]
@@ -623,7 +689,7 @@ def test_to_openai_converts_thinking_format(
     ("content", "expected"),
     [
         pytest.param(
-            [ThinkChunk(thinking="Hmm", closed=True), TextChunk(text="Answer")],
+            [ThinkChunk(thinking="Hmm"), TextChunk(text="Answer")],
             {"role": "assistant", "reasoning": "Hmm", "content": "Answer"},
             id="think-and-text",
         ),
@@ -650,36 +716,6 @@ def test_to_openai_does_not_warn_without_think_chunks() -> None:
         result = message.to_openai()
 
     assert result == {"role": "assistant", "content": "Plain text"}
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        pytest.param([ThinkChunk(thinking="Still thinking", closed=False)], id="single-open"),
-        pytest.param(
-            [ThinkChunk(thinking="Done", closed=True), ThinkChunk(thinking="Still thinking", closed=False)],
-            id="closed-then-open",
-        ),
-    ],
-)
-@pytest.mark.parametrize(
-    "reasoning_field_format",
-    [None, ReasoningFieldFormat.reasoning, ReasoningFieldFormat.reasoning_content],
-)
-def test_to_openai_rejects_open_think_chunk_in_flat_reasoning_format(
-    content: list[Any],
-    reasoning_field_format: ReasoningFieldFormat | None,
-) -> None:
-    message = AssistantMessage(content=content, prefix=True)
-    with pytest.raises(InvalidAssistantMessageException, match="closed=False"):
-        message.to_openai(reasoning_field_format=reasoning_field_format)
-
-
-def test_to_openai_round_trip_preserves_open_think_chunk_with_thinking_chunks() -> None:
-    message = AssistantMessage(content=[ThinkChunk(thinking="Still thinking", closed=False)], prefix=True)
-    exported = message.to_openai(reasoning_field_format=ReasoningFieldFormat.thinking_chunks)
-    rebuilt = AssistantMessage.from_openai(exported)
-    assert rebuilt.content == [ThinkChunk(thinking="Still thinking", closed=False)]
 
 
 def test_to_openai_does_not_warn_with_none_content() -> None:

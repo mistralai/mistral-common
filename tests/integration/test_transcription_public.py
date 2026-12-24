@@ -24,10 +24,14 @@ from tests.integration.expected_results import assert_public_success, load_expec
 from tests.integration.tokenizer_configurations import (
     PINNED_V7_AUDIO_TEST,
     PINNED_V7_REALTIME_TEST,
+    SYNTHETIC_V7_INSTRUCT_AUDIO_TEST,
+    SYNTHETIC_V7_STREAMING_AUDIO_TEST,
     TokenizerConfiguration,
 )
 from tests.integration.transcription_cases import (
     TRANSCRIPTION_ERROR_CASES,
+    TRANSCRIPTION_MULTICHANNEL,
+    TRANSCRIPTION_OFFLINE_MULTICHANNEL,
     TRANSCRIPTION_REALTIME_OFFLINE_DEFAULT_DELAY,
     TRANSCRIPTION_REALTIME_OFFLINE_DELAY_0MS,
     TRANSCRIPTION_REALTIME_ONLINE_EMPTY_PREFILL_DEFAULT_DELAY,
@@ -35,6 +39,7 @@ from tests.integration.transcription_cases import (
     PublicTranscriptionErrorCase,
     PublicTranscriptionSuccessCase,
 )
+from tests.integration.transcription_recipes import TranscriptionRecipe
 from tests.utils.tokenized import (
     TOKENIZED_ATOL,
     TOKENIZED_RTOL,
@@ -57,6 +62,29 @@ def test_public_transcription_success(
         tokenizer_configuration_id=case.configuration.configuration_id,
     )
     assert_public_success(expected=expected, tokenized=tokenized, decoded_text=decoded_text)
+
+
+@pytest.mark.parametrize(
+    ("recipe", "configuration"),
+    [
+        (TRANSCRIPTION_MULTICHANNEL, SYNTHETIC_V7_INSTRUCT_AUDIO_TEST),
+        (TRANSCRIPTION_OFFLINE_MULTICHANNEL, SYNTHETIC_V7_STREAMING_AUDIO_TEST),
+    ],
+)
+def test_public_multichannel_matches_mono_transcription(
+    recipe: TranscriptionRecipe,
+    configuration: TokenizerConfiguration,
+    public_tokenizer: Callable[[TokenizerConfiguration], MistralTokenizer],
+) -> None:
+    request = recipe.build()
+    assert isinstance(request.audio, bytes)
+    stereo, sample_rate = sf.read(io.BytesIO(request.audio), dtype="float32", always_2d=True)
+    mono = io.BytesIO()
+    sf.write(file=mono, data=stereo.mean(axis=1), samplerate=sample_rate, format="WAV", subtype="PCM_16")
+    tokenizer = public_tokenizer(configuration)
+    actual = tokenizer.encode_transcription(request)
+    expected = tokenizer.encode_transcription(request.model_copy(update={"audio": mono.getvalue()}))
+    assert_tokenized_equal(actual=actual, expected=expected, atol=TOKENIZED_ATOL, rtol=TOKENIZED_RTOL)
 
 
 @pytest.mark.parametrize(argnames="case", argvalues=TRANSCRIPTION_ERROR_CASES, ids=lambda case: case.case_id)

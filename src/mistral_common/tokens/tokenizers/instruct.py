@@ -1347,6 +1347,8 @@ class InstructTokenizerV7(InstructTokenizerV3):
                     f"and {len(audios)} audios."
                 )
                 curr_tokens += content_tokens
+            else:
+                assert_never(message.content)
         if message.tool_calls:
             curr_tokens += self._encode_tool_calls_in_assistant_message(message)
         if not message.prefix:
@@ -1468,7 +1470,10 @@ class InstructTokenizerV13(InstructTokenizerV11):
         audio_encoder: AudioEncoder | None = None,
     ) -> None:
         super().__init__(tokenizer, image_encoder, audio_encoder)
-        assert isinstance(tokenizer, Tekkenizer), f"Tokenizer must be a Tekkenizer. Got {type(tokenizer)}"
+        if not isinstance(tokenizer, Tekkenizer):
+            raise TokenizerException(
+                f"Tokenizer version {tokenizer.version.value} requires a Tekkenizer. Got {type(tokenizer).__name__}"
+            )
         if (
             SpecialTokens.begin_think.value in tokenizer._special_tokens_reverse_vocab
             and SpecialTokens.end_think.value in tokenizer._special_tokens_reverse_vocab
@@ -1519,12 +1524,14 @@ class InstructTokenizerV13(InstructTokenizerV11):
             content_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
             images: list[np.ndarray] = []
             audios: list[Audio] = []
-        else:
+        elif isinstance(message.content, list):
             content_tokens, images, audios = self._encode_content_chunks(
                 content=message.content,
                 force_img_first=True,
                 media_encoding_policy=media_encoding_policy,
             )
+        else:
+            assert_never(message.content)
 
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,
@@ -1544,10 +1551,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
         assert self.BEGIN_THINK is not None, "think tokens are not available for this tokenizer."
         assert self.END_THINK is not None, "think tokens are not available for this tokenizer."
         tokens = self.tokenizer.encode(chunk.thinking, bos=False, eos=False)
-        think_tokens = [self.BEGIN_THINK, *tokens]
-        if chunk.closed:
-            think_tokens.append(self.END_THINK)
-        return think_tokens
+        return [self.BEGIN_THINK, *tokens, self.END_THINK]
 
     @classmethod
     def validate_messages(cls, messages: list[UATS]) -> None:

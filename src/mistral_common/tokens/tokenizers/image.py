@@ -95,7 +95,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
             return maybe_apply_exif_orientation(image=image)
         except Exception as e:
             raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
-    if url.startswith("file://"):
+    if url[:7].lower() == "file://":
         parsed = urlparse(url)
         if parsed.netloc not in ("", "localhost"):
             raise ValueError("Unsupported file URI host: only local files are supported.")
@@ -110,7 +110,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
                 raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
             raise ValueError("Invalid image file URI: cannot load file.") from None
         return maybe_apply_exif_orientation(image=image)
-    if url.startswith(("http://", "https://")):
+    if url[:8].lower().startswith(("https://", "http://")):
         return download_image(url=url, timeout=None)
 
     raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
@@ -300,11 +300,15 @@ class ImageEncoder:
         Returns:
             An ImageEncoding with the marker tokens and the processed image
             of shape (C, H, W).
+
+        Raises:
+            ValueError: If the image has a zero width or height.
         """
         image = image_from_chunk(content)
+        width, height = image.size
+        if width == 0 or height == 0:
+            raise ValueError(f"Unsupported image dimensions (width: {width}, height: {height}): both must be positive.")
         w, h = self._image_to_num_tokens(image)
-        assert w > 0
-        assert h > 0
         image_tokens = ([self.special_ids.img] * w + [self.special_ids.img_break]) * h
         image_tokens[-1] = self.special_ids.img_end
         new_image_size = (

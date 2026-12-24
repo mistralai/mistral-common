@@ -84,6 +84,14 @@ def test_speech_request_from_openai_rejects_undecodable_reference_audio(ref_audi
         SpeechRequest.from_openai({"input": "Hello world", "ref_audio": io.BytesIO(ref_audio)}, strict=strict)
 
 
+def test_speech_request_from_openai_downmixes_multichannel() -> None:
+    samples = np.array([[0.5, -0.25], [-0.5, 0.25]], dtype=np.float32)
+    raw_audio = audio_bytes(samples=samples, fmt="wav")
+    request = SpeechRequest.from_openai({"input": "Hello", "ref_audio": io.BytesIO(raw_audio)})
+    assert isinstance(request.ref_audio, str)
+    np.testing.assert_array_equal(Audio.from_base64(request.ref_audio).audio_array, samples.mean(axis=1))
+
+
 @pytest.mark.parametrize(
     ("fmt", "representation"),
     [
@@ -113,6 +121,14 @@ def test_speech_request_to_openai_exports_reference_audio_and_from_openai_canoni
     }
     assert_audio_buffer(buffer=exported["ref_audio"], raw_audio=raw_audio, fmt=fmt, samples=audio_samples)
     assert SpeechRequest.from_openai(exported) == SpeechRequest(input="Hello world", ref_audio=canonical_audio)
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_speech_request_to_openai_names_extensible_wav_as_wav(representation: str) -> None:
+    raw_audio = audio_bytes(samples=np.zeros(160, dtype=np.float32), fmt="WAVEX")
+    audio = base64.b64encode(raw_audio).decode("ascii") if representation == "base64" else raw_audio
+
+    assert SpeechRequest(input="Hello", ref_audio=audio).to_openai()["ref_audio"].name == "audio.wav"
 
 
 def test_speech_request_to_openai_rejects_invalid_reference_audio_bytes() -> None:

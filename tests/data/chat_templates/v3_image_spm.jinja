@@ -257,10 +257,10 @@
                 {%- if id is not defined or id|length != 9 %}
                     {{- raise_exception('Tool call must have an id of 9 characters or numbers.') }}
                 {%- endif %}
-                {%- if arguments is not string %}
-                    {%- set arguments = arguments|tojson|safe %}
-                {%- elif arguments == '' %}
+                {%- if arguments is none or arguments == '' %}
                     {%- set arguments = '{}' %}
+                {%- elif arguments is not string %}
+                    {%- set arguments = arguments|tojson|safe %}
                 {%- endif %}
                 {{- '{"name": "' ~ name ~ '", "arguments": ' ~ arguments ~ ', "id": "' ~ id ~ '"}' }}
                 {%- if loop.length > 1 and loop.index < loop.length %}

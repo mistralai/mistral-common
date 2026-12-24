@@ -5,7 +5,14 @@ from typing import Annotated, Any, ClassVar, Literal, TypeAlias, TypeGuard, Type
 from pydantic import Field, model_validator
 
 from mistral_common.base import MistralBase
-from mistral_common.exceptions import InvalidAssistantMessageException, InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidMessageStructureException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+    InvalidUserMessageException,
+    MistralCommonException,
+)
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURLChunk,
@@ -82,6 +89,7 @@ class BaseMessage(MistralBase):
 
     # Allow-list of content chunk types accepted by this message. Must be set by each subclass.
     _allowed_content_chunks: ClassVar[tuple[type[BaseContentChunk], ...]]
+    _invalid_message_exception: ClassVar[type[MistralCommonException]] = InvalidMessageStructureException
 
     @model_validator(mode="after")
     def _validate_allowed_content_chunks(self) -> "BaseMessage":
@@ -123,8 +131,9 @@ class BaseMessage(MistralBase):
             return content
         return [chunk.to_openai() for chunk in content]
 
-    @staticmethod
+    @classmethod
     def _content_from_openai(
+        cls,
         raw: str | list[dict[str, Any]] | None,
     ) -> str | list[ContentChunk] | None:
         r"""Deserialize content from OpenAI format to Mistral format.
@@ -142,13 +151,15 @@ class BaseMessage(MistralBase):
                 - list of ContentChunk for list input
 
         Raises:
-            ValueError: If raw is not `None`, str, or list.
+            MistralCommonException: Subclass defined by `_invalid_message_exception`
+                if raw is not `None`, str, or list.
+            InvalidContentChunkException: If an element of a content list is invalid.
         """
         if raw is None or isinstance(raw, str):
             return raw
         if isinstance(raw, list):
             return [_convert_openai_content_chunks(chunk) for chunk in raw]
-        raise ValueError(f"Unknown content type: {type(raw)}")
+        raise cls._invalid_message_exception(f"Unknown content type: {type(raw).__name__}")
 
     def to_openai(self) -> dict[str, Any]:
         r"""Convert this message to OpenAI format.
@@ -205,6 +216,7 @@ class UserMessage(BaseMessage):
         AudioChunk,
         AudioURLChunk,
     )
+    _invalid_message_exception: ClassVar[type[MistralCommonException]] = InvalidUserMessageException
 
     def to_openai(self) -> dict[str, Any]:
         r"""Convert this user message to OpenAI format.
@@ -225,10 +237,12 @@ class UserMessage(BaseMessage):
             UserMessage instance with content deserialized from OpenAI format.
 
         Raises:
-            InvalidRequestException: If the "content" key is missing.
+            InvalidUserMessageException: If the "content" key is missing or has an
+                unsupported type.
+            InvalidContentChunkException: If a content chunk in the list is invalid.
         """
         if "content" not in openai_message:
-            raise InvalidRequestException("content must be provided for user messages.")
+            raise InvalidUserMessageException("content must be provided for user messages.")
         return cls.model_validate(
             {"role": openai_message["role"], "content": cls._content_from_openai(openai_message["content"])}
         )
@@ -253,6 +267,7 @@ class SystemMessage(BaseMessage):
     role: Literal[Roles.system] = Roles.system
     content: str | list[ContentChunk]
     _allowed_content_chunks: ClassVar[tuple[type[BaseContentChunk], ...]] = (TextChunk, AudioChunk, ThinkChunk)
+    _invalid_message_exception: ClassVar[type[MistralCommonException]] = InvalidSystemPromptException
 
     def to_openai(self) -> dict[str, Any]:
         r"""Convert this system message to OpenAI format.
@@ -273,10 +288,12 @@ class SystemMessage(BaseMessage):
             SystemMessage instance with content deserialized from OpenAI format.
 
         Raises:
-            InvalidRequestException: If the "content" key is missing.
+            InvalidSystemPromptException: If the "content" key is missing or has an
+                unsupported type.
+            InvalidContentChunkException: If a content chunk in the list is invalid.
         """
         if "content" not in openai_message:
-            raise InvalidRequestException("content must be provided for system messages.")
+            raise InvalidSystemPromptException("content must be provided for system messages.")
         return cls.model_validate(
             {"role": openai_message["role"], "content": cls._content_from_openai(openai_message["content"])}
         )
@@ -305,6 +322,7 @@ class AssistantMessage(BaseMessage):
     role: Literal[Roles.assistant] = Roles.assistant
     content: str | list[ContentChunk] | None = None
     _allowed_content_chunks: ClassVar[tuple[type[BaseContentChunk], ...]] = (TextChunk, ThinkChunk)
+    _invalid_message_exception: ClassVar[type[MistralCommonException]] = InvalidAssistantMessageException
     tool_calls: list[ToolCall] | None = None
     prefix: bool = False
 
@@ -332,16 +350,19 @@ class AssistantMessage(BaseMessage):
 
         Raises:
             InvalidAssistantMessageException: If ThinkChunks are not leading (must
-                appear before any other content chunks), or if any ThinkChunk has
-                ``closed=False`` when using flat ``reasoning``/``reasoning_content``
-                formats (use ``reasoning_field_format="thinking_chunks"`` instead).
+                appear before any other content chunks), or if `reasoning_field_format`
+                is not supported.
             RuntimeError: If content chunks are not all ThinkChunk or TextChunk
                 when using `reasoning`/`reasoning_content` formats.
-            ValueError: If `reasoning_field_format` is not supported.
         """
         if reasoning_field_format is not None:
             # Validate and normalize plain strings to enum members up front.
-            reasoning_field_format = ReasoningFieldFormat(reasoning_field_format)
+            try:
+                reasoning_field_format = ReasoningFieldFormat(reasoning_field_format)
+            except ValueError:
+                raise InvalidAssistantMessageException(
+                    f"Unsupported reasoning_field_format. Expected one of: {', '.join(ReasoningFieldFormat)}."
+                ) from None
 
         out_dict: dict[str, Any] = {
             "role": self.role,
@@ -376,12 +397,6 @@ class AssistantMessage(BaseMessage):
                 think_chunks, content_chunks = self.content[: last_think_idx + 1], self.content[last_think_idx + 1 :]
                 if not _are_think_chunks(think_chunks) or not _are_text_chunks(content_chunks):
                     raise RuntimeError("Impossible, only think or content chunks should have been present.")
-                if any(not tc.closed for tc in think_chunks):
-                    raise InvalidAssistantMessageException(
-                        f"to_openai with reasoning_field_format={reasoning_field_format.value!r} "
-                        "does not support open ThinkChunks (closed=False). "
-                        "Use reasoning_field_format='thinking_chunks' to preserve the closed flag."
-                    )
                 if len(think_chunks) > 0:
                     out_dict[reasoning_field_format.value] = "\n".join(tc.thinking for tc in think_chunks)
 
@@ -390,7 +405,9 @@ class AssistantMessage(BaseMessage):
                 elif content_chunks:
                     out_dict["content"] = self._content_to_openai(content_chunks)
             case _:
-                raise ValueError(f"{reasoning_field_format=} is not supported.")
+                raise InvalidAssistantMessageException(
+                    f"Unsupported reasoning_field_format. Expected one of: {', '.join(ReasoningFieldFormat)}."
+                )
 
         return out_dict
 
@@ -411,9 +428,11 @@ class AssistantMessage(BaseMessage):
             and `tool_calls` parsed from OpenAI format.
 
         Raises:
-            InvalidAssistantMessageException: If message has both thinking chunks
-                in `content` and a top-level `reasoning`/`reasoning_content` field.
-            ValueError: If both `reasoning` and `reasoning_content` are present but unequal.
+            InvalidAssistantMessageException: If `tool_calls` is not a list, `content`
+                has an unsupported type, both `reasoning` and `reasoning_content` are
+                present but unequal, or the message has both thinking chunks in
+                `content` and a top-level `reasoning`/`reasoning_content` field.
+            InvalidContentChunkException: If a content chunk in the list is invalid.
         """
         openai_tool_calls = openai_message.get("tool_calls", None)
         if openai_tool_calls is None:
@@ -423,7 +442,9 @@ class AssistantMessage(BaseMessage):
             for openai_tool_call in openai_tool_calls or []:
                 tools_calls.append(ToolCall.from_openai(openai_tool_call))
         else:
-            raise ValueError(f"tool_calls must be a list, got {type(openai_tool_calls)}")
+            raise InvalidAssistantMessageException(
+                f"tool_calls must be a list, got {type(openai_tool_calls).__name__}."
+            )
         content = cls._content_from_openai(openai_message.get("content"))
 
         reasoning_content: str | None = openai_message.get("reasoning_content")
@@ -438,7 +459,7 @@ class AssistantMessage(BaseMessage):
                 openai_thinking = reasoning_content
             case _, _:
                 if reasoning_content != reasoning:
-                    raise ValueError("`reasoning_content` and `reasoning` should be equal.")
+                    raise InvalidAssistantMessageException("`reasoning_content` and `reasoning` should be equal.")
                 openai_thinking = reasoning
 
         if openai_thinking:
@@ -449,7 +470,7 @@ class AssistantMessage(BaseMessage):
                     " `reasoning` or `reasoning_content` field."
                 )
 
-            reasoning_chunk = ThinkChunk(thinking=openai_thinking, closed=True)
+            reasoning_chunk = ThinkChunk(thinking=openai_thinking)
             if isinstance(content, str):
                 content = [reasoning_chunk, TextChunk(text=content)]
             elif content is None:
@@ -518,6 +539,7 @@ class ToolMessage(BaseMessage):
         AudioChunk,
         AudioURLChunk,
     )
+    _invalid_message_exception: ClassVar[type[MistralCommonException]] = InvalidToolMessageException
 
     def to_openai(self) -> dict[str, Any]:
         r"""Convert this tool message to OpenAI format.
@@ -526,10 +548,10 @@ class ToolMessage(BaseMessage):
             Dictionary with "role" set to "tool", `tool_call_id`, and "content".
 
         Raises:
-            InvalidRequestException: If `tool_call_id` is `None` (required for tool messages).
+            InvalidToolMessageException: If `tool_call_id` is `None` (required for tool messages).
         """
         if self.tool_call_id is None:
-            raise InvalidRequestException("tool_call_id must be provided for tool messages.")
+            raise InvalidToolMessageException("tool_call_id must be provided for tool messages.")
         return {
             "role": self.role,
             "tool_call_id": self.tool_call_id,
@@ -548,12 +570,14 @@ class ToolMessage(BaseMessage):
             ToolMessage instance with content and `tool_call_id` parsed from OpenAI format.
 
         Raises:
-            InvalidRequestException: If the `tool_call_id` or "content" key is missing.
+            InvalidToolMessageException: If the `tool_call_id` or "content" key is missing,
+                or if "content" has an unsupported type.
+            InvalidContentChunkException: If a content chunk in the list is invalid.
         """
         if "tool_call_id" not in openai_message:
-            raise InvalidRequestException("tool_call_id must be provided for tool messages.")
+            raise InvalidToolMessageException("tool_call_id must be provided for tool messages.")
         if "content" not in openai_message:
-            raise InvalidRequestException("content must be provided for tool messages.")
+            raise InvalidToolMessageException("content must be provided for tool messages.")
         content = cls._content_from_openai(openai_message["content"])
         tool_message = cls.model_validate(
             {

@@ -1,0 +1,43 @@
+{
+  "case_id": "audio-v7-offline-multichannel-downmix-test",
+  "tokenizer_configuration_id": "synthetic-v7-streaming-audio-test",
+  "token_ids": [
+    1,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39,
+    39
+  ],
+  "decoded_text": "<s>[STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD][STREAMING_PAD]",
+  "images": [],
+  "audios": [
+    {
+      "path": "audios/0.npy",
+      "shape": [
+        67200
+      ],
+      "dtype": "float32",
+      "sampling_rate": 24000,
+      "format": "wav",
+      "subtype": "PCM_16"
+    }
+  ]
+}

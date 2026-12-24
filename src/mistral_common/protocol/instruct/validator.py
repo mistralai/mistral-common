@@ -550,10 +550,17 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                     # Validate that the number of function calls and responses are the same
                     expected_tool_messages = len(message.tool_calls)
 
-        if expected_tool_messages != 0 and self._mode == ValidationMode.serving:
-            raise InvalidMessageStructureException("Not the same number of function calls and responses")
-        elif expected_tool_messages < 0 and self._mode == ValidationMode.finetuning:
-            raise InvalidMessageStructureException("More tool responses than tool calls")
+        match self._mode:
+            case ValidationMode.serving:
+                if expected_tool_messages != 0:
+                    raise InvalidMessageStructureException("Not the same number of function calls and responses")
+            case ValidationMode.finetuning:
+                if expected_tool_messages < 0:
+                    raise InvalidMessageStructureException("More tool responses than tool calls")
+            case ValidationMode.test | ValidationMode.agnostic:
+                pass
+            case _:
+                assert_never(self._mode)
 
     def _validate_message_order(self, messages: list[UATS]) -> None:
         r"""Check that consecutive roles are in a valid sequence.
@@ -606,24 +613,26 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                 prefix is invalid for the mode.
         """
 
-        if self._mode == ValidationMode.agnostic:
-            return
-        last_message_role = message.role
-        if self._mode == ValidationMode.finetuning:
-            if last_message_role != Roles.assistant:
-                raise InvalidMessageStructureException(
-                    f"Expected last role Assistant for finetuning but got {last_message_role}"
-                )
-            if isinstance(message, AssistantMessage) and message.prefix:
-                raise InvalidMessageStructureException("Cannot continue final message in finetuning mode")
-        else:
-            bad_assistant = isinstance(message, AssistantMessage) and not message.prefix
-            bad_role = message.role not in {Roles.user, Roles.tool}
-            if bad_assistant and bad_role:
-                raise InvalidMessageStructureException(
-                    "Expected last role User or Tool (or Assistant with prefix) "
-                    f"for serving but got {last_message_role}"
-                )
+        match self._mode:
+            case ValidationMode.agnostic:
+                return
+            case ValidationMode.finetuning:
+                last_message_role = message.role
+                if last_message_role != Roles.assistant:
+                    raise InvalidMessageStructureException(
+                        f"Expected last role Assistant for finetuning but got {last_message_role}"
+                    )
+                if isinstance(message, AssistantMessage) and message.prefix:
+                    raise InvalidMessageStructureException("Cannot continue final message in finetuning mode")
+            case ValidationMode.serving | ValidationMode.test:
+                bad_assistant = isinstance(message, AssistantMessage) and not message.prefix
+                bad_role = message.role not in {Roles.user, Roles.tool}
+                if bad_assistant and bad_role:
+                    raise InvalidMessageStructureException(
+                        f"Expected last role User or Tool (or Assistant with prefix) for serving but got {message.role}"
+                    )
+            case _:
+                assert_never(self._mode)
 
     def _validate_message_list_structure(self, messages: list[UATS]) -> None:
         r"""Check the overall structure of the conversation.
@@ -999,13 +1008,17 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
                             raise InvalidMessageStructureException("Duplicate tool call id in assistant message")
                         expected_tool_ids.add(tool_call.id)
 
-        if len(expected_tool_ids) != len(observed_tool_ids) and self._mode == ValidationMode.serving:
-            raise InvalidMessageStructureException("Not the same number of function calls and responses")
-        elif len(expected_tool_ids) < len(observed_tool_ids) and self._mode in {
-            ValidationMode.finetuning,
-            ValidationMode.agnostic,
-        }:
-            raise InvalidMessageStructureException("More tool responses than tool calls")
+        match self._mode:
+            case ValidationMode.serving:
+                if len(expected_tool_ids) != len(observed_tool_ids):
+                    raise InvalidMessageStructureException("Not the same number of function calls and responses")
+            case ValidationMode.finetuning | ValidationMode.agnostic:
+                if len(expected_tool_ids) < len(observed_tool_ids):
+                    raise InvalidMessageStructureException("More tool responses than tool calls")
+            case ValidationMode.test:
+                pass
+            case _:
+                assert_never(self._mode)
 
     def _validate_tool_message_name(self, message: ToolMessageType) -> None:
         r"""Skip tool message name validation for v13+."""

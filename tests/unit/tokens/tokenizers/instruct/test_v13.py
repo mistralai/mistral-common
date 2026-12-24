@@ -47,8 +47,6 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_assistant_tool_calls_request,
     build_audio_user_request,
     build_call_with_id_before_last_user_request,
-    build_closed_think_request,
-    build_closed_think_then_text_request,
     build_empty_assistant_request,
     build_empty_content_empty_calls_request,
     build_empty_content_no_calls_request,
@@ -61,8 +59,6 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_none_content_empty_calls_request,
     build_none_content_no_calls_request,
     build_normal_request,
-    build_open_think_request,
-    build_open_think_text_and_call_request,
     build_prefixed_text_request,
     build_prefixed_tool_call_and_content_request,
     build_red_image_chunk,
@@ -73,13 +69,16 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_system_message_prefixed_final_request,
     build_system_message_request,
     build_system_message_tools_multiturn_request,
-    build_system_open_think_last_request,
     build_system_text_request,
     build_system_then_audio_user_request,
     build_system_think_between_text_request,
-    build_system_two_closed_thinks_request,
+    build_system_think_last_request,
+    build_system_two_thinks_request,
     build_text_then_audio_user_request,
     build_text_then_image_user_request,
+    build_think_request,
+    build_think_text_and_call_request,
+    build_think_then_text_request,
     build_tool_call_and_content_request,
     build_tool_calls_with_two_results_request,
     build_tool_message_request,
@@ -100,21 +99,20 @@ from tests.utils.tokenized import assert_tokenized_equal, decode_keep
 # fmt: off
 _TOOL_RESULT_TEXT_TOKENS = [1, 3, 197, 4, 9, 170, 149, 32, 223, 225, 2, 7, 182, 149, 8]
 _TOOL_RESULT_TEXT_CHUNKS_TOKENS = [1, 3, 197, 4, 9, 170, 149, 32, 223, 225, 2, 7, 182, 149, 182, 150, 8]
-_CLOSED_THINK_TOKENS = [1, 3, 197, 4, 35, 184, 149, 36, 2]
-_OPEN_THINK_TOKENS = [1, 3, 197, 4, 35, 184, 149, 2]
+_THINK_TOKENS = [1, 3, 197, 4, 35, 184, 149, 36, 2]
 _ASSISTANT_TEXT_TOKENS = [1, 3, 197, 4, 165, 149, 2]
 _PREFIXED_ASSISTANT_TEXT_TOKENS = [1, 3, 197, 4, 165, 149]
 _PREFIXED_ASSISTANT_TEXT_PREFIX_IDS = [165, 149]
-_CLOSED_THINK_THEN_TEXT_TOKENS = [1, 3, 197, 4, 35, 184, 149, 36, 165, 149, 2]
-_OPEN_THINK_TEXT_AND_CALL_TOKENS = [
-    1, 3, 197, 4, 35, 182, 149, 165, 149, 9, 170, 149, 32, 134, 223, 139, 197, 139, 158, 132, 149, 225, 134, 2
+_THINK_THEN_TEXT_TOKENS = [1, 3, 197, 4, 35, 184, 149, 36, 165, 149, 2]
+_THINK_TEXT_AND_CALL_TOKENS = [
+    1, 3, 197, 4, 35, 182, 149, 36, 165, 149, 9, 170, 149, 32, 134, 223, 139, 197, 139, 158, 132, 149, 225, 134, 2
 ]
 _SYSTEM_TEXT_TOKENS = [1, 17, 183, 149, 18, 3, 197, 4]
 _SYSTEM_THINK_BETWEEN_TEXT_TOKENS = [1, 17, 183, 149, 35, 184, 183, 36, 183, 150, 18, 3, 197, 4]
-_SYSTEM_TWO_CLOSED_THINKS_TOKENS = [
+_SYSTEM_TWO_THINKS_TOKENS = [
     1, 17, 183, 149, 183, 151, 35, 184, 183, 36, 35, 184, 183, 36, 183, 150, 18, 3, 197, 4
 ]
-_SYSTEM_OPEN_THINK_LAST_TOKENS = [1, 17, 183, 149, 183, 151, 35, 184, 183, 18, 3, 197, 4]
+_SYSTEM_THINK_LAST_TOKENS = [1, 17, 183, 149, 183, 151, 35, 184, 183, 36, 18, 3, 197, 4]
 _NON_ASCII_CALL_ARGUMENTS_TOKENS = [
     1, 3, 197, 4, 9, 202, 32, 223, 134, 220, 134, 158, 132, 134, 295, 269, 134, 225, 2
 ]
@@ -171,29 +169,28 @@ _TOOL_RESULT_TEXT_EXPECTED = Tokenized(
 _TOOL_RESULT_TEXT_CHUNKS_EXPECTED = Tokenized(
     tokens=_TOOL_RESULT_TEXT_CHUNKS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_CLOSED_THINK_EXPECTED = Tokenized(tokens=_CLOSED_THINK_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
-_OPEN_THINK_EXPECTED = Tokenized(tokens=_OPEN_THINK_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_THINK_EXPECTED = Tokenized(tokens=_THINK_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 _ASSISTANT_TEXT_EXPECTED = Tokenized(tokens=_ASSISTANT_TEXT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 _PREFIXED_ASSISTANT_TEXT_EXPECTED = Tokenized(
     tokens=_PREFIXED_ASSISTANT_TEXT_TOKENS,
     prefix_ids=_PREFIXED_ASSISTANT_TEXT_PREFIX_IDS,
     media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
 )
-_CLOSED_THINK_THEN_TEXT_EXPECTED = Tokenized(
-    tokens=_CLOSED_THINK_THEN_TEXT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+_THINK_THEN_TEXT_EXPECTED = Tokenized(
+    tokens=_THINK_THEN_TEXT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_OPEN_THINK_TEXT_AND_CALL_EXPECTED = Tokenized(
-    tokens=_OPEN_THINK_TEXT_AND_CALL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+_THINK_TEXT_AND_CALL_EXPECTED = Tokenized(
+    tokens=_THINK_TEXT_AND_CALL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
 _SYSTEM_TEXT_EXPECTED = Tokenized(tokens=_SYSTEM_TEXT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 _SYSTEM_THINK_BETWEEN_TEXT_EXPECTED = Tokenized(
     tokens=_SYSTEM_THINK_BETWEEN_TEXT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_SYSTEM_TWO_CLOSED_THINKS_EXPECTED = Tokenized(
-    tokens=_SYSTEM_TWO_CLOSED_THINKS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+_SYSTEM_TWO_THINKS_EXPECTED = Tokenized(
+    tokens=_SYSTEM_TWO_THINKS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_SYSTEM_OPEN_THINK_LAST_EXPECTED = Tokenized(
-    tokens=_SYSTEM_OPEN_THINK_LAST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+_SYSTEM_THINK_LAST_EXPECTED = Tokenized(
+    tokens=_SYSTEM_THINK_LAST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
 _NON_ASCII_CALL_ARGUMENTS_EXPECTED = Tokenized(
     tokens=_NON_ASCII_CALL_ARGUMENTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
@@ -225,18 +222,15 @@ _TOOL_RESULT_IMAGE_EXPECTED = Tokenized(
 
 _TOOL_RESULT_TEXT_TEXT = "<s>[INST]a[/INST][TOOL_CALLS]F1[ARGS]{}</s>[TOOL_RESULTS]R1[/TOOL_RESULTS]"
 _TOOL_RESULT_TEXT_CHUNKS_TEXT = "<s>[INST]a[/INST][TOOL_CALLS]F1[ARGS]{}</s>[TOOL_RESULTS]R1R2[/TOOL_RESULTS]"
-_CLOSED_THINK_TEXT = "<s>[INST]a[/INST][THINK]T1[/THINK]</s>"
-_OPEN_THINK_TEXT = "<s>[INST]a[/INST][THINK]T1</s>"
+_THINK_TEXT = "<s>[INST]a[/INST][THINK]T1[/THINK]</s>"
 _ASSISTANT_TEXT_TEXT = "<s>[INST]a[/INST]A1</s>"
 _PREFIXED_ASSISTANT_TEXT_TEXT = "<s>[INST]a[/INST]A1"
-_CLOSED_THINK_THEN_TEXT_TEXT = "<s>[INST]a[/INST][THINK]T1[/THINK]A1</s>"
-_OPEN_THINK_TEXT_AND_CALL_TEXT = "<s>[INST]a[/INST][THINK]R1A1[TOOL_CALLS]F1[ARGS]\"{'a': 1}\"</s>"
+_THINK_THEN_TEXT_TEXT = "<s>[INST]a[/INST][THINK]T1[/THINK]A1</s>"
+_THINK_TEXT_AND_CALL_TEXT = "<s>[INST]a[/INST][THINK]R1[/THINK]A1[TOOL_CALLS]F1[ARGS]\"{'a': 1}\"</s>"
 _SYSTEM_TEXT_TEXT = "<s>[SYSTEM_PROMPT]S1[/SYSTEM_PROMPT][INST]a[/INST]"
 _SYSTEM_THINK_BETWEEN_TEXT_TEXT = "<s>[SYSTEM_PROMPT]S1[THINK]TS[/THINK]S2[/SYSTEM_PROMPT][INST]a[/INST]"
-_SYSTEM_TWO_CLOSED_THINKS_TEXT = (
-    "<s>[SYSTEM_PROMPT]S1S3[THINK]TS[/THINK][THINK]TS[/THINK]S2[/SYSTEM_PROMPT][INST]a[/INST]"
-)
-_SYSTEM_OPEN_THINK_LAST_TEXT = "<s>[SYSTEM_PROMPT]S1S3[THINK]TS[/SYSTEM_PROMPT][INST]a[/INST]"
+_SYSTEM_TWO_THINKS_TEXT = "<s>[SYSTEM_PROMPT]S1S3[THINK]TS[/THINK][THINK]TS[/THINK]S2[/SYSTEM_PROMPT][INST]a[/INST]"
+_SYSTEM_THINK_LAST_TEXT = "<s>[SYSTEM_PROMPT]S1S3[THINK]TS[/THINK][/SYSTEM_PROMPT][INST]a[/INST]"
 _NON_ASCII_CALL_ARGUMENTS_TEXT = '<s>[INST]a[/INST][TOOL_CALLS]f[ARGS]{"x": "é"}</s>'
 _TOOLS_BEFORE_FIRST_USER_TEXT = (
     '<s>[AVAILABLE_TOOLS][{"type": "function", "function": {"name": "f", "description": "", '
@@ -605,17 +599,10 @@ def image_tokenizer() -> InstructTokenizerV13:
         ),
         pytest.param(
             "with_think",
-            partial(build_closed_think_request, settings=None),
-            _CLOSED_THINK_EXPECTED,
-            _CLOSED_THINK_TEXT,
-            id="with-think-closed-think",
-        ),
-        pytest.param(
-            "with_think",
-            partial(build_open_think_request, settings=None),
-            _OPEN_THINK_EXPECTED,
-            _OPEN_THINK_TEXT,
-            id="with-think-open-think",
+            partial(build_think_request, settings=None),
+            _THINK_EXPECTED,
+            _THINK_TEXT,
+            id="with-think-think",
         ),
         pytest.param(
             "with_think",
@@ -640,17 +627,17 @@ def image_tokenizer() -> InstructTokenizerV13:
         ),
         pytest.param(
             "with_think",
-            partial(build_closed_think_then_text_request, settings=None),
-            _CLOSED_THINK_THEN_TEXT_EXPECTED,
-            _CLOSED_THINK_THEN_TEXT_TEXT,
-            id="with-think-closed-think-then-text",
+            partial(build_think_then_text_request, settings=None),
+            _THINK_THEN_TEXT_EXPECTED,
+            _THINK_THEN_TEXT_TEXT,
+            id="with-think-think-then-text",
         ),
         pytest.param(
             "with_think",
-            partial(build_open_think_text_and_call_request, settings=None),
-            _OPEN_THINK_TEXT_AND_CALL_EXPECTED,
-            _OPEN_THINK_TEXT_AND_CALL_TEXT,
-            id="with-think-open-think-text-and-call",
+            partial(build_think_text_and_call_request, settings=None),
+            _THINK_TEXT_AND_CALL_EXPECTED,
+            _THINK_TEXT_AND_CALL_TEXT,
+            id="with-think-think-text-and-call",
         ),
         pytest.param(
             "with_think",
@@ -668,17 +655,17 @@ def image_tokenizer() -> InstructTokenizerV13:
         ),
         pytest.param(
             "with_think",
-            partial(build_system_two_closed_thinks_request, settings=None),
-            _SYSTEM_TWO_CLOSED_THINKS_EXPECTED,
-            _SYSTEM_TWO_CLOSED_THINKS_TEXT,
-            id="with-think-system-two-closed-thinks",
+            partial(build_system_two_thinks_request, settings=None),
+            _SYSTEM_TWO_THINKS_EXPECTED,
+            _SYSTEM_TWO_THINKS_TEXT,
+            id="with-think-system-two-thinks",
         ),
         pytest.param(
             "with_think",
-            partial(build_system_open_think_last_request, settings=None),
-            _SYSTEM_OPEN_THINK_LAST_EXPECTED,
-            _SYSTEM_OPEN_THINK_LAST_TEXT,
-            id="with-think-system-open-think-last",
+            partial(build_system_think_last_request, settings=None),
+            _SYSTEM_THINK_LAST_EXPECTED,
+            _SYSTEM_THINK_LAST_TEXT,
+            id="with-think-system-think-last",
         ),
         pytest.param(
             "no_think",
@@ -1267,3 +1254,16 @@ def test_v13_tool_message_media_placeholder_skips_io(
     assert tokenized.images == []
     assert tokenized.audios == []
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
+
+
+def test_encode_tool_message_rejects_unexpected_content_type(
+    with_think_tokenizer: InstructTokenizerV13,
+) -> None:
+    r"""Reject v13+ tool messages whose content is neither str nor list."""
+    message = ToolMessage.model_construct(content=123, tool_call_id="123456789")
+    with pytest.raises(expected_exception=AssertionError):
+        with_think_tokenizer.encode_tool_message(
+            message=message,
+            is_before_last_user_message=False,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
