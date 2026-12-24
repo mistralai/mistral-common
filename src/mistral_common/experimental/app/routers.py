@@ -1,4 +1,6 @@
 import json
+import random
+import string
 from typing import Annotated, Any
 
 import requests
@@ -18,6 +20,7 @@ from mistral_common.experimental.tools import _decode_tool_calls, _split_content
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.validator import _NULL_TOOL_CALL_ID
 from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, Tokenized, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 
@@ -194,6 +197,20 @@ def detokenize_to_assistant_message(
     return AssistantMessage(content=content, tool_calls=tool_calls, prefix=not has_eos)
 
 
+def _set_missing_tool_call_ids(message: AssistantMessage) -> None:
+    r"""Give an ID to every tool call that was generated without one.
+
+    From v13 on, the model does not generate tool call IDs, but the next request
+    needs them to pair each tool result with its tool call.
+
+    Args:
+        message: The generated message, updated in place.
+    """
+    for tool_call in message.tool_calls or []:
+        if tool_call.id == _NULL_TOOL_CALL_ID:
+            tool_call.id = "".join(random.choices(string.ascii_letters + string.digits, k=9))
+
+
 @main_router.post("/v1/chat/completions", tags=["chat", "completions"])
 def generate(
     request: ChatCompletionRequest | OpenAIChatCompletionRequest,
@@ -203,6 +220,7 @@ def generate(
 
     The request is validated and tokenized locally, then forwarded to the
     engine, and the returned tokens are detokenized into an assistant message.
+    Tool calls that the model generated without an ID receive a random one.
     If an API key is set, it is sent to the engine as a bearer token.
 
     Args:
@@ -260,4 +278,6 @@ def generate(
         tokens = TypeAdapter(list[int]).validate_python(response.json()["tokens"], strict=True)
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(status_code=502, detail=f"Engine returned an invalid response: {e!r}")
-    return detokenize_to_assistant_message(settings=settings, tokens=tokens)
+    message = detokenize_to_assistant_message(settings=settings, tokens=tokens)
+    _set_missing_tool_call_ids(message=message)
+    return message
