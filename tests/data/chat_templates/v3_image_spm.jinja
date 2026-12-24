@@ -210,9 +210,7 @@
             {{- available_tools }}
         {%- endif %}
         {{- '[INST]' }}
-        {%- set added_sp = false %}
         {%- if (ns.index == ns.max_idx_user) and system_message != '' %}
-            {%- set added_sp = true %}
             {{- ' ' ~ system_message ~ '\n\n' }}
         {%- elif message['content'] is string and message['content'] %}
             {{- ' '  }}
@@ -220,9 +218,9 @@
 
 
         {%- if message['content'] is string %}
-            {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=not added_sp) -}}
+            {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=false) -}}
         {%- elif message['content'] | length > 0 %}
-            {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=not added_sp) -}}
+            {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=true) -}}
         {%- else %}
             {{- raise_exception('User message must have a string or a list of chunks in content') }}
         {%- endif %}

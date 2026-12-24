@@ -1026,6 +1026,20 @@ REQUEST_CONSECUTIVE_USERS_MULTI_IMAGE_TRAIN = ChatCompletionRequest(  # type: ig
     ]
 )
 
+REQUEST_SYSTEM_THEN_TEXT_IMAGE_TEXT_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
+    messages=[
+        SystemMessage(content="You are a helpful assistant."),
+        UserMessage(
+            content=[
+                TextChunk(text="Describe this"),
+                ImageChunk(image=build_red_image()),
+                TextChunk(text="What color?"),
+            ]
+        ),
+        AssistantMessage(content="It is a red square."),
+    ]
+)
+
 REQUEST_CONSECUTIVE_USERS_AUDIO_TRAIN = ChatCompletionRequest(  # type: ignore[type-var]
     messages=[
         UserMessage(
@@ -1335,6 +1349,7 @@ def get_conversations(
                 [
                     REQUEST_CONSECUTIVE_USERS_IMAGE_TRAIN,
                     REQUEST_CONSECUTIVE_USERS_MULTI_IMAGE_TRAIN,
+                    REQUEST_SYSTEM_THEN_TEXT_IMAGE_TEXT_TRAIN,
                 ]
             )
         if audio:
