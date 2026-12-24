@@ -213,7 +213,7 @@ def normalize(
             not match mean and std.
     """
     dtype = np_image.dtype if np.issubdtype(np_image.dtype, np.floating) else np.float32
-    np_image = np.divide(np_image, np.float32(255.0), dtype=dtype)
+    np_image = np.divide(np_image, np.float32(255.0), dtype=dtype, order="C")
 
     assert len(np_image.shape) == 3, f"{np_image.shape=}"
     assert np_image.shape[2] == len(mean) == len(std), f"{np_image.shape=}, {mean=}, {std=}"
@@ -221,8 +221,11 @@ def normalize(
     mean_array = np.asarray(mean, dtype=np_image.dtype)
     std_array = np.asarray(std, dtype=np_image.dtype)
 
-    np_image -= mean_array
-    np_image /= std_array
+    # Work on whole rows: broadcasting along the channel axis would run one loop of 3 elements per pixel.
+    height, width, channels = np_image.shape
+    rows = np_image.reshape(height, width * channels)
+    rows -= np.tile(mean_array, width)
+    rows /= np.tile(std_array, width)
 
     return np_image.transpose(2, 0, 1)
 
