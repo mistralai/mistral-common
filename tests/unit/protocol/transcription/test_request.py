@@ -11,6 +11,7 @@ from mistral_common.exceptions import AudioDecodeException, InvalidRequestExcept
 from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
+from tests.utils.audio import assert_long_ogg_survives
 
 
 @pytest.mark.parametrize(
@@ -102,6 +103,10 @@ def test_transcription_request_to_openai_names_extensible_wav_as_wav(representat
 
     assert isinstance(file, io.BytesIO)
     assert file.name == "audio.wav"
+
+
+def test_transcription_request_to_openai_encodes_ogg_larger_than_the_stack() -> None:
+    assert_long_ogg_survives(expression="TranscriptionRequest(audio=ogg).to_openai()['file']")
 
 
 def test_transcription_request_from_openai_multichannel_strict_option() -> None:

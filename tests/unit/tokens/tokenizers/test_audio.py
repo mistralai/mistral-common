@@ -21,6 +21,7 @@ from mistral_common.tokens.tokenizers.audio import (
     TranscriptionFormat,
 )
 from mistral_common.types import TimeoutType
+from tests.utils.audio import assert_long_ogg_survives
 
 _AUDIO = 24
 _BEGIN_AUDIO = 25
@@ -546,6 +547,36 @@ def test_audio_base64_round_trip(format: str, prefix: bool) -> None:
         # lossy: codec-specific accuracy criterion (RMSE below 1e-2)
         rmse = float(np.sqrt(np.mean((audio.audio_array - new_audio.audio_array) ** 2)))
         assert rmse < 1e-2
+
+
+@pytest.mark.parametrize("format", ["wav", "flac"])
+def test_to_base64_keeps_every_sample_of_a_long_clip(format: str) -> None:
+    # PCM16 stores samples of this amplitude without rounding, and noise exposes lost, repeated or reordered blocks.
+    pcm = np.random.default_rng(0).integers(low=-(2**13), high=2**13, size=200_001)
+    samples = (pcm / 2**15).astype(np.float32)
+
+    encoded = Audio(audio_array=samples, sampling_rate=16_000, format=format).to_base64(format)
+
+    np.testing.assert_array_equal(Audio.from_base64(encoded).audio_array, samples)
+
+
+def test_to_base64_encodes_the_samples_it_started_with(monkeypatch: pytest.MonkeyPatch) -> None:
+    samples = np.full(100_000, 0.25, dtype=np.float32)
+    audio = Audio(audio_array=samples, sampling_rate=16_000, format="wav")
+    write = sf.SoundFile.write
+
+    def write_then_replace(file: sf.SoundFile, data: np.ndarray) -> None:
+        write(file, data)
+        # Audio.resample replaces the array in the same way when another thread tokenizes this audio.
+        audio.audio_array = samples[:50_000]
+
+    monkeypatch.setattr(sf.SoundFile, "write", write_then_replace)
+
+    np.testing.assert_array_equal(Audio.from_base64(audio.to_base64("wav")).audio_array, samples)
+
+
+def test_to_base64_encodes_ogg_larger_than_the_stack() -> None:
+    assert_long_ogg_survives(expression="Audio.from_base64(ogg).to_base64('ogg')")
 
 
 def test_from_base64_rejects_invalid_base64() -> None:
