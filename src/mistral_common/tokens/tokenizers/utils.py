@@ -1,5 +1,4 @@
 import logging
-import os
 import re
 from pathlib import Path
 from typing import Iterator
@@ -64,8 +63,8 @@ def list_local_hf_repo_files(repo_id: str, revision: str | None, cache_dir: str 
             default Hugging Face cache.
 
     Returns:
-        The file names in the repo snapshot, or an empty list if the repo or
-        revision is not cached locally.
+        The paths of the files in the repo snapshot, relative to the repo root as
+        on the Hub, or an empty list if the repo or revision is not cached locally.
 
     Raises:
         ImportError: If `huggingface_hub` is not installed.
@@ -87,7 +86,7 @@ def list_local_hf_repo_files(repo_id: str, revision: str | None, cache_dir: str 
 
     revision_dir = repo_cache / "snapshots" / revision
     if revision_dir.is_dir():
-        return os.listdir(revision_dir)
+        return [path.relative_to(revision_dir).as_posix() for path in revision_dir.rglob("*") if path.is_file()]
 
     return []
 

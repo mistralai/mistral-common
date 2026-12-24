@@ -200,6 +200,19 @@ def test_download_tokenizer_from_hf_hub_local_files_only_uses_cache_dir(custom_c
     assert Path(tokenizer_path) == _cached_tokenizer_path(cache_dir=custom_cache)
 
 
+@pytest.mark.usefixtures("empty_default_cache")
+def test_download_tokenizer_from_hf_hub_finds_cached_tokenizer_in_subfolder(custom_cache: Path) -> None:
+    tokenizer_path = _cached_tokenizer_path(cache_dir=custom_cache)
+    nested_path = tokenizer_path.parent / "original" / "tekken.json"
+    nested_path.parent.mkdir()
+    tokenizer_path.rename(nested_path)
+
+    files = list_local_hf_repo_files(repo_id=_REPO_ID, revision=None, cache_dir=custom_cache)
+    assert files == ["original/tekken.json"]
+    downloaded_path = download_tokenizer_from_hf_hub(repo_id=_REPO_ID, cache_dir=custom_cache, local_files_only=True)
+    assert Path(downloaded_path) == nested_path
+
+
 @pytest.mark.parametrize("revision", [None, huggingface_hub.constants.DEFAULT_REVISION, _COMMIT])
 @patch("huggingface_hub.hf_hub_download")
 def test_download_tokenizer_from_hf_hub_local_files_only_skips_hf_hub_download(
