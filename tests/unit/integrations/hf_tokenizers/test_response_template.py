@@ -35,6 +35,9 @@ _COMMON_CONTENT_FIELD: dict[str, Any] = {
     "join": "",
 }
 
+# From v11 the parsed text keeps its whitespace.
+_KEPT_TEXT: dict[str, Any] = {"content": "text", "content_args": {"strip": False}}
+
 _TOOL_ANCHORS = [
     SpecialTokens.end_system.value,
     SpecialTokens.end_inst.value,
@@ -105,7 +108,7 @@ def expected_v13() -> dict[str, Any]:
             "reasoning_content": {
                 "open": SpecialTokens.begin_think.value,
                 "close": SpecialTokens.end_think.value,
-                "content": "text",
+                **_KEPT_TEXT,
             },
             "tool_calls": {
                 "open_pattern": re.escape(SpecialTokens.tool_calls.value)
@@ -122,7 +125,7 @@ def expected_v13() -> dict[str, Any]:
                     "function": {"name": "{name}", "arguments": "{content}"},
                 },
             },
-            "content": _COMMON_CONTENT_FIELD,
+            "content": {**_COMMON_CONTENT_FIELD, **_KEPT_TEXT},
         },
     }
 
@@ -136,10 +139,10 @@ def expected_v11_plain_thinking() -> dict[str, Any]:
             "reasoning_content": {
                 "open": PLAIN_BEGIN_THINK,
                 "close": PLAIN_END_THINK,
-                "content": "text",
+                **_KEPT_TEXT,
             },
             "tool_calls": _v11_tool_calls(),
-            "content": _COMMON_CONTENT_FIELD,
+            "content": {**_COMMON_CONTENT_FIELD, **_KEPT_TEXT},
         },
     }
 
@@ -151,7 +154,7 @@ def expected_v11_no_thinking() -> dict[str, Any]:
         "start_anchor": _TOOL_ANCHORS,
         "fields": {
             "tool_calls": _v11_tool_calls(),
-            "content": _COMMON_CONTENT_FIELD,
+            "content": {**_COMMON_CONTENT_FIELD, **_KEPT_TEXT},
         },
     }
 
@@ -207,7 +210,7 @@ def expected_v15() -> dict[str, Any]:
             "reasoning_content": {
                 "open": SpecialTokens.begin_think.value,
                 "close": SpecialTokens.end_think.value,
-                "content": "text",
+                **_KEPT_TEXT,
             },
             "tool_calls": {
                 "open_pattern": re.escape(SpecialTokens.tool_calls.value)
@@ -224,7 +227,7 @@ def expected_v15() -> dict[str, Any]:
                     "function": {"name": "{name}", "arguments": "{content}"},
                 },
             },
-            "content": _COMMON_CONTENT_FIELD,
+            "content": {**_COMMON_CONTENT_FIELD, **_KEPT_TEXT},
         },
     }
 

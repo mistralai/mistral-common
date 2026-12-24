@@ -129,6 +129,57 @@ def test_parse_response_roundtrip(
         assert parsed_message["reasoning_content"] == "let me check"
 
 
+@pytest.mark.parametrize(
+    ("version", "thinking_mode", "content", "expected_content", "expected_reasoning"),
+    [
+        (TokenizerVersion.v11, ThinkingMode.none, "    return x\n", "    return x\n", None),
+        *(
+            (
+                version,
+                thinking_mode,
+                [{"type": "thinking", "thinking": "\nhmm\n"}, {"type": "text", "text": "\n\n    return x\n"}],
+                "\n\n    return x\n",
+                "\nhmm\n",
+            )
+            for version, thinking_mode in (
+                (TokenizerVersion.v11, ThinkingMode.plain),
+                (TokenizerVersion.v13, ThinkingMode.special),
+            )
+        ),
+        (
+            TokenizerVersion.v13,
+            ThinkingMode.special,
+            [
+                {"type": "text", "text": "Let me see. "},
+                {"type": "thinking", "thinking": "hmm"},
+                {"type": "text", "text": "It returns x."},
+            ],
+            "Let me see. It returns x.",
+            "hmm",
+        ),
+    ],
+    ids=["v11", "v11-plain", "v13", "v13-text-around-thinking"],
+)
+def test_parse_response_keeps_whitespace(
+    version: TokenizerVersion,
+    thinking_mode: ThinkingMode,
+    content: str | list[dict[str, str]],
+    expected_content: str,
+    expected_reasoning: str | None,
+    tmp_path: Path,
+) -> None:
+    chat_template, hf_tokenizer, messages = _build(version=version, thinking_mode=thinking_mode, tmp_path=tmp_path)
+    prompt = render_template(template=chat_template, messages=messages)
+    full_response = render_template(
+        template=chat_template, messages=[*messages, {"role": "assistant", "content": content}]
+    )
+
+    parsed_message = hf_tokenizer.parse_response(response=full_response[len(prompt) :], prefix=prompt)
+
+    assert parsed_message["content"] == expected_content
+    assert parsed_message.get("reasoning_content") == expected_reasoning
+
+
 def test_parse_response_v11_without_call_id(tmp_path: Path) -> None:
     # v11 emits [CALL_ID] only for non-null ids; the pattern must accept both forms.
     # Build the generation by hand: the v11 chat template refuses to render an
