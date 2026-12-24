@@ -1,3 +1,5 @@
+r"""Audio helpers shared by tests."""
+
 import numpy as np
 
 
