@@ -12,6 +12,7 @@ In `mistral-common`, we currently support the following requests types:
     - [Chat completion requests](#chat-completion).
     - [Fill-In-the-Middle completion](#fim).
 - [Transcription requests](#transcription)
+- [Speech requests](#speech)
 
 Every instruct requests should be encoded with its corresponding `encode_function` function by the tokenizers.
 
@@ -163,4 +164,36 @@ audio = Audio.from_file(obama_file, strict=False)
 request = TranscriptionRequest(model=repo_id, audio=audio.to_base64(audio.format), language="en")
 
 tokenizer.encode_transcription(request)
+```
+
+## Speech
+
+Speech synthesis is a task where the model is given a text and returns the audio of a voice that reads it.
+
+A pydantic class [SpeechRequest][mistral_common.protocol.speech.request.SpeechRequest] is defined to ease the creation of these requests.
+
+```python
+from mistral_common.protocol.speech.request import SpeechRequest
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+
+repo_id = "mistralai/Voxtral-4B-TTS-2603"
+tokenizer = MistralTokenizer.from_hf_hub(repo_id)
+
+request = SpeechRequest(model=repo_id, input="Hello, how are you?", voice="casual_male")
+
+tokenizer.encode_speech_request(request)
+```
+
+`voice` is the name of a preset voice. The tokenizer defines the names that the model knows:
+
+```python
+audio_config = tokenizer.instruct_tokenizer.audio_encoder.audio_config
+
+list(audio_config.voice_num_audio_tokens)
+```
+
+To clone a voice with a model that supports it, set `ref_audio` to a recording of this voice instead, as bytes or as a base64 string. The recording is then returned in the `audios` of the output, resampled for the model, and `voice` is ignored. This requires the `audio` extra:
+
+```sh
+pip install "mistral-common[audio]"
 ```
