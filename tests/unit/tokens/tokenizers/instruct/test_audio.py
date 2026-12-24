@@ -50,6 +50,7 @@ from mistral_common.tokens.tokenizers.base import (
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV7
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer, load_audio_encoder
 from mistral_common.tokens.tokenizers.tekken import SpecialTokenInfo, Tekkenizer
+from tests.utils.audio import sin_wave
 from tests.utils.special_tokens import get_special_tokens, quick_vocab
 from tests.utils.tokenized import decode_keep
 
@@ -495,7 +496,7 @@ def test_tokenize_audio_raise(tekkenizer: InstructTokenizerV7) -> None:
 )
 def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Path, url_kind: str) -> None:
     sampling_rate = 44100
-    original_array = np.sin(np.ones([sampling_rate]))
+    original_array = sin_wave(sampling_rate=sampling_rate, duration=1)
     sample_audio = Audio(audio_array=original_array, sampling_rate=sampling_rate, format="wav")
     wav_path = tmp_path / "sample.wav"
     wav_path.write_bytes(_wav_bytes(sample_audio))

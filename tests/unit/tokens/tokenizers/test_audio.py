@@ -21,6 +21,7 @@ from mistral_common.tokens.tokenizers.audio import (
     TranscriptionFormat,
 )
 from mistral_common.types import TimeoutType
+from tests.utils.audio import sin_wave
 
 _AUDIO = 24
 _BEGIN_AUDIO = 25
@@ -129,12 +130,6 @@ def test_encode_audio_without_chunks_counts_spectrogram_frames(
     assert audio_array.shape == (expected_samples,)
     np.testing.assert_array_equal(audio_array[num_samples:], 0.0)
     assert tokens == [_BEGIN_AUDIO] + [_AUDIO] * expected_audio_tokens
-
-
-def _sin_wave(sampling_rate: int, duration: float, frequency: float = 440.0) -> np.ndarray:
-    num_samples = int(duration * sampling_rate)
-    t = np.arange(num_samples, dtype=np.float64) / sampling_rate
-    return np.sin(2.0 * np.pi * frequency * t).astype(np.float32)
 
 
 def _make_dummy_base64() -> str:
@@ -322,9 +317,9 @@ def test_audio_resample() -> None:
     duration = 1.0
     low_freq = 440.0
     high_freq = 15_000.0  # Above the 11_000 Hz Nyquist frequency after 2x downsampling.
-    original_array = 0.5 * _sin_wave(sampling_rate, duration, frequency=low_freq) + 0.5 * _sin_wave(
-        sampling_rate, duration, frequency=high_freq
-    )
+    original_array = 0.5 * sin_wave(
+        sampling_rate=sampling_rate, duration=duration, frequency=low_freq
+    ) + 0.5 * sin_wave(sampling_rate=sampling_rate, duration=duration, frequency=high_freq)
 
     audio = Audio(
         audio_array=original_array.copy(),
@@ -339,25 +334,25 @@ def test_audio_resample() -> None:
     audio.resample(downsampled_rate)
     assert audio.sampling_rate == downsampled_rate
     assert len(audio.audio_array) == len(original_array) // 2
-    expected_downsampled = 0.5 * _sin_wave(downsampled_rate, duration, frequency=low_freq)
+    expected_downsampled = 0.5 * sin_wave(sampling_rate=downsampled_rate, duration=duration, frequency=low_freq)
     # Anti-aliasing attenuates the 15 kHz component while preserving the 440 Hz tone in the interior.
     assert np.allclose(audio.audio_array[100:-100], expected_downsampled[100:-100], atol=1e-4)
 
     # Upsampling 16 kHz -> 24 kHz reconstructs the 440 Hz tone accurately in the interior.
     upsampled = Audio(
-        audio_array=_sin_wave(16_000, duration, frequency=low_freq),
+        audio_array=sin_wave(sampling_rate=16_000, duration=duration, frequency=low_freq),
         sampling_rate=16_000,
         format="wav",
     )
     upsampled.resample(24_000)
     assert upsampled.sampling_rate == 24_000
     assert len(upsampled.audio_array) == 24_000
-    expected_upsampled = _sin_wave(24_000, duration, frequency=low_freq)
+    expected_upsampled = sin_wave(sampling_rate=24_000, duration=duration, frequency=low_freq)
     assert np.allclose(upsampled.audio_array[100:-100], expected_upsampled[100:-100], atol=1e-4)
 
 
 def test_audio_resample_same_rate_is_noop() -> None:
-    audio = Audio(audio_array=_sin_wave(16_000, 0.1), sampling_rate=16_000, format="wav")
+    audio = Audio(audio_array=sin_wave(sampling_rate=16_000, duration=0.1), sampling_rate=16_000, format="wav")
     before = audio.audio_array.copy()
     audio.resample(16_000)
     np.testing.assert_array_equal(audio.audio_array, before)
@@ -366,7 +361,7 @@ def test_audio_resample_same_rate_is_noop() -> None:
 
 def test_from_file(tmp_path: Path) -> None:
     sampling_rate = 44100
-    original_array = _sin_wave(sampling_rate, 1)
+    original_array = sin_wave(sampling_rate=sampling_rate, duration=1)
 
     wav_path = tmp_path / "sample.wav"
     _write_wav(wav_path, original_array, sampling_rate)
@@ -477,7 +472,7 @@ def test_from_url_invalid_content() -> None:
 
 def test_from_url_valid_content(tmp_path: Path) -> None:
     sampling_rate = 16_000
-    audio_array = _sin_wave(sampling_rate, 1)
+    audio_array = sin_wave(sampling_rate=sampling_rate, duration=1)
     wav_bytes = _write_wav(tmp_path / "sample.wav", audio_array, sampling_rate)
 
     with patch("mistral_common.tokens.tokenizers.audio._requests_lib.get") as mock_get:
@@ -524,7 +519,7 @@ def test_from_url_rejects_invalid_timeout(timeout: TimeoutType) -> None:
 @pytest.mark.parametrize("format", ["wav", "mp3"], ids=["lossless-wav", "lossy-mp3"])
 def test_audio_base64_round_trip(format: str, prefix: bool) -> None:
     sampling_rate = 16_000
-    original_array = _sin_wave(sampling_rate, 3.3)
+    original_array = sin_wave(sampling_rate=sampling_rate, duration=3.3)
 
     audio = Audio(
         audio_array=original_array,
@@ -607,7 +602,7 @@ def test_audio_encoder_chunk_dispatch_inline_bytes() -> None:
 
 
 def test_audio_encoder_chunk_dispatch_file_uri_and_rejects_bare_path(tmp_path: Path) -> None:
-    audio = Audio(audio_array=_sin_wave(24_000, 1.0), sampling_rate=24_000, format="wav")
+    audio = Audio(audio_array=sin_wave(sampling_rate=24_000, duration=1.0), sampling_rate=24_000, format="wav")
     wav_path = tmp_path / "sample.wav"
     _write_wav(wav_path, audio.audio_array, audio.sampling_rate)
 
@@ -620,7 +615,7 @@ def test_audio_encoder_chunk_dispatch_file_uri_and_rejects_bare_path(tmp_path: P
 
 
 def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
-    audio = Audio(audio_array=_sin_wave(24_000, 1.0), sampling_rate=24_000, format="wav")
+    audio = Audio(audio_array=sin_wave(sampling_rate=24_000, duration=1.0), sampling_rate=24_000, format="wav")
     wav_bytes = _write_wav(tmp_path / "sample.wav", audio.audio_array, audio.sampling_rate)
 
     for scheme in ("http", "https"):
@@ -635,7 +630,7 @@ def test_audio_encoder_chunk_dispatch_http(tmp_path: Path) -> None:
 
 
 def test_audio_encoder_chunk_dispatch_base64_and_data_url() -> None:
-    audio = Audio(audio_array=_sin_wave(24_000, 1.0), sampling_rate=24_000, format="wav")
+    audio = Audio(audio_array=sin_wave(sampling_rate=24_000, duration=1.0), sampling_rate=24_000, format="wav")
     base64_str = audio.to_base64("wav")
     for url in (base64_str, f"data:audio/wav;base64,{base64_str}"):
         encoding = _audio_encoder()(AudioURLChunk(audio_url=url))
