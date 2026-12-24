@@ -159,7 +159,7 @@ response = requests.post(
     json=[1, 3, 22177, 1044, 2606, 1584, 1636, 1063, 4]
 )
 print(response.json())
-# {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Hello, how are you?'}], 'tool_calls': None, 'prefix': True}
+# {'role': 'assistant', 'content': 'Hello, how are you?', 'tool_calls': None, 'prefix': True}
 
 # With think chunks
 response = requests.post(
@@ -172,10 +172,10 @@ print(response.json())
 # With tool calls
 response = requests.post(
     "http://localhost:8000/v1/detokenize/",
-    json=[9, 12296, 1095, 99571, 32, 38985, 1039, 3494, 4550, 1576, 1314, 3416, 33681, 2096, 1576, 27965, 4550, 1576, 1114, 1039, 27024, 2]
+    json=[9, 12296, 1095, 99571, 32, 19227, 3494, 2811, 1429, 1314, 3416, 33681, 1897, 1429, 27965, 2811, 1429, 1114, 46005, 2]
 )
 print(response.json())
-# {'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'null', 'type': 'function', 'function': {'name': 'count_letters', 'arguments': "{'word': 'strawberry', 'letter': 'r'}"}}], 'prefix': False}
+# {'role': 'assistant', 'content': None, 'tool_calls': [{'id': 'null', 'type': 'function', 'function': {'name': 'count_letters', 'arguments': '{"word": "strawberry", "letter": "r"}'}}], 'prefix': False}
 ```
 
 

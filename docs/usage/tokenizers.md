@@ -72,7 +72,7 @@ These tokens are defined in the tokenizer configuration file (recommended) or at
 In `mistral-common`, special tokens are never encoded directly. This means that:
 
 ```python
-tokenizer.encode("<s>")
+tokenizer.encode("<s>", bos=False, eos=False)
 ```
 
 will not return the ID of the `<s>` token. Instead, it will return a list of IDs corresponding to the tokenization of the string `"<s>"`. The special token IDs are added directly to the sequence of IDs when encoding the [requests](requests.md).
