@@ -17,6 +17,7 @@ from mistral_common.imports import (
     assert_opencv_installed,
     assert_package_installed,
     assert_sentencepiece_installed,
+    assert_server_installed,
     assert_soundfile_installed,
     assert_soxr_installed,
     is_hf_hub_installed,
@@ -118,6 +119,7 @@ _CACHED_IMPORT_CHECKS = (
     assert_llguidance_installed,
     assert_opencv_installed,
     assert_sentencepiece_installed,
+    assert_server_installed,
     assert_soundfile_installed,
     assert_soxr_installed,
 )
@@ -394,6 +396,19 @@ def test_dependency_assertion_reports_package_state(
     mock_is_package_installed.assert_called_once_with(package_name)
 
 
+@pytest.mark.parametrize("missing_package", ["click", "fastapi", "pydantic_settings", "uvicorn"])
+def test_assert_server_installed_names_the_missing_package(missing_package: str) -> None:
+    with (
+        patch("mistral_common.imports.is_package_installed", side_effect=lambda name: name != missing_package),
+        pytest.raises(ImportError) as exc_info,
+    ):
+        assert_server_installed()
+
+    assert str(exc_info.value) == (
+        f"`{missing_package}` is not installed. Please install it with `pip install mistral-common[server]`"
+    )
+
+
 def test_import_caches_are_cleared_after_a_case_fails() -> None:
     with pytest.raises(RuntimeError, match="simulated test failure"):
         with _isolated_import_caches():
@@ -408,6 +423,7 @@ def test_import_caches_are_cleared_after_a_case_fails() -> None:
                 for _, _, assertion_check, _ in _ASSERTION_CHECKS:
                     assertion_check()
                 assert_opencv_installed()
+                assert_server_installed()
 
             assert all(cached_check.cache_info().currsize == 1 for cached_check in _CACHED_IMPORT_CHECKS)
             raise RuntimeError("simulated test failure")
