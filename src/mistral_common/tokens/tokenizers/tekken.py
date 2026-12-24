@@ -158,8 +158,9 @@ class Tekkenizer(Tokenizer):
         Args:
             vocab: List of token information defining the vocabulary. Each entry contains
                 the token's rank, base64-encoded bytes, and string representation.
-            special_tokens: List of special token definitions. If fewer than
-                `num_special_tokens` are provided, filler tokens are generated automatically.
+            special_tokens: List of special token definitions. The rank of a special token is
+                its ID. Filler tokens are generated automatically for the ranks below
+                `num_special_tokens` that are not provided.
             pattern: Regex pattern used for tokenization (tiktoken `pat_str`).
             vocab_size: Total vocabulary size (vocab tokens + special tokens).
                 Must be <= len(vocab) + `num_special_tokens`.
@@ -195,15 +196,23 @@ class Tekkenizer(Tokenizer):
         assert len(special_tokens) == num_defined_special_tokens, f"Special tokens must be unique: {special_tokens}"
         assert len(special_tokens) <= num_special_tokens
 
+        defined_ranks = {t["rank"] for t in special_tokens}
+        assert len(defined_ranks) == len(special_tokens), f"Special token ranks must be unique: {special_tokens}"
+        assert all(0 <= rank < num_special_tokens for rank in defined_ranks), (
+            f"Special token ranks must be between 0 and {num_special_tokens - 1}: {special_tokens}"
+        )
+
         special_filler = [
             SpecialTokenInfo(rank=i, token_str=self.SPECIAL_TOKEN_TEMPLATE.format(id=i), is_control=True)
-            for i in range(len(special_tokens), num_special_tokens)
+            for i in range(num_special_tokens)
+            if i not in defined_ranks
         ]
         if special_filler:
             logger.info(
                 f"Adding special tokens {special_filler[0]['token_str']}, ..., {special_filler[-1]['token_str']}"
             )
-        special_tokens = special_tokens + special_filler
+        # The rank of a special token is its ID, decoding looks it up by position.
+        special_tokens = sorted(special_tokens + special_filler, key=lambda token: token["rank"])
 
         assert len(set([t["token_str"] for t in special_tokens])) == len(special_tokens) == num_special_tokens, (
             special_tokens
