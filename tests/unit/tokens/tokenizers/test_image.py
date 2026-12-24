@@ -407,6 +407,21 @@ def test_transform_image_ignores_non_color_key_transparency(key: Any) -> None:
     assert np.array_equal(transform_image(loaded, (2, 2)), transform_image(loaded.convert("RGB"), (2, 2)))
 
 
+@pytest.mark.parametrize("mode", ["1", "L", "P", "CMYK", "YCbCr"])
+def test_transform_image_converts_opaque_modes(mode: str) -> None:
+    image = asymmetric_rgb_image(size=(12, 8)).convert(mode)
+    over_white = Image.new("RGBA", image.size, "WHITE")
+    over_white.alpha_composite(image.convert("RGBA"))
+    assert np.array_equal(transform_image(image, (12, 8)), transform_image(over_white.convert("RGB"), (12, 8)))
+
+
+@pytest.mark.parametrize("mode", ["L", "P"])
+def test_transform_image_composites_transparent_color_over_white(mode: str) -> None:
+    image = Image.new(mode, (2, 2), 0)
+    image.info["transparency"] = 0
+    assert np.array_equal(transform_image(image, (2, 2)), transform_image(Image.new("RGB", (2, 2), "white"), (2, 2)))
+
+
 @pytest.mark.parametrize("orientation", [1, 3, 6, 8])
 @pytest.mark.parametrize("source", ["model_construct_chunk", "file_uri"])
 def test_image_from_chunk_applies_exif_orientation(tmp_path: Path, orientation: int, source: str) -> None:
