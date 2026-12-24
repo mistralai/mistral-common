@@ -213,7 +213,9 @@ def _get_tool_args_json(tool: Tool) -> dict[str, Any]:
     r"""Return the JSON schema of a tool's arguments.
 
     Strict tools use their declared parameters schema; non-strict tools accept
-    any JSON object. Always returns a non-empty object schema.
+    any JSON object. A declared schema without a top-level `type` gets
+    `"type": "object"`: such a schema also matches scalars and arrays, which are
+    not valid tool call arguments.
 
     Args:
         tool: The tool whose argument schema is extracted.
@@ -222,8 +224,11 @@ def _get_tool_args_json(tool: Tool) -> dict[str, Any]:
         The JSON schema for the tool's arguments. Never `None`; falls back to a
         permissive empty-object schema when the tool declares none.
     """
-    args = tool.function.parameters if tool.function.strict else {"type": "object"}
-    return args or {"type": "object", "properties": {}, "additionalProperties": False}
+    if not tool.function.strict:
+        return {"type": "object"}
+    if not tool.function.parameters:
+        return {"type": "object", "properties": {}, "additionalProperties": False}
+    return {"type": "object", **tool.function.parameters}
 
 
 def _convert_tool_calls(
