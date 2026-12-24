@@ -12,7 +12,7 @@ We propose different dependencies to install depending on your needs:
 - `audio`: to use the audio tokenizers.
 - `hf-hub`: to download the tokenizers from the Hugging Face Hub.
 - `sentencepiece`: to allow the use of SentencePiece tokenizers. This is now optional as we only release `Tekken` tokenizers for recent models.
-- `guidance`: to use the grammar-based guided generation feature.
+- `guidance`: to use the grammar-based [guided generation](./guided_generation.md) feature.
 - \[Experimental\] `server`: to use our tokenizers in a server mode.
 
 Each dependency is optional and can be installed separately or all together using the following commands:

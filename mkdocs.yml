@@ -103,6 +103,7 @@ nav:
     - "Install": usage/install.md
     - "Requests": usage/requests.md
     - "Tools": usage/tools.md
+    - "Guided generation": usage/guided_generation.md
     - "Images": usage/images.md
     - "Tokenizers": usage/tokenizers.md
     - "Chat templates": usage/chat_templates.md
