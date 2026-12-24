@@ -49,7 +49,11 @@ def _convert_openai_request(request: OpenAIChatCompletionRequest) -> tuple[ChatC
     """
     try:
         extra_fields = request.drop_extra_fields()
-        return ChatCompletionRequest.from_openai(**request.model_dump()), extra_fields
+        openai_request = request.model_dump()
+        # `from_openai` ignores the `prefix` that this server sets on unfinished replies.
+        if openai_request["messages"] and openai_request["messages"][-1].get("prefix") is True:
+            openai_request["continue_final_message"] = True
+        return ChatCompletionRequest.from_openai(**openai_request), extra_fields
     except _REQUEST_ERRORS as e:
         raise HTTPException(status_code=400, detail=str(e))
 
