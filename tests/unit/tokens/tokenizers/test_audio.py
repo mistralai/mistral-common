@@ -9,6 +9,7 @@ import requests
 import soundfile as sf
 from pydantic import ValidationError
 
+from mistral_common import __version__
 from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURL, AudioURLChunk
 from mistral_common.protocol.transcription.request import TranscriptionRequest
@@ -491,6 +492,7 @@ def test_from_url_valid_content(tmp_path: Path) -> None:
         assert audio_url.sampling_rate == sampling_rate
         # timeout=None falls back to the default download timeout
         assert mock_get.call_args.kwargs.get("timeout") == 10.0
+        assert mock_get.call_args.kwargs.get("headers") == {"User-Agent": f"mistral-common/{__version__}"}
 
 
 def test_from_url_passes_timeout(monkeypatch: pytest.MonkeyPatch) -> None:

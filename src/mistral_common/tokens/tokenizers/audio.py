@@ -11,6 +11,7 @@ from urllib.request import url2pathname
 import numpy as np
 import requests as _requests_lib
 
+from mistral_common import __version__
 from mistral_common.exceptions import (
     AudioDecodeException,
     InvalidRequestException,
@@ -125,7 +126,7 @@ class Audio:
         assert_soundfile_installed()
         timeout = resolve_download_timeout(timeout)
         try:
-            response = _requests_lib.get(url, timeout=timeout)
+            response = _requests_lib.get(url, headers={"User-Agent": f"mistral-common/{__version__}"}, timeout=timeout)
             response.raise_for_status()
             return Audio.from_bytes(response.content, strict=strict)
         except _requests_lib.RequestException:  # Something went wrong with the request.
