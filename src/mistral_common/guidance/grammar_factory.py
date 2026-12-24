@@ -59,6 +59,22 @@ def _cached_get_jinja_template(tokenizer_version: TokenizerVersion, has_think_to
 
 
 @lru_cache()
+def _cached_compile_template(template: str) -> "Template":
+    r"""Compile a jinja template.
+
+    Compiling is much slower than rendering, and the same few templates serve every request.
+
+    Args:
+        template: The jinja template content.
+
+    Returns:
+        The compiled template.
+    """
+    jinja_template: Template = Template(template)
+    return jinja_template
+
+
+@lru_cache()
 def _cached_get_lark_from_jinja(
     template: str,
     mode: str,
@@ -70,7 +86,7 @@ def _cached_get_lark_from_jinja(
     begin_think_token: str | None,
     end_think_token: str | None,
 ) -> str:
-    jinja_template = Template(template)
+    jinja_template = _cached_compile_template(template)
     lark_grammar = jinja_template.render(
         mode=mode,
         fcall=fcall,

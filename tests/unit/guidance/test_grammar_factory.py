@@ -11,12 +11,14 @@ import inspect
 import re
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import llguidance as llg
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mistral_common.exceptions import InvalidRequestException
+from mistral_common.guidance import grammar_factory
 from mistral_common.guidance.grammar_factory import (
     JINJA_PATHS,
     GrammarFactory,
@@ -1399,6 +1401,19 @@ def test_named_tool_choice_grammar(version: TokenizerVersion, strict: bool, para
     assert accepts(content=[TextChunk(text="before"), named_call]) == (version >= TokenizerVersion.v13)
     if version >= TokenizerVersion.v13:
         assert accepts(content=[ThinkChunk(thinking="reasoning"), TextChunk(text="before"), named_call])
+
+
+def test_get_lark_from_jinja_compiles_a_template_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    r"""New schemas are rendered with the template that is already compiled."""
+    factory = _factory_for(version=TokenizerVersion.v13)
+    template = factory.select_jinja_template() + "{# only used here #}"
+    compile_template = Mock(wraps=grammar_factory.Template)
+    monkeypatch.setattr(grammar_factory, "Template", compile_template)
+
+    grammars = {factory.get_lark_for_json_schema(template=template, json_schema={"const": i}) for i in range(3)}
+
+    assert len(grammars) == 3
+    compile_template.assert_called_once_with(template)
 
 
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
