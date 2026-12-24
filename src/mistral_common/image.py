@@ -5,7 +5,7 @@ from typing import Annotated
 
 import requests
 from PIL import ExifTags, Image, ImageOps
-from pydantic import BeforeValidator, PlainSerializer, SerializationInfo
+from pydantic import BeforeValidator, PlainSerializer, SerializationInfo, WithJsonSchema
 
 from mistral_common import __version__
 from mistral_common.exceptions import ImageDecodeException
@@ -165,5 +165,9 @@ SerializableImage = Annotated[
     Image.Image,
     BeforeValidator(maybe_load_image_from_str_or_bytes),
     PlainSerializer(serialize_image_to_byte_str),
+    # Pydantic has no JSON schema for a PIL image and leaves out the content chunks that hold one.
+    WithJsonSchema(
+        {"type": "string", "description": "Base64-encoded image, optionally as a data URL."}, mode="validation"
+    ),
     "A normal PIL image that supports serialization to b64 bytes string.",
 ]

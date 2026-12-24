@@ -3,6 +3,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any, TypeAlias
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 
@@ -41,6 +42,7 @@ from mistral_common.protocol.instruct.tool_calls import (
     ToolCall,
     ToolChoiceEnum,
 )
+from tests.fixtures.chunks import get_content_chunk
 
 _RequestRoundTripInputs: TypeAlias = tuple[
     list[ChatMessage],
@@ -751,6 +753,13 @@ def test_request_tool_choice_any_coerces_to_required_and_excluded_from_schema() 
 
     schema = ChatCompletionRequest.model_json_schema()
     assert schema["$defs"]["ToolChoiceEnum"]["enum"] == ["auto", "none", "required"]
+
+
+@pytest.mark.parametrize("chunk_name", ["text", "image", "image_url", "audio", "audio_url"])
+def test_json_schema_accepts_every_user_content_chunk(chunk_name: str) -> None:
+    request = ChatCompletionRequest(messages=[UserMessage(content=[get_content_chunk(chunk_name)])])
+
+    jsonschema.validate(instance=request.model_dump(mode="json"), schema=ChatCompletionRequest.model_json_schema())
 
 
 @pytest.mark.parametrize(
