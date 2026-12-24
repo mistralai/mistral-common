@@ -604,6 +604,43 @@ def test_generate_invalid_engine_response(
     assert response.json()["detail"].startswith("Engine returned an invalid response")
 
 
+@pytest.mark.parametrize(
+    ("reply", "detail"),
+    [
+        pytest.param([], "Tokens list cannot be empty.", id="no-tokens"),
+        pytest.param(
+            ["[TOOL_CALLS]", "call", "[ARGS]", '{"a'],
+            "Invalid tokenized tool call arguments.",
+            id="tool-call-cut-by-max-tokens",
+        ),
+        pytest.param(
+            ["Hello", "[/THINK]", "world", "</s>"],
+            "End think token found without a begin think token.",
+            id="unopened-think-chunk",
+        ),
+    ],
+)
+def test_generate_undecodable_engine_tokens(
+    reply: list[str], detail: str, mistral_tokenizer_v13: MistralTokenizer, tekken_v13_client: TestClient
+) -> None:
+    tokenizer = mistral_tokenizer_v13.instruct_tokenizer.tokenizer
+    tokens: list[int] = []
+    for piece in reply:
+        if tokenizer.is_special(piece):
+            tokens.append(tokenizer.get_special_token(piece))
+        else:
+            tokens.extend(tokenizer.encode(s=piece, bos=False, eos=False))
+
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": tokens})
+        response = tekken_v13_client.post(
+            "/v1/chat/completions", json={"messages": [{"role": "user", "content": "Hello, world!"}]}
+        )
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": f"Engine returned an invalid response: {detail}"}
+
+
 def test_generate_engine_error_status(tekken_v13_client: TestClient) -> None:
     with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
         mock_generate.return_value = MockResponse(400, text="Error")
