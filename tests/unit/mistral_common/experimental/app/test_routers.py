@@ -699,7 +699,78 @@ _REJECTED_REQUESTS = [
         "Invalid image data URL",
         id="undecodable-image",
     ),
+    pytest.param({"messages": [{"role": "user", "content": 5}]}, "Unknown content type: int", id="content-not-text"),
 ]
+
+
+def _tokenize(client: TestClient, chat_request: ChatCompletionRequest) -> list[int]:
+    tokens: list[int] = (
+        _tokenizer_of(client=client)
+        .encode_chat_completion(request=chat_request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+        .tokens
+    )
+    return tokens
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            {
+                "messages": [
+                    _USER,
+                    {"role": "assistant", "content": "Hi", "tool_calls": None, "prefix": False},
+                    _USER,
+                ],
+                "max_completion_tokens": 16,
+            },
+            id="reply-of-this-server",
+        ),
+        pytest.param(
+            {
+                "messages": [
+                    _USER,
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "abcdefghi",
+                                "type": "function",
+                                "function": {"name": "f", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "content": "42", "tool_call_id": "abcdefghi"},
+                ],
+                "tools": [_TOOL],
+            },
+            id="streamed-tool-call-index",
+        ),
+        pytest.param(
+            {"messages": [{"role": "user", "content": [{"type": "text", "text": "Hello", "cache_control": None}]}]},
+            id="null-key-in-content-part",
+        ),
+    ],
+)
+def test_tokenize_openai_request_ignores_extra_message_keys(tekken_client: TestClient, body: dict[str, Any]) -> None:
+    response = tekken_client.post("/v1/tokenize", json=body)
+
+    assert response.status_code == 200
+    assert response.json() == _tokenize(client=tekken_client, chat_request=ChatCompletionRequest.from_openai(**body))
+
+
+@pytest.mark.parametrize("extra_fields", [{}, {"max_completion_tokens": 16}], ids=["mistral", "openai"])
+def test_tokenize_request_continues_assistant_prefix(tekken_client: TestClient, extra_fields: dict[str, int]) -> None:
+    messages: list[ChatMessage] = [UserMessage(content="Hello"), AssistantMessage(content="Hi", prefix=True)]
+    chat_request = ChatCompletionRequest(messages=messages)
+    body = {"messages": [_USER, {**_ASSISTANT, "prefix": True}], **extra_fields}
+
+    response = tekken_client.post("/v1/tokenize", json=body)
+
+    assert response.status_code == 200
+    assert response.json() == _tokenize(client=tekken_client, chat_request=chat_request)
 
 
 @pytest.mark.parametrize(("body", "detail"), _REJECTED_REQUESTS)
