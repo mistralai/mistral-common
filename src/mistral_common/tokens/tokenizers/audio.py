@@ -738,7 +738,7 @@ class AudioEncoder:
             sampling_rate: Sampling rate of the audio.
 
         Returns:
-            The next multiple of chunk frames.
+            The next multiple of chunk frames, at least one chunk.
         """
         assert sampling_rate == self.audio_config.sampling_rate, (
             f"Expected {sampling_rate=} to be {self.audio_config.sampling_rate=}"
@@ -747,7 +747,8 @@ class AudioEncoder:
             f"Can't call next_multiple_of_chunk_frames if {self.audio_config.chunk_length_s=}."
         )
 
-        return math.ceil(audio_array_len / self.audio_config.chunk_frames) * self.audio_config.chunk_frames
+        num_chunks = max(math.ceil(audio_array_len / self.audio_config.chunk_frames), 1)
+        return num_chunks * self.audio_config.chunk_frames
 
     def encode_streaming_tokens(self, transcription_delay_ms: float | None = None) -> list[int]:
         r"""Encode the streaming tokens given a transcription delay."""
