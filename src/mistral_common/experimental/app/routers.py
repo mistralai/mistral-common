@@ -215,7 +215,9 @@ def generate(
 
     Raises:
         HTTPException: 400 on invalid request or empty messages; 502 if the
-            engine fails.
+            engine cannot be reached or its response is invalid; 504 if it does
+            not answer in time. An error status returned by the engine is
+            passed on.
     """
     extra_fields: dict[str, Any] = {}
     if isinstance(request, OpenAIChatCompletionRequest):
@@ -250,8 +252,9 @@ def generate(
             raise ValueError(f"Unsupported engine backend: {settings.engine_backend}")
     except requests.exceptions.Timeout:
         raise HTTPException(status_code=504, detail="Timeout")
-    except requests.exceptions.RequestException as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except requests.exceptions.RequestException:
+        # The exception text holds the address of the engine.
+        raise HTTPException(status_code=502, detail="Could not reach the engine.") from None
 
     if response.status_code != 200:
         raise HTTPException(status_code=response.status_code, detail=response.text)

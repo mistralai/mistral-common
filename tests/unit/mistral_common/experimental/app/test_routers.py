@@ -614,14 +614,24 @@ def test_generate_engine_error_status(tekken_v13_client: TestClient) -> None:
     assert response.json() == {"detail": "Error"}
 
 
-def test_generate_engine_request_exception(tekken_v13_client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(requests.exceptions.ConnectionError("host='10.0.0.7', port=8080"), id="connection-refused"),
+        pytest.param(requests.exceptions.ChunkedEncodingError("Connection broken"), id="connection-lost"),
+        pytest.param(requests.exceptions.InvalidURL("http://10.0.0.7:port"), id="invalid-engine-url"),
+    ],
+)
+def test_generate_engine_request_exception(
+    tekken_v13_client: TestClient, error: requests.exceptions.RequestException
+) -> None:
     with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
-        mock_generate.side_effect = requests.exceptions.RequestException("Error")
+        mock_generate.side_effect = error
         response = tekken_v13_client.post(
             "/v1/chat/completions", json={"messages": [{"role": "user", "content": "Hello, world!"}]}
         )
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Error"}
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Could not reach the engine."}
 
 
 def test_generate_engine_timeout(tekken_v13_client: TestClient) -> None:
