@@ -1,4 +1,6 @@
+import importlib
 import math
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mistral_common.experimental.app.main import cli, create_app
 from mistral_common.experimental.app.models import get_settings
+from mistral_common.imports import assert_server_installed
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.types import TimeoutType
 
@@ -27,6 +30,19 @@ def served_apps(monkeypatch: pytest.MonkeyPatch) -> list[FastAPI]:
     apps: list[FastAPI] = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: apps.append(app))
     return apps
+
+
+def test_import_without_server_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    for module_name in list(sys.modules):
+        if module_name.startswith("mistral_common.experimental.app"):
+            monkeypatch.delitem(sys.modules, module_name)
+    assert_server_installed.cache_clear()
+
+    with (
+        patch("mistral_common.imports.is_package_installed", return_value=False),
+        pytest.raises(ImportError, match=r"pip install mistral-common\[server\]"),
+    ):
+        importlib.import_module("mistral_common.experimental.app.main")
 
 
 def test_create_app_default_engine_url_matches_serve(served_apps: list[FastAPI]) -> None:

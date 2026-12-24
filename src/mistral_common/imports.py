@@ -159,6 +159,14 @@ def assert_sentencepiece_installed() -> None:
 
 
 @lru_cache()
+def assert_server_installed() -> None:
+    r"""Raise ImportError if a dependency of the experimental app is missing, with an install hint."""
+
+    for package_name in ("click", "fastapi", "pydantic_settings", "uvicorn"):
+        assert_package_installed(package_name, _get_dependency_error_message(package_name, "server"))
+
+
+@lru_cache()
 def assert_soundfile_installed() -> None:
     r"""Raise ImportError if the dependency is missing, with an install hint."""
 
