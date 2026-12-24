@@ -1,5 +1,6 @@
 import base64
 import io
+import sys
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
@@ -261,6 +262,21 @@ def test_audio_url_chunk_url_type_keeps_base64(url: str) -> None:
     assert AudioURLChunk(audio_url=url).get_url_type() == AudioURLType.base64
 
 
+@pytest.mark.parametrize(
+    "prefix",
+    [pytest.param("data:audio/wav;base64,", id="data-url"), pytest.param("", id="base64")],
+)
+def test_audio_url_chunk_url_type_does_not_keep_the_payload(prefix: str) -> None:
+    r"""The payload can be megabytes long, so detecting its type must leave no reference to it."""
+    url = prefix + base64.b64encode(bytes(1_000)).decode("ascii")
+    chunk = AudioURLChunk(audio_url=url)
+    references = sys.getrefcount(url)
+
+    assert chunk.get_url_type() == AudioURLType.base64
+
+    assert sys.getrefcount(url) == references
+
+
 def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
     openai_chunk = {"type": "audio_url", "audio_url": {"url": 42}}
 
@@ -285,6 +301,7 @@ def test_audio_url_chunk_bare_file_path_is_not_resolved_as_file(tmp_path: Path) 
         pytest.param("file:///path/to/audio.wav", AudioURLType.file_uri, id="file-uri"),
         pytest.param("data:audio/wav;base64,UklGRg==", AudioURLType.base64, id="data-url"),
         pytest.param("UklGRg==", AudioURLType.base64, id="base64"),
+        pytest.param(" \nHTTPS://example.com/audio.wav", AudioURLType.url, id="leading-whitespace-and-uppercase"),
     ],
 )
 def test_audio_url_chunk_url_type_classification(url: str, url_type: AudioURLType) -> None:

@@ -370,7 +370,9 @@ class AudioURLChunk(BaseContentChunk):
         Raises:
             InvalidRequestException: If the URL uses an unsupported scheme.
         """
-        url_scheme = urlparse(self.url).scheme
+        # `urlparse` caches its argument: give it the scheme alone, as the rest can be megabytes of base64.
+        scheme, separator, _ = self.url[:64].partition(":")
+        url_scheme = urlparse(scheme + separator).scheme
         if url_scheme in {"http", "https"}:
             return AudioURLType.url
         elif url_scheme == "data":
