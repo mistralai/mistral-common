@@ -548,17 +548,17 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         Args:
             message: The message to encode.
             available_tools: The list of available tools if any.
-            is_last: Whether the message is the last one.
-            is_first: Not used.
+            is_last: Whether the message is the last user message.
+            is_first: Whether the message is the first user message.
             system_prompt: The system prompt.
             force_img_first: Whether to force the image to be first.
-            settings: Not used.
+            settings: The model settings, encoded with the available tools.
             media_encoding_policy: Policy controlling whether media chunks are
                 decoded and expanded (`TOKENIZED`) or replaced by a single
                 placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
-            The encoded tokens and the list of images.
+            The encoded tokens, images, and audios.
         """
         do_encode_tools_settings = False
         do_encode_tools_settings |= is_first and (
@@ -1126,17 +1126,17 @@ class InstructTokenizerV7(InstructTokenizerV3):
         Args:
             message: The message to encode.
             available_tools: The list of available tools if any.
-            is_last: Whether the message is the last one.
-            is_first: Whether the message is the first one.
-            system_prompt: Not used.
+            is_last: Whether the message is the last user message.
+            is_first: Whether the message is the first user message.
+            system_prompt: Must be `None`; V7 encodes system prompts as messages.
             force_img_first: Whether to force the image to be first.
-            settings: Not used.
+            settings: The model settings, encoded with the available tools.
             media_encoding_policy: Policy controlling whether media chunks are
                 decoded and expanded (`TOKENIZED`) or replaced by a single
                 placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
-            The encoded tokens and the list of images.
+            The encoded tokens, images, and audios.
         """
         assert system_prompt is None, "in Tokenizer V7 we don't encode system prompts in user messages"
 
