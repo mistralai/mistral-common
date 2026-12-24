@@ -1,5 +1,6 @@
 import base64
 import io
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -16,6 +17,7 @@ from mistral_common.tokens.tokenizers.audio import (
     Audio,
     AudioConfig,
     AudioEncoder,
+    AudioEncoding,
     AudioSpectrogramConfig,
     SpecialAudioIDs,
     TranscriptionFormat,
@@ -88,6 +90,28 @@ def test_encode_audio_pads_to_whole_chunks(num_samples: int, expected_samples: i
     np.testing.assert_array_equal(audio_array[:num_samples], 1.0)
     np.testing.assert_array_equal(audio_array[num_samples:], 0.0)
     assert tokens == [_BEGIN_AUDIO] + [_AUDIO] * expected_audio_tokens
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [
+        pytest.param(lambda audio: _streaming_audio_encoder().encode_audio(audio), id="transcription"),
+        pytest.param(
+            lambda audio: _audio_encoder().encode_audio_for_speech_request(audio=audio, voice=None), id="speech"
+        ),
+    ],
+)
+def test_encoding_the_same_audio_twice_gives_the_same_result(encode: Callable[[Audio], AudioEncoding]) -> None:
+    samples = _sin_wave(sampling_rate=8_000, duration=1.0)
+    audio = Audio(audio_array=samples, sampling_rate=8_000, format="wav")
+
+    first, second = encode(audio), encode(audio)
+
+    assert audio.audio_array is samples
+    assert audio.sampling_rate == 8_000
+    assert first.audio is not None and second.audio is not None
+    np.testing.assert_array_equal(first.audio.audio_array, second.audio.audio_array)
+    assert first.tokens == second.tokens
 
 
 def test_from_url_checks_soundfile_before_downloading(monkeypatch: pytest.MonkeyPatch) -> None:
