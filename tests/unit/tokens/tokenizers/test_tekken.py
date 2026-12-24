@@ -763,6 +763,46 @@ def test_init_rejects_vocab_size_smaller_than_num_special_tokens() -> None:
         build_tekkenizer_with_vocab(vocab=quick_vocab(extra_toks=()), vocab_size=19)
 
 
+def build_tekkenizer_with_custom_special_tokens(*, ranks: dict[str, int]) -> Tekkenizer:
+    r"""Build a v3 tokenizer with 30 special tokens: the 20 default ones, then the given ones."""
+    return Tekkenizer(
+        vocab=quick_vocab(extra_toks=()),
+        special_tokens=[
+            *deprecated_special_tokens(),
+            *(SpecialTokenInfo(rank=rank, token_str=token, is_control=True) for token, rank in ranks.items()),
+        ],
+        pattern=r".+",
+        vocab_size=256 + 30,
+        num_special_tokens=30,
+        version=TokenizerVersion.v3,
+    )
+
+
+@pytest.mark.parametrize(
+    "ranks",
+    [{"[A]": 20, "[B]": 21}, {"[A]": 21, "[B]": 20}, {"[A]": 24}, {"[A]": 29, "[B]": 25}],
+    ids=["next-ranks", "unsorted", "gap", "unsorted-gap"],
+)
+def test_special_tokens_decode_from_their_rank(ranks: dict[str, int]) -> None:
+    tekkenizer = build_tekkenizer_with_custom_special_tokens(ranks=ranks)
+    expected = {rank: f"<SPECIAL_{rank}>" for rank in range(20, 30)} | {rank: token for token, rank in ranks.items()}
+
+    for token_id, token in expected.items():
+        assert tekkenizer.get_special_token(token) == token_id
+        assert tekkenizer.id_to_piece(token_id) == token
+        assert tekkenizer.decode([token_id], special_token_policy=SpecialTokenPolicy.KEEP) == token
+
+
+@pytest.mark.parametrize(
+    ("rank", "error"),
+    [(19, "must be unique"), (30, "must be between 0 and 29"), (-1, "must be between 0 and 29")],
+    ids=["used-twice", "above-special-range", "negative"],
+)
+def test_init_rejects_invalid_special_token_rank(rank: int, error: str) -> None:
+    with pytest.raises(AssertionError, match=f"Special token ranks {error}"):
+        build_tekkenizer_with_custom_special_tokens(ranks={"[A]": rank})
+
+
 @pytest.mark.parametrize(
     ("vocab", "max_vocab"),
     [
