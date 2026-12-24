@@ -24,7 +24,7 @@ from mistral_common.imports import (
 )
 from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURLChunk, AudioURLType, _normalize_audio_format
 from mistral_common.types import TimeoutType
-from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix, to_standard_base64
 from mistral_common.utils.download import resolve_download_timeout
 
 if is_soxr_installed():
@@ -160,7 +160,7 @@ class Audio:
         audio_base64 = maybe_strip_base64_data_url_prefix(audio_base64)
 
         try:
-            audio_bytes = base64.b64decode(audio_base64)
+            audio_bytes = base64.b64decode(to_standard_base64(audio_base64))
         except Exception as e:
             raise AudioDecodeException("Could not decode the audio: invalid base64 payload.") from e
 

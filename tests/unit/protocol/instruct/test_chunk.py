@@ -559,6 +559,19 @@ def test_audio_chunk_to_openai_reports_extensible_wav_as_wav(representation: str
     assert chunk.to_openai()["input_audio"] == {"data": b64, "format": "wav"}
 
 
+def test_audio_chunk_to_openai_converts_url_safe_base64() -> None:
+    r"""Send URL-safe base64 in the standard alphabet that OpenAI servers expect."""
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.linspace(-1, 1, 160), samplerate=16_000, format="WAV")
+    b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+    url_safe = base64.urlsafe_b64encode(buffer.getvalue()).decode("ascii")
+    assert "-" in url_safe and "_" in url_safe
+
+    result = AudioChunk(input_audio=url_safe).to_openai()
+
+    assert result["input_audio"] == {"format": "wav", "data": b64}
+
+
 def test_audio_chunk_to_openai_rejects_malformed_data_url() -> None:
     r"""Reject a malformed data URL when serializing to OpenAI."""
     chunk = AudioChunk(input_audio="data:text/plain,hello")

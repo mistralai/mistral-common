@@ -553,6 +553,20 @@ def test_from_base64_rejects_invalid_base64() -> None:
         Audio.from_base64("data:audio/wav;base64,invalid_base64_string")
 
 
+@pytest.mark.parametrize("prefix", ["", "data:audio/wav;base64,"])
+# The length decides whether skipping `-` and `_` leaves valid base64 (silent noise) or not (an error).
+@pytest.mark.parametrize("num_samples", [16_000, 16_001])
+def test_from_base64_decodes_url_safe_alphabet(prefix: str, num_samples: int) -> None:
+    tone = 0.5 * np.sin(2 * np.pi * 440 * np.arange(num_samples) / 16_000)
+    b64 = Audio(audio_array=tone, sampling_rate=16_000, format="wav").to_base64("wav")
+    url_safe = b64.replace("+", "-").replace("/", "_")
+    assert "-" in url_safe and "_" in url_safe
+
+    audio = Audio.from_base64(prefix + url_safe)
+
+    np.testing.assert_array_equal(audio.audio_array, Audio.from_base64(b64).audio_array)
+
+
 def test_from_base64_rejects_non_audio_payload() -> None:
     import base64
 

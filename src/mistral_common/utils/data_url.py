@@ -59,3 +59,22 @@ def maybe_strip_base64_data_url_prefix(s: str) -> str:
             return unquote(payload)
         raise ValueError("Invalid base64 data URL: expected the form `data:<mime>;base64,<payload>`.")
     return s
+
+
+def to_standard_base64(s: str) -> str:
+    r"""Rewrite URL-safe base64 data in the standard alphabet.
+
+    `base64.b64decode` skips the URL-safe characters `-` and `_` instead of rejecting
+    them, so the decoded bytes would be corrupted without an error.
+
+    Args:
+        s: Base64 data in the standard or the URL-safe alphabet.
+
+    Returns:
+        The same data in the standard alphabet.
+
+    Examples:
+        >>> to_standard_base64("-_8=")
+        '+/8='
+    """
+    return s.replace("-", "+").replace("_", "/")

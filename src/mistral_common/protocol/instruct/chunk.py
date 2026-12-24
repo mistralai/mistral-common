@@ -11,7 +11,7 @@ from mistral_common.base import MistralBase
 from mistral_common.exceptions import InvalidContentChunkException, InvalidRequestException
 from mistral_common.image import SerializableImage
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
-from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix, to_standard_base64
 
 if is_soundfile_installed():
     import soundfile as sf
@@ -53,7 +53,7 @@ def _detect_audio_format(data: str | bytes) -> str:
     if isinstance(data, str):
         payload = maybe_strip_base64_data_url_prefix(data)
         try:
-            audio_bytes = base64.b64decode(payload)
+            audio_bytes = base64.b64decode(to_standard_base64(payload))
         except ValueError as e:
             raise ValueError("base64 decoding failed. Please check the input string is a valid base64.") from e
     else:
@@ -78,7 +78,7 @@ def _serialize_audio_to_base64(audio: str | bytes) -> str:
     return base64.b64encode(audio).decode("ascii") if isinstance(audio, bytes) else audio
 
 
-# Pydantic's `ser_json_bytes="base64"` uses the URL-safe alphabet, which our base64 decoding does not support.
+# Pydantic's `ser_json_bytes="base64"` uses the URL-safe alphabet, which other base64 decoders may not accept.
 SerializableAudio = Annotated[
     str | bytes,
     PlainSerializer(func=_serialize_audio_to_base64, when_used="json"),
@@ -462,7 +462,7 @@ class AudioChunk(BaseContentChunk):
         if isinstance(self.input_audio, bytes):
             content = base64.b64encode(self.input_audio).decode("utf-8")
         else:
-            content = maybe_strip_base64_data_url_prefix(self.input_audio)
+            content = to_standard_base64(maybe_strip_base64_data_url_prefix(self.input_audio))
         fmt = _detect_audio_format(self.input_audio)
         return {
             "type": self.type,

@@ -18,7 +18,7 @@ from mistral_common.image import (
 )
 from mistral_common.imports import assert_opencv_installed, is_opencv_installed
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
-from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix, to_standard_base64
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
     if url[:5].lower() == "data:":
         data = maybe_strip_base64_data_url_prefix(url)
         try:
-            image_data = base64.b64decode(data)
+            image_data = base64.b64decode(to_standard_base64(data))
         except ValueError as e:
             raise ValueError("Invalid image data URL: payload is not valid base64.") from e
         try:
