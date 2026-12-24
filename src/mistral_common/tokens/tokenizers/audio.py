@@ -241,7 +241,9 @@ class Audio:
             if strict:
                 raise AudioDecodeException(f"Could not decode the audio: {audio_array.ndim=} channels, expected mono.")
             else:
-                audio_array = audio_array.mean(axis=1)
+                num_channels = audio_array.shape[1]
+                # `mean(axis=1)` handles the short rows one by one, a matrix product averages all of them at once.
+                audio_array = audio_array @ np.full(num_channels, 1 / num_channels, dtype=np.float32)
 
         return Audio(audio_array=audio_array, sampling_rate=sampling_rate, format=format)
 
