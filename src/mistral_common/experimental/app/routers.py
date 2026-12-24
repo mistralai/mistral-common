@@ -17,7 +17,8 @@ from mistral_common.experimental.think import _split_content_and_think_chunks
 from mistral_common.experimental.tools import _decode_tool_calls, _split_content_and_tool_calls
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import AssistantMessage
-from mistral_common.protocol.instruct.request import ChatCompletionRequest
+from mistral_common.protocol.instruct.request import ChatCompletionRequest, SchemaRenderingMode
+from mistral_common.protocol.instruct.tool_calls import ToolChoiceEnum
 from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, Tokenized, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 
@@ -204,6 +205,8 @@ def generate(
     The request is validated and tokenized locally, then forwarded to the
     engine, and the returned tokens are detokenized into an assistant message.
     If an API key is set, it is sent to the engine as a bearer token.
+    The response format is sent as a JSON schema, unless the model may call a
+    tool instead of answering.
 
     Args:
         request: The chat completion request, in Mistral or OpenAI format.
@@ -222,7 +225,7 @@ def generate(
         request, extra_fields = _convert_openai_request(request=request)
     tokens_ids = tokenize_request(request=request, settings=settings)
 
-    exclude_fields = {"messages", "tools"}
+    exclude_fields = {"messages", "tools", "response_format"}
 
     request_json = request.model_dump()
     # llama.cpp reads the sampling seed from `seed` and ignores `random_seed`.
@@ -230,6 +233,12 @@ def generate(
     request_json.update(extra_fields)
 
     request_json = {k: v for k, v in request_json.items() if k not in exclude_fields}
+
+    # The native endpoint of llama.cpp reads `json_schema` and ignores `response_format`. The schema constrains
+    # the output from the first token, which would prevent the model from calling a tool.
+    schema = request.response_format.get_schema(purpose=SchemaRenderingMode.grammar)
+    if schema is not None and (not request.tools or request.tool_choice == ToolChoiceEnum.none):
+        request_json.setdefault("json_schema", schema)
 
     if request_json.get("stream", False):
         raise HTTPException(status_code=400, detail="Streaming is not supported.")

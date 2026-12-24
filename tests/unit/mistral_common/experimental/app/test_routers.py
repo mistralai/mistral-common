@@ -547,6 +547,59 @@ def test_generate_forwards_seed(
     assert "random_seed" not in engine_json
 
 
+_SCHEMA: dict[str, Any] = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+_ANY_JSON_SCHEMA: dict[str, Any] = {"anyOf": [{"type": "object"}, {"type": "array"}]}
+_TOOLS: list[dict[str, Any]] = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
+
+
+@pytest.mark.parametrize("extra_fields", [{}, {"top_k": 1}], ids=["mistral", "openai"])
+@pytest.mark.parametrize(
+    ("body", "expected_schema"),
+    [
+        pytest.param({}, None, id="default"),
+        pytest.param({"response_format": {"type": "text"}}, None, id="text"),
+        pytest.param({"response_format": {"type": "json_object"}}, _ANY_JSON_SCHEMA, id="json-object"),
+        pytest.param(
+            {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "city", "schema": _SCHEMA, "strict": True},
+                }
+            },
+            _SCHEMA,
+            id="strict-json-schema",
+        ),
+        pytest.param({"response_format": {"type": "json_object"}, "tools": _TOOLS}, None, id="tools"),
+        pytest.param(
+            {"response_format": {"type": "json_object"}, "tools": _TOOLS, "tool_choice": "none"},
+            _ANY_JSON_SCHEMA,
+            id="tools-without-tool-choice",
+        ),
+    ],
+)
+def test_generate_sends_response_format_as_json_schema(
+    body: dict[str, Any],
+    expected_schema: dict[str, Any] | None,
+    extra_fields: dict[str, Any],
+    mistral_tokenizer_v13: MistralTokenizer,
+    tekken_v13_client: TestClient,
+) -> None:
+    output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(content="{}"), is_before_last_user_message=False
+    )
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": output_tokens})
+        response = tekken_v13_client.post(
+            "/v1/chat/completions",
+            json={"messages": [{"role": "user", "content": "Hello, world!"}], **body, **extra_fields},
+        )
+
+    assert response.status_code == 200
+    engine_json = mock_generate.call_args.kwargs["json"]
+    assert engine_json.get("json_schema") == expected_schema
+    assert "response_format" not in engine_json
+
+
 @pytest.mark.parametrize(
     ("api_key", "expected_headers"),
     [
