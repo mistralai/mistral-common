@@ -1,5 +1,6 @@
 import base64
 import traceback
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 import requests
 from PIL import Image, ImageOps
 
+from mistral_common.exceptions import ImageDecodeException
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
 from mistral_common.tokens.tokenizers.image import (
     DATASET_MEAN,
@@ -486,3 +488,18 @@ def test_image_encoder_rejects_zero_width_or_height(size: tuple[int, int]) -> No
 
     with pytest.raises(ValueError, match=rf"Unsupported image dimensions \(width: {size[0]}, height: {size[1]}\)"):
         encoder(ImageChunk(image=Image.new("RGB", size)))
+
+
+@pytest.mark.parametrize(
+    "to_chunk",
+    [
+        pytest.param(lambda data: ImageChunk(image=data), id="image-chunk"),
+        pytest.param(lambda data: ImageURLChunk(image_url=f"data:image/png;base64,{data}"), id="data-url"),
+    ],
+)
+def test_image_encoder_rejects_truncated_image(to_chunk: Callable[[str], ImageChunk | ImageURLChunk]) -> None:
+    data = _png_bytes(_create_test_image((64, 64)))
+    chunk = to_chunk(base64.b64encode(data[: len(data) // 2]).decode("ascii"))
+
+    with pytest.raises(ImageDecodeException, match=r"^Could not decode the image\.$"):
+        _encoder(spatial_merge_size=1)(chunk)
