@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 EXPECTED_FORMAT_VALUES = [v.value.lower() for v in AudioFormat.__members__.values()]
 
+_WRITE_BLOCK_SIZE = 2**14
+
 
 class Audio:
     r"""Loaded audio samples with format metadata.
@@ -245,6 +247,24 @@ class Audio:
 
         return Audio(audio_array=audio_array, sampling_rate=sampling_rate, format=format)
 
+    def _encode(self, format: str) -> io.BytesIO:
+        r"""Encode the audio into an in-memory file.
+
+        Args:
+            format: The audio format to encode to. Must be supported by soundfile.
+
+        Returns:
+            The encoded audio, positioned at its start.
+        """
+        buffer = io.BytesIO()
+        samples = self.audio_array
+        # libvorbis copies a large write to the stack, so writing a long Ogg file at once crashes the process.
+        with sf.SoundFile(buffer, "w", samplerate=self.sampling_rate, channels=1, format=format.upper()) as f:
+            for start in range(0, len(samples), _WRITE_BLOCK_SIZE):
+                f.write(samples[start : start + _WRITE_BLOCK_SIZE])
+        buffer.seek(0)
+        return buffer
+
     def to_base64(self, format: str, prefix: bool = False) -> str:
         r"""Convert the audio data to a base64 encoded string.
 
@@ -264,9 +284,7 @@ class Audio:
 
         assert format in EXPECTED_FORMAT_VALUES, f"{format=} not in {EXPECTED_FORMAT_VALUES=}"
 
-        with io.BytesIO() as audio_file:
-            sf.write(audio_file, self.audio_array, self.sampling_rate, format=format.upper())
-            audio_file.seek(0)
+        with self._encode(format=format) as audio_file:
             base64_str = base64.b64encode(audio_file.read()).decode("utf-8")
         if prefix:
             base64_str = f"data:audio/{format.lower()};base64,{base64_str}"

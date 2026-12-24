@@ -12,6 +12,7 @@ from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
+from tests.utils.audio import assert_long_ogg_survives
 
 
 @pytest.mark.parametrize("buffering", [-1, 0])
@@ -127,6 +128,10 @@ def test_speech_request_to_openai_names_extensible_wav_as_wav(representation: st
     audio = base64.b64encode(raw_audio).decode("ascii") if representation == "base64" else raw_audio
 
     assert SpeechRequest(input="Hello", ref_audio=audio).to_openai()["ref_audio"].name == "audio.wav"
+
+
+def test_speech_request_to_openai_encodes_ogg_larger_than_the_stack() -> None:
+    assert_long_ogg_survives(expression="SpeechRequest(input='Hello', ref_audio=ogg).to_openai()['ref_audio']")
 
 
 def test_speech_request_to_openai_rejects_invalid_reference_audio_bytes() -> None:

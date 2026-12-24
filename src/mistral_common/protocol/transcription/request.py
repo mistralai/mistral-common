@@ -6,13 +6,10 @@ from pydantic import Field, model_validator
 from pydantic_extra_types.language_code import LanguageAlpha2
 
 from mistral_common.exceptions import InvalidRequestException
-from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
+from mistral_common.imports import assert_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.chunk import SerializableAudio, _detect_audio_format
 from mistral_common.tokens.tokenizers.audio import Audio
-
-if is_soundfile_installed():
-    import soundfile as sf
 
 
 class StreamingMode(StrEnum):
@@ -159,11 +156,7 @@ class TranscriptionRequest(BaseCompletionRequest):
             audio = Audio.from_base64(self.audio)
             assert audio.format is not None
             fmt = audio.format.lower()
-
-            buffer = io.BytesIO()
-            sf.write(buffer, audio.audio_array, audio.sampling_rate, format=audio.format)
-            # reset cursor to beginning
-            buffer.seek(0)
+            buffer = audio._encode(format=audio.format)
 
         # OpenAI's client uses the filename extension from .name to set the Content-Type.
         buffer.name = f"audio.{fmt}"
