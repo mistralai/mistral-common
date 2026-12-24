@@ -11,6 +11,7 @@ from urllib.request import url2pathname
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
+from mistral_common.exceptions import ImageDecodeException
 from mistral_common.image import (
     SerializableImage,
     download_image,
@@ -303,6 +304,7 @@ class ImageEncoder:
 
         Raises:
             ValueError: If the image has a zero width or height.
+            ImageDecodeException: If the pixels of the image cannot be decoded.
         """
         image = image_from_chunk(content)
         width, height = image.size
@@ -315,6 +317,11 @@ class ImageEncoder:
             w * self.image_config.image_patch_size * self.image_config.spatial_merge_size,
             h * self.image_config.image_patch_size * self.image_config.spatial_merge_size,
         )
+        try:
+            # Opening an image only reads its header: a truncated image fails here.
+            image.load()
+        except Exception as e:
+            raise ImageDecodeException("Could not decode the image.") from e
         processed_image = transform_image(image, new_image_size)
         return ImageEncoding(tokens=image_tokens, image=processed_image)
 
