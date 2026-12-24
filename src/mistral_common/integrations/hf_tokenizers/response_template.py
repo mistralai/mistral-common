@@ -64,17 +64,23 @@ def _build_response_template(version: TokenizerVersion, thinking_mode: ThinkingM
     """
     fields: dict[str, Any] = {}
 
+    text: dict[str, Any] = {"content": "text"}
+    if version >= TokenizerVersion.v11:
+        # Transformers strips text by default. Before v11 this removes the space that SentencePiece
+        # chat templates add before the answer, from v11 it would only change what the model wrote.
+        text["content_args"] = {"strip": False}
+
     if thinking_mode is ThinkingMode.special:
         fields["reasoning_content"] = {
             "open": SpecialTokens.begin_think.value,
             "close": SpecialTokens.end_think.value,
-            "content": "text",
+            **text,
         }
     elif thinking_mode is ThinkingMode.plain:
         fields["reasoning_content"] = {
             "open": PLAIN_BEGIN_THINK,
             "close": PLAIN_END_THINK,
-            "content": "text",
+            **text,
         }
 
     if version.has_tools:
@@ -141,7 +147,7 @@ def _build_response_template(version: TokenizerVersion, thinking_mode: ThinkingM
 
         fields["content"] = {
             "close": [SpecialTokens.tool_calls.value, SpecialTokens.eos.value],
-            "content": "text",
+            **text,
             "repeats": True,
             "join": "",
         }
@@ -151,7 +157,7 @@ def _build_response_template(version: TokenizerVersion, thinking_mode: ThinkingM
             SpecialTokens.end_tool_results.value,
         ]
     else:
-        fields["content"] = {"close": SpecialTokens.eos.value, "content": "text"}
+        fields["content"] = {"close": SpecialTokens.eos.value, **text}
         start_anchor = [SpecialTokens.end_system.value, SpecialTokens.end_inst.value]
 
     return {"defaults": {"role": "assistant"}, "start_anchor": start_anchor, "fields": fields}
