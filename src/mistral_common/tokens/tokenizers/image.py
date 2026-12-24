@@ -185,6 +185,9 @@ def _convert_to_rgb(image: Image.Image) -> Image.Image:
     has_color_key = isinstance(key, tuple) and len(key) == 3 and all(isinstance(c, int) and 0 <= c <= 255 for c in key)
     if image.mode == "RGB" and not has_color_key:
         return image
+    if not image.has_transparency_data:
+        # nothing to composite, for example a grayscale or CMYK image
+        return image.convert("RGB")
     if image.mode != "RGBA":
         image = image.convert("RGBA")
     white_bg: Image.Image = Image.new("RGBA", image.size, "WHITE")
