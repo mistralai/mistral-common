@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any
 
 from mistral_common.exceptions import InvalidMessageStructureException
@@ -28,10 +29,13 @@ def convert_openai_messages(
         The Mistral message instances, one per input dict.
 
     Raises:
-        InvalidMessageStructureException: If a message has an unknown role.
+        InvalidMessageStructureException: If a message is not a mapping or has
+            an unknown role.
     """
     converted_messages: list[ChatMessage] = []
     for openai_message in messages:
+        if not isinstance(openai_message, Mapping):
+            raise InvalidMessageStructureException(f"Message must be a mapping, got {type(openai_message).__name__}.")
         message_role = openai_message.get("role")
         message: ChatMessage
         if message_role == "user":
@@ -61,6 +65,9 @@ def convert_openai_tools(
 
     Returns:
         The Mistral Tool instances, one per input dict.
+
+    Raises:
+        InvalidToolException: If a tool or its function is not a mapping.
     """
     converted_tools = [Tool.from_openai(openai_tool) for openai_tool in tools]
     return converted_tools

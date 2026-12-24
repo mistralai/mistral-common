@@ -66,6 +66,34 @@ def test_from_openai_chat_completion_request_with_developer_role() -> None:
     assert request.max_tokens == 256
 
 
+@pytest.mark.parametrize("message", ["hi", None, ["hi"]], ids=["str", "none", "list"])
+def test_from_openai_chat_completion_request_rejects_non_object_message(message: Any) -> None:
+    with pytest.raises(InvalidRequestException, match=r"^Message must be a mapping, got "):
+        ChatCompletionRequest.from_openai(messages=[message])
+
+
+@pytest.mark.parametrize(
+    ("tool", "expected_error"),
+    [
+        pytest.param("get_time", r"^Tool must be a mapping, got str\.$", id="tool-str"),
+        pytest.param(None, r"^Tool must be a mapping, got NoneType\.$", id="tool-none"),
+        pytest.param(
+            {"type": "function", "function": "get_time"},
+            r"^Tool function must be a mapping, got str\.$",
+            id="function-str",
+        ),
+        pytest.param(
+            {"type": "function", "function": ["get_time"]},
+            r"^Tool function must be a mapping, got list\.$",
+            id="function-list",
+        ),
+    ],
+)
+def test_from_openai_chat_completion_request_rejects_non_object_tool(tool: Any, expected_error: str) -> None:
+    with pytest.raises(InvalidRequestException, match=expected_error):
+        ChatCompletionRequest.from_openai(messages=[{"role": "user", "content": "hi"}], tools=[tool])
+
+
 @pytest.mark.parametrize(
     "message",
     [{"role": "user"}, {"role": "system"}, {"role": "assistant"}, {"role": "tool", "tool_call_id": "123456789"}],

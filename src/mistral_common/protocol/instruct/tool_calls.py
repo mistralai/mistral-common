@@ -1,10 +1,12 @@
 import json
+from collections.abc import Mapping
 from enum import StrEnum, auto
 from typing import Any, TypeAlias, TypeVar
 
 from pydantic import field_validator
 
 from mistral_common.base import MistralBase
+from mistral_common.exceptions import InvalidToolException
 
 
 class FunctionName(MistralBase):
@@ -75,7 +77,12 @@ class Function(FunctionName):
         Returns:
             Function instance with parameters and description defaulted to
             empty dict and empty string respectively if not provided.
+
+        Raises:
+            InvalidToolException: If the function is not a mapping.
         """
+        if not isinstance(openai_function, Mapping):
+            raise InvalidToolException(f"Tool function must be a mapping, got {type(openai_function).__name__}.")
         function = dict(openai_function)
         if function.get("parameters") is None:
             function["parameters"] = {}
@@ -206,7 +213,12 @@ class Tool(MistralBase):
 
         Returns:
             Tool instance with the function converted from OpenAI format.
+
+        Raises:
+            InvalidToolException: If the tool or its function is not a mapping.
         """
+        if not isinstance(openai_tool, Mapping):
+            raise InvalidToolException(f"Tool must be a mapping, got {type(openai_tool).__name__}.")
         openai_tool = openai_tool.copy()
         if function := openai_tool.get("function"):
             openai_tool["function"] = Function.from_openai(function)
