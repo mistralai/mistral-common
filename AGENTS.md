@@ -89,7 +89,7 @@ mistral-common/
 
 ### Utilities
 - `src/mistral_common/utils/`: Shared utilities
-  - `data_url.py`: Base64 data URL prefix stripping (`maybe_strip_base64_data_url_prefix`)
+  - `data_url.py`: Base64 data URL prefix stripping (`maybe_strip_base64_data_url_prefix`) and URL-safe alphabet conversion (`to_standard_base64`)
   - `download.py`: Download timeout validation and `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` resolution
   - `json_utils.py`: Draft 7 JSON Schema validation (`validate_json_schema_by_draft7`)
 

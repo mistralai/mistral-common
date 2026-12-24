@@ -102,6 +102,23 @@ def test_image_from_chunk_data_url_ignores_case_and_decodes_percent_escapes(pref
     assert image.size == (8, 8)
 
 
+@pytest.mark.parametrize(
+    "load",
+    [
+        pytest.param(lambda payload: ImageChunk(image=payload), id="ImageChunk"),
+        pytest.param(lambda payload: ImageURLChunk(image_url=f"data:image/png;base64,{payload}"), id="ImageURLChunk"),
+    ],
+)
+def test_image_from_chunk_decodes_url_safe_base64(load: Callable[[str], ImageChunk | ImageURLChunk]) -> None:
+    pixels = np.random.default_rng(0).integers(low=0, high=256, size=(16, 16, 3), dtype=np.uint8)
+    payload = base64.urlsafe_b64encode(_png_bytes(Image.fromarray(pixels))).decode("ascii")
+    assert "-" in payload and "_" in payload
+
+    image = image_from_chunk(chunk=load(payload))
+
+    np.testing.assert_array_equal(np.asarray(image), pixels)
+
+
 @pytest.mark.parametrize("scheme", ["FILE://", "File://"])
 def test_image_from_chunk_file_uri_ignores_scheme_case(tmp_path: Path, scheme: str) -> None:
     path = tmp_path / "pic.png"

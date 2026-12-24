@@ -10,7 +10,7 @@ from pydantic import BeforeValidator, PlainSerializer, SerializationInfo
 from mistral_common import __version__
 from mistral_common.exceptions import ImageDecodeException
 from mistral_common.types import TimeoutType
-from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix, to_standard_base64
 from mistral_common.utils.download import DOWNLOAD_TIMEOUT_ENV_KEY, resolve_download_timeout
 
 
@@ -121,7 +121,7 @@ def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Im
 
     x = maybe_strip_base64_data_url_prefix(x)
     try:
-        image = Image.open(io.BytesIO(base64.b64decode(x.encode("ascii"))))
+        image = Image.open(io.BytesIO(base64.b64decode(to_standard_base64(x).encode("ascii"))))
         return maybe_apply_exif_orientation(image=image)
     except Exception as e:
         raise ValueError(
