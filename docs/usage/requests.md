@@ -122,6 +122,48 @@ tokenizer = MistralTokenizer.v3()
 tokenizer.encode_chat_completion(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 ```
 
+### OpenAI format
+
+[ChatCompletionRequest.from_openai][mistral_common.protocol.instruct.request.ChatCompletionRequest.from_openai] creates a request from the parameters of an OpenAI chat completion request, for example the body of a request that a server receives:
+
+```python
+from mistral_common.protocol.instruct.request import ChatCompletionRequest
+
+openai_request = {
+    "messages": [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "What is 2 + 2?"},
+        {"role": "assistant", "reasoning_content": "2 and 2 make 4.", "content": "4"},
+        {"role": "user", "content": "And 3 + 3?"},
+    ],
+    "max_completion_tokens": 256,
+    "seed": 42,
+}
+
+request = ChatCompletionRequest.from_openai(**openai_request)
+```
+
+| OpenAI format | `mistral-common` |
+| --- | --- |
+| `max_completion_tokens` | `max_tokens` |
+| `seed` | `random_seed` |
+| `system` and `developer` messages | [SystemMessage][mistral_common.protocol.instruct.messages.SystemMessage] |
+| `reasoning` or `reasoning_content` of an assistant message | [ThinkChunk][mistral_common.protocol.instruct.chunk.ThinkChunk] in its `content` |
+
+The other parameters keep their names. The ones that `mistral-common` does not use, such as `stream`, are ignored. Pass `continue_final_message=True` to set `prefix=True` on the last assistant message, so that the model continues it.
+
+[ChatCompletionRequest.to_openai][mistral_common.protocol.instruct.request.ChatCompletionRequest.to_openai] does the opposite, for example to send the request to a server. The keyword arguments, here `stream`, are added to the result:
+
+```python
+from mistral_common.protocol.instruct.messages import ReasoningFieldFormat
+
+request.to_openai(reasoning_field_format=ReasoningFieldFormat.reasoning_content, stream=True)
+```
+
+`reasoning_field_format` is the place of the thinking in the assistant messages: the `reasoning` field by default, the `reasoning_content` field, or a chunk of the `content` with `thinking_chunks`.
+
+[TranscriptionRequest][mistral_common.protocol.transcription.request.TranscriptionRequest] and [SpeechRequest][mistral_common.protocol.speech.request.SpeechRequest] have the same two methods.
+
 ## FIM
 
 Fill In the Middle (FIM) is a task where the model is given a prefix and a suffix and is asked to fill in the middle. This is useful for code completion, where the model is given a prefix of code and is asked to complete the code.
