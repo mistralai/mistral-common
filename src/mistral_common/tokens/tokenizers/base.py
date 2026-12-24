@@ -20,11 +20,11 @@ from mistral_common.tokens.tokenizers.model_settings_builder import ModelSetting
 
 
 class UserMessagePosition(StrEnum):
-    r"""Where to encode available tools in the token stream.
+    r"""User message that carries the available tools and the model settings.
 
     Attributes:
-        first: Encode the available tools section before the message.
-        last: Encode the available tools section after the message.
+        first: Encode them right before the first user message.
+        last: Encode them right before the last user message.
     """
 
     first = auto()
@@ -219,7 +219,7 @@ class TokenizerVersion(StrEnum):
 
     @property
     def uses_pre_v11_tool_format(self) -> bool:
-        r"""Whether tool calls use the pre-v11 JSON-array format ([TOOL_CALLS][{...}]).
+        r"""Whether tool calls use the pre-v11 JSON-array format (`[TOOL_CALLS][{...}]`).
 
         Returns:
             True for v2 through v7 (tools supported, before v11's name[ARGS] format),
@@ -276,8 +276,9 @@ class Tokenized(MistralBase):
 
     Attributes:
         tokens: The token IDs of the encoded request.
-        prefix_ids: The token IDs of the prefix section, set for FIM requests.
-            `None` for non-FIM requests.
+        prefix_ids: The token IDs of the last message when it is an assistant
+            message with `prefix=True`, which the model continues. `None`
+            otherwise, including for FIM requests.
         images: Loaded images referenced by the tokens, as arrays ready for
             the model. Empty if the request has no images or was encoded with
             `MediaEncodingPolicy.PLACEHOLDER`.
@@ -528,8 +529,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
     def encode_fim(self, request: FIMRequestType) -> TokenizedType:
         r"""Encode a FIM request into a Tokenized object.
 
-        Wraps the prompt and suffix with FIM markers ([PREFIX], [SUFFIX],
-        [MIDDLE]) so the model completes the middle section.
+        Encodes the suffix after a [SUFFIX] marker, then the prompt after a
+        [PREFIX] marker, so the model completes the middle section.
 
         Args:
             request: The FIM request to encode.
@@ -558,8 +559,8 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
             available_tools: The tools available to the assistant, or `None`.
                 Depending on the tokenizer version, wrapped in an
                 [AVAILABLE_TOOLS] section.
-            is_last: `True` if this is the last message of the conversation.
-            is_first: `True` if this is the first message of the conversation.
+            is_last: `True` if this is the last user message of the conversation.
+            is_first: `True` if this is the first user message of the conversation.
             system_prompt: The system prompt, or `None`. Its placement depends on
                 the tokenizer version.
             force_img_first: If `True`, image tokens are placed before text
@@ -611,7 +612,7 @@ class InstructTokenizer(Generic[InstructRequestType, FIMRequestType, TokenizedTy
         Args:
             content: The user content to encode. A plain string or a list of
                 content chunks (text, image, audio).
-            is_last: `True` if this is the last content of the conversation.
+            is_last: `True` if this is the content of the last user message.
             system_prompt: The system prompt, or `None`. Its placement depends
                 on the tokenizer version.
             force_img_first: If `True`, image tokens are placed before text

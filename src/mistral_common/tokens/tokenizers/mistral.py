@@ -474,8 +474,8 @@ class MistralTokenizer(
     def encode_fim(self, request: FIMRequest) -> TokenizedType:
         r"""Encode a fill-in-the-middle request into tokens.
 
-        Wraps the prompt with prefix/middle/suffix markers so the model
-        can complete the middle section.
+        Encodes the suffix after a `[SUFFIX]` marker, then the prompt after a
+        `[PREFIX]` marker, so the model can complete the middle section.
 
         Args:
             request: The fill-in-the-middle request containing the prompt parts.

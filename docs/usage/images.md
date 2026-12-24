@@ -71,7 +71,7 @@ tokenizer.encode_chat_completion(
 The output contains:
 
 - the **tokens**: identifier used by the model for the text. The image is represented into a sequence of special `[IMG]` tokens with `[IMG_BREAK]` at regular intervals and `[IMG_END]` at the end. An image is a grid and each `[IMG]` represent a patch, the `IMG_BREAK` tokens the end of a row. The `IMG_END` token is used to mark the end of the image. The special tokens of images are not directly used by the model, but replaced by the features of an image encoder.
-- the **prefix_ids**: Used for FIM (Fill-In-the-Middle) tasks, here it is `None`.
+- the **prefix_ids**: the tokens of the last message when it is an assistant message with `prefix=True`, that the model continues. Here it is `None`.
 - the **images**: the images normalized as a numpy array.
 - the **audios**: the audios associated with the tokens, here it is empty since there is no audio in the request.
 
