@@ -260,4 +260,9 @@ def generate(
         tokens = TypeAdapter(list[int]).validate_python(response.json()["tokens"], strict=True)
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(status_code=502, detail=f"Engine returned an invalid response: {e!r}")
-    return detokenize_to_assistant_message(settings=settings, tokens=tokens)
+
+    try:
+        return detokenize_to_assistant_message(settings=settings, tokens=tokens)
+    except HTTPException as e:
+        # These tokens come from the engine, so the request of the client is not at fault.
+        raise HTTPException(status_code=502, detail=f"Engine returned an invalid response: {e.detail}") from None
