@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
@@ -5,6 +7,18 @@ from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 def test_valid_schema_passes() -> None:
     validate_json_schema_by_draft7(value={"type": "object"})
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param({"type": "string", "pattern": r"^[\p{L}\p{M}' -]{1,50}$"}, id="unicode-property"),
+        pytest.param({"type": "string", "pattern": r"^(?<year>\d{4})-(?<month>\d{2})$"}, id="named-group"),
+        pytest.param({"type": "object", "patternProperties": {r"^\p{Lu}": {}}}, id="pattern-properties"),
+    ],
+)
+def test_ecma_262_pattern_passes(schema: dict[str, Any]) -> None:
+    validate_json_schema_by_draft7(value=schema)
 
 
 def test_invalid_schema_raises() -> None:
