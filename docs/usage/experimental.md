@@ -210,7 +210,7 @@ print(response.json())
     - Chat completion request in either:
         - Mistral-common format ([ChatCompletionRequest][mistral_common.protocol.instruct.request.ChatCompletionRequest])
         - OpenAI-compatible format ([OpenAIChatCompletionRequest][mistral_common.experimental.app.models.OpenAIChatCompletionRequest]). Streaming is not supported.
-- **Response**: Chat completion response in OpenAI-compatible format
+- **Response**: Chat completion response in OpenAI-compatible format. Tool calls that the model generated without an ID (tokenizer `v13` and later) receive a random one, so that the next request can answer them.
 
 Example request:
 ```python

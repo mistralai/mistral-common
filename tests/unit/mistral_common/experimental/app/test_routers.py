@@ -1,3 +1,4 @@
+import re
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -460,7 +461,7 @@ def _generate_output_case(output_id: str) -> tuple[AssistantMessage, AssistantMe
             content="Hello, world!",
             tool_calls=[ToolCall(id="1a2bc3d4e", function=FunctionCall(name="get_current_weather", arguments="{}"))],
         )
-        # v13 does not encode the call ID; the decoded call gets the default id.
+        # v13 does not encode the call ID. The app adds a random one, which the test checks separately.
         expected = AssistantMessage(
             content="Hello, world!",
             tool_calls=[ToolCall(function=FunctionCall(name="get_current_weather", arguments="{}"))],
@@ -505,7 +506,11 @@ def test_generate(
         response = tekken_v13_client.post("/v1/chat/completions", json=jsonable_encoder(body))
 
     assert response.status_code == 200
-    assert AssistantMessage.model_validate(response.json()) == expected_decoded
+    decoded = AssistantMessage.model_validate(response.json())
+    for tool_call in decoded.tool_calls or []:
+        assert re.fullmatch(r"[a-zA-Z0-9]{9}", tool_call.id)
+        tool_call.id = "null"
+    assert decoded == expected_decoded
     # The engine receives the encoded prompt plus the request settings, never messages/tools.
     assert mock_generate.call_count == 1
     call = mock_generate.call_args
@@ -518,6 +523,37 @@ def test_generate(
     assert "tools" not in engine_json
     if request_shape in ("raw-dict", "mistral-request"):
         assert engine_json["temperature"] == 0.1
+
+
+def test_generate_tool_calls_can_be_answered(
+    mistral_tokenizer_v13: MistralTokenizer, tekken_v13_client: TestClient
+) -> None:
+    output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(tool_calls=_weather_tool_calls()), is_before_last_user_message=False
+    )
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "Hello, world!"}]
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": output_tokens})
+        reply = tekken_v13_client.post("/v1/chat/completions", json={"messages": messages}).json()
+
+    call_ids = [tool_call["id"] for tool_call in reply["tool_calls"]]
+    assert len(set(call_ids)) == 2
+    messages += [reply, *({"role": "tool", "tool_call_id": call_id, "content": "a"} for call_id in call_ids)]
+    response = tekken_v13_client.post("/v1/tokenize", json={"messages": messages})
+    assert response.status_code == 200, response.json()
+
+
+def test_generate_keeps_generated_tool_call_id(spm_client: TestClient, spm_tokenizer: MistralTokenizer) -> None:
+    tool_call = ToolCall(id="1a2bc3d4e", function=FunctionCall(name="get_current_weather", arguments="{}"))
+    output_tokens = spm_tokenizer.instruct_tokenizer.encode_assistant_message(  # type: ignore[attr-defined]
+        message=AssistantMessage(tool_calls=[tool_call]), is_before_last_user_message=False
+    )
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
+        mock_generate.return_value = MockResponse(status_code=200, json_data={"tokens": output_tokens})
+        response = spm_client.post("/v1/chat/completions", json=jsonable_encoder(_chat_request("spm")))
+
+    assert response.status_code == 200
+    assert AssistantMessage.model_validate(response.json()).tool_calls == [tool_call]
 
 
 @pytest.mark.parametrize(
