@@ -245,6 +245,7 @@ class MistralTokenizer(
         force_download: bool = False,
         local_files_only: bool = False,
         mode: ValidationMode = ValidationMode.test,
+        cache_dir: str | Path | None = None,
     ) -> "MistralTokenizer":
         r"""Download the Mistral tokenizer for a given Hugging Face repository ID.
 
@@ -264,12 +265,15 @@ class MistralTokenizer(
                 already present in the local Hugging Face cache.
             local_files_only: If `True`, only uses the local cache and never hits
                 the network; fails if the tokenizer is not cached.
+            cache_dir: Directory where the tokenizer is cached. If `None`, uses the
+                default Hugging Face cache.
 
         Returns:
             The Mistral tokenizer for the given repository.
         """
         tokenizer_path = download_tokenizer_from_hf_hub(
             repo_id=repo_id,
+            cache_dir=cache_dir,
             token=token,
             revision=revision,
             force_download=force_download,

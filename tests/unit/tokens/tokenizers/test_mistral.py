@@ -271,6 +271,7 @@ def v3_tekken_tokenizer() -> MistralTokenizer:
 
 def _fake_download_tokenizer_from_hf_hub(
     repo_id: str,
+    cache_dir: str | Path | None = None,
     token: bool | str | None = None,
     revision: str | None = None,
     force_download: bool = False,
@@ -352,7 +353,7 @@ def test_from_hf_hub(repo_id: str, expected_type: type) -> None:
 
 
 def test_from_hf_hub_forwards_arguments() -> None:
-    r"""Forward exactly the five download arguments and the mode to the loader."""
+    r"""Forward exactly the six download arguments and the mode to the loader."""
     with patch(
         target="mistral_common.tokens.tokenizers.mistral.download_tokenizer_from_hf_hub",
         return_value=str(MistralTokenizer._data_path() / "tokenizer.model.v1"),
@@ -364,9 +365,11 @@ def test_from_hf_hub_forwards_arguments() -> None:
             force_download=True,
             local_files_only=True,
             mode=ValidationMode.serving,
+            cache_dir="c",
         )
     download.assert_called_once_with(
         repo_id="mistralai/Mistral-7B-Instruct-v0.1",
+        cache_dir="c",
         token="t",
         revision="r",
         force_download=True,
