@@ -54,6 +54,49 @@ Jinja engines that do not know the `generation` tag fail to parse the template: 
 chat_template = convert_tokenizer_to_chat_template(tokenizer_file=tokenizer_file, use_generation_blocks=False)
 ```
 
+## Response templates
+
+A chat template renders messages to a prompt. In the other direction, a [response template](https://huggingface.co/docs/transformers/en/chat_response_parsing) tells Transformers how to parse the output of the model to an assistant message with its `content`, `reasoning_content` and `tool_calls`. [convert_tokenizer_to_response_template][mistral_common.integrations.hf_tokenizers.response_template.convert_tokenizer_to_response_template] generates it for a `MistralTokenizer`:
+
+```python
+from mistral_common.integrations.hf_tokenizers.response_template import convert_tokenizer_to_response_template
+from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
+
+tokenizer = MistralTokenizer.from_file(tokenizer_filename=tokenizer_file)
+hf_tokenizer.response_template = convert_tokenizer_to_response_template(
+    tokenizer=tokenizer, plain_thinking_support=None
+)
+```
+
+Then `parse_response` parses the output of the model, given as text or as token ids. `prefix` is the prompt that the model received:
+
+```python
+def get_weather(city: str) -> str:
+    """Get the current weather.
+
+    Args:
+        city: The name of the city.
+    """
+
+
+prompt = hf_tokenizer.apply_chat_template(
+    conversation=[{"role": "user", "content": "What is the weather in Paris?"}],
+    tools=[get_weather],
+    chat_template=chat_template,
+    tokenize=False,
+)
+output = 'Let me check.[TOOL_CALLS]get_weather[ARGS]{"city": "Paris"}</s>'
+
+hf_tokenizer.parse_response(response=output, prefix=prompt)
+# {'role': 'assistant', 'content': 'Let me check.', 'tool_calls': [{'type': 'function', 'function': {'name': 'get_weather', 'arguments': {'city': 'Paris'}}}]}
+```
+
+- The parts of the message are found with the special tokens, so decode the output with `skip_special_tokens=False` when you pass it as text.
+- `plain_thinking_support` has the same meaning as for the chat template: `None` enables plain thinking for every v11 tokenizer without audio, `False` disables it.
+- `hf_tokenizer.save_pretrained` saves the response template in `tokenizer_config.json`.
+
+[generate_response_template][mistral_common.integrations.hf_tokenizers.response_template.generate_response_template] builds a response template from the tokenizer version and the [ThinkingMode][mistral_common.integrations.hf_tokenizers.response_template.ThinkingMode] instead of a tokenizer.
+
 ## Known limitations
 
 ### Tool result JSON parsing in v2 and v3 templates
