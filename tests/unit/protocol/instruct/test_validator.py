@@ -1470,6 +1470,12 @@ class TestValidateTools:
         ):
             validator._validate_tools(tools=[Tool(function=Function(name="function_name", parameters={"type": 32}))])
 
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+    def test_tool_function_ecma_262_pattern(self, version: TokenizerVersion) -> None:
+        validator = _make_validator(version, ValidationMode.test)
+        parameters = {"type": "object", "properties": {"name": {"type": "string", "pattern": r"^\p{L}+$"}}}
+        validator._validate_tools(tools=[Tool(function=Function(name="function_name", parameters=parameters))])
+
 
 @pytest.mark.parametrize(
     "version,expected_class",
