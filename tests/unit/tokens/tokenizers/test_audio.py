@@ -72,13 +72,14 @@ def _encode(num_samples: int, chunk_length_s: float | None) -> tuple[np.ndarray,
 @pytest.mark.parametrize(
     ("num_samples", "expected_samples", "expected_audio_tokens"),
     [
+        (0, 480_000, 375),
         (16_000, 480_000, 375),
         (479_999, 480_000, 375),
         (480_000, 480_000, 375),
         (480_001, 960_000, 750),
         (960_000, 960_000, 750),
     ],
-    ids=["shorter_than_one_chunk", "one_sample_short", "one_chunk", "one_sample_over", "two_chunks"],
+    ids=["empty", "shorter_than_one_chunk", "one_sample_short", "one_chunk", "one_sample_over", "two_chunks"],
 )
 def test_encode_audio_pads_to_whole_chunks(num_samples: int, expected_samples: int, expected_audio_tokens: int) -> None:
     # 30 s chunks of 480_000 samples, each worth 30 * 12.5 = 375 audio tokens.
@@ -108,6 +109,7 @@ def test_from_url_checks_soundfile_before_downloading(monkeypatch: pytest.Monkey
     ("num_samples", "expected_samples", "expected_audio_tokens"),
     [
         # shorter than one window: padded to the 400-sample window, which gives 2 frames
+        (0, 400, 1),
         (160, 400, 1),
         (399, 400, 1),
         (400, 400, 1),
