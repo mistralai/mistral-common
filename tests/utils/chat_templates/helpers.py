@@ -15,7 +15,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from jinja2 import BaseLoader, Template, nodes
 from jinja2.ext import Extension
 from jinja2.parser import Parser
@@ -39,6 +38,7 @@ from mistral_common.tokens.tokenizers.model_settings_builder import (
     ModelSettingsBuilder,
     ReasoningEffortEnumBuilder,
 )
+from tests.utils.audio import sin_wave
 from tests.utils.chat_templates.configs import TestConfig
 from tests.utils.special_tokens import get_special_tokens
 from tests.utils.tokenized import decode_keep
@@ -299,17 +299,10 @@ def _create_dummy_image() -> Image.Image:
     return Image.new("RGB", (2, 2), color="red")
 
 
-def _sin_wave(sampling_rate: int, duration: float, frequency: float = 440.0) -> np.ndarray:
-    r"""Generate a sine wave numpy array."""
-    num_samples = int(duration * sampling_rate)
-    t = np.arange(num_samples, dtype=np.float64) / sampling_rate
-    return np.sin(2.0 * np.pi * frequency * t).astype(np.float32)
-
-
 def _sample_audio() -> Audio:
     r"""Create a sample `Audio` instance for testing."""
     sampling_rate = 44100
-    original_array = _sin_wave(sampling_rate, 1)
+    original_array = sin_wave(sampling_rate=sampling_rate, duration=1)
     return Audio(
         audio_array=original_array,
         sampling_rate=sampling_rate,
