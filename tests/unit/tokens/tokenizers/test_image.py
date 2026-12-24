@@ -2,7 +2,7 @@ import base64
 import traceback
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import Mock, patch
 
 import cv2
@@ -354,6 +354,19 @@ def test_normalize_dtype(dtype: type, expected_dtype: type) -> None:
     assert normalized.dtype == expected_dtype, f"Expected {expected_dtype} but got {normalized.dtype}"
     expected = (1 - np.array(DATASET_MEAN)) / np.array(DATASET_STD)
     np.testing.assert_allclose(normalized[:, 0, 0], expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_normalize_scales_each_channel(order: Literal["C", "F"]) -> None:
+    image = np.random.default_rng(0).integers(0, 256, size=(5, 7, 3), dtype=np.uint8).astype(np.float32, order=order)
+    original = image.copy()
+    expected = (image / np.float32(255)).transpose(2, 0, 1)
+    expected -= np.array(DATASET_MEAN, dtype=np.float32)[:, None, None]
+    expected /= np.array(DATASET_STD, dtype=np.float32)[:, None, None]
+
+    np.testing.assert_array_equal(normalize(image, DATASET_MEAN, DATASET_STD), expected)
+
+    np.testing.assert_array_equal(image, original)
 
 
 def test_transform_image_returns_float32() -> None:
