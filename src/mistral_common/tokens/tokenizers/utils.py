@@ -105,15 +105,11 @@ def _filter_valid_tokenizer_files(files: list[str]) -> list[tuple[str, str]]:
 
     instruct_versions = list(TokenizerVersion.__members__)
     mm_versions = list(MultiModalVersion.__members__) + [""]  # allow no mm version
-    sentencepiece_suffixes = [f".model.{v}{m}" for v in instruct_versions for m in mm_versions] + [".model"]
+    sentencepiece_suffixes = (".model", *(f".model.{v}{m}" for v in instruct_versions for m in mm_versions))
 
     for file in files:
-        pathlib_file = Path(file)
-        file_name = pathlib_file.name
-        suffix = "".join(pathlib_file.suffixes)
-        if file_name == "tekken.json":
-            valid_tokenizer_files.append((file_name, file))
-        elif suffix in sentencepiece_suffixes:
+        file_name = Path(file).name
+        if file_name == "tekken.json" or file_name.endswith(sentencepiece_suffixes):
             valid_tokenizer_files.append((file_name, file))
 
     return valid_tokenizer_files
