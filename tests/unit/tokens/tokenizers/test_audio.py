@@ -427,6 +427,20 @@ def test_multichannel_audio_defaults_to_mean_and_can_be_strict(source: str, tmp_
             load(True)
 
 
+@pytest.mark.parametrize("num_channels", [2, 3, 6, 8])
+@pytest.mark.parametrize("num_frames", [0, 1, 4_096])
+def test_from_bytes_averages_every_channel(num_frames: int, num_channels: int) -> None:
+    samples = np.random.default_rng(seed=0).uniform(-1.0, 1.0, size=(num_frames, num_channels)).astype(np.float32)
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=samples, samplerate=16_000, format="WAV", subtype="FLOAT")
+
+    audio = Audio.from_bytes(audio_bytes=buffer.getvalue())
+
+    assert audio.audio_array.dtype == np.float32
+    assert audio.audio_array.shape == (num_frames,)
+    np.testing.assert_allclose(audio.audio_array, samples.mean(axis=1), rtol=0, atol=1e-6)
+
+
 def test_audio_encoder_downmixes_multichannel_http() -> None:
     samples = np.tile(np.array([[0.5, -0.25]], dtype=np.float32), (1600, 1))
     buffer = io.BytesIO()
