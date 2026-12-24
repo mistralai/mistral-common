@@ -18,7 +18,7 @@ Every instruct requests should be encoded with its corresponding `encode_functio
 
 ## Chat completion
 
-Chat completion consists in a conversation between a user and an assistant. The assistant can call tools to enrich its response. Some of our tokenizers also support the use of images (see the [images](./images.md))
+Chat completion consists in a conversation between a user and an assistant. The assistant can call tools to enrich its response. Some of our tokenizers also support the use of images (see the [images](./images.md)) and audio (see the [audio](./audio.md)).
 
 Every chat completion request are defined via [ChatCompletionRequest][mistral_common.protocol.instruct.request.ChatCompletionRequest].
 
@@ -143,7 +143,7 @@ tokenizer.encode_fim(request)
 
 ## Transcription
 
-Transcription is a task where the model is given an audio file and returns the text corresponding to the speech contained in the audio.
+Transcription is a task where the model is given an audio file and returns the text corresponding to the speech contained in the audio. See the [audio](./audio.md#transcription) section for more information, including realtime transcription.
 
 A pydantic class [TranscriptionRequest][mistral_common.protocol.transcription.request.TranscriptionRequest] is defined to ease the creation of these requests.
 
@@ -154,7 +154,7 @@ from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 
 from huggingface_hub import hf_hub_download
 
-repo_id = "mistralai/voxtral-mini"
+repo_id = "mistralai/Voxtral-Mini-3B-2507"
 tokenizer = MistralTokenizer.from_hf_hub(repo_id)
 
 obama_file = hf_hub_download("patrickvonplaten/audio_samples", "obama.mp3", repo_type="dataset")

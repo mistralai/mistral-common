@@ -104,6 +104,7 @@ nav:
     - "Requests": usage/requests.md
     - "Tools": usage/tools.md
     - "Images": usage/images.md
+    - "Audio": usage/audio.md
     - "Tokenizers": usage/tokenizers.md
     - "Chat templates": usage/chat_templates.md
     - "REST API (experimental)": usage/experimental.md
