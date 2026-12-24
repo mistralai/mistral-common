@@ -1401,6 +1401,46 @@ def test_named_tool_choice_grammar(version: TokenizerVersion, strict: bool, para
         assert accepts(content=[ThinkChunk(thinking="reasoning"), TextChunk(text="before"), named_call])
 
 
+@pytest.mark.parametrize("version", list(_ALL_TOKENIZERS), ids=lambda v: v.value)
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        pytest.param({"properties": {"a": {"type": "integer"}}, "required": ["a"]}, id="properties"),
+        pytest.param({"anyOf": [{"required": ["a"]}, {"required": ["b"]}]}, id="any_of"),
+        pytest.param(
+            {"$ref": "#/$defs/Args", "$defs": {"Args": {"type": "object", "required": ["a"]}}},
+            id="ref",
+        ),
+    ],
+)
+def test_strict_tool_without_schema_type_only_accepts_objects(
+    version: TokenizerVersion, parameters: dict[str, Any]
+) -> None:
+    factory = _factory_for(version=version)
+    tokenizer = _instruct(mistral_tokenizer=_ALL_TOKENIZERS[version]).tokenizer
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice=ToolChoiceEnum.required,
+        tools=[ToolProvider.make(name="get_weather", strict=True, parameters=parameters)],
+        response_format=ResponseFormat(),
+        parallel_tool_calls=True,
+    )
+
+    def accepts(arguments: str) -> bool:
+        # Encoded by hand: `_grammar_accepts` goes through `encode_assistant_message`.
+        tokens = [
+            *_tool_call_head_tokens(tokenizer=tokenizer, name="get_weather"),
+            *tokenizer.encode(arguments, bos=False, eos=True),
+        ]
+        matcher = llg.LLMatcher(tokenizer=factory.llg_tokenizer, grammar=grammar)
+        return all(matcher.consume_token(token) for token in tokens) and matcher.is_stopped()
+
+    assert accepts(arguments='{"a": 1}')
+    assert not accepts(arguments='{"c": 1}')
+    for arguments in ("42", '"a"', "[1, 2]", "null", "true"):
+        assert not accepts(arguments=arguments), arguments
+
+
 @pytest.mark.parametrize("version", list(_ALL_TOKENIZERS))
 def test_get_lark_from_jinja_json_schema_with_tools_forces_required(version: TokenizerVersion) -> None:
     r"""Direct callers get the `required` union for a JSON schema with tools, whatever the non-`none` mode."""
