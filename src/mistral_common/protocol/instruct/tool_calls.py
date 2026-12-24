@@ -2,7 +2,7 @@ import json
 from enum import StrEnum, auto
 from typing import Any, TypeAlias, TypeVar
 
-from pydantic import field_validator
+from pydantic import BaseModel, field_validator
 
 from mistral_common.base import MistralBase
 
@@ -286,15 +286,18 @@ class ToolCall(MistralBase):
         return self.model_dump()
 
     @classmethod
-    def from_openai(cls, tool_call: dict[str, Any]) -> "ToolCall":
+    def from_openai(cls, tool_call: dict[str, Any] | BaseModel) -> "ToolCall":
         r"""Create a ToolCall from an OpenAI tool call definition.
 
         Args:
-            tool_call: Dictionary matching OpenAI's tool call schema.
+            tool_call: Tool call matching OpenAI's schema, as a dictionary or as the
+                Pydantic object returned by the OpenAI and Mistral clients.
 
         Returns:
             ToolCall instance with fields parsed from the OpenAI format.
         """
+        if isinstance(tool_call, BaseModel):
+            tool_call = tool_call.model_dump(exclude_none=True)
         return cls.model_validate(tool_call, extra="ignore")
 
 

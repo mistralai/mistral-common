@@ -1,8 +1,8 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from enum import StrEnum, auto
 from typing import Any, Generic, assert_never
 
-from pydantic import ConfigDict, Field, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from mistral_common.base import MistralBase
 from mistral_common.exceptions import (
@@ -374,7 +374,7 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
     @classmethod
     def from_openai(
         cls,
-        messages: list[dict[str, str | list[dict[str, str | dict[str, Any]]]]],
+        messages: Sequence[dict[str, str | list[dict[str, str | dict[str, Any]]]] | BaseModel],
         tools: list[dict[str, Any]] | None = None,
         continue_final_message: bool = False,
         **kwargs: Any,
@@ -382,8 +382,9 @@ class ChatCompletionRequest(BaseCompletionRequest, Generic[ChatMessageType]):
         r"""Create a ChatCompletionRequest from OpenAI ChatCompletion request format.
 
         Args:
-            messages: List of message dicts in OpenAI format. Each dict must have
-                a "role" key and optionally "content" or other role-specific fields.
+            messages: List of messages in OpenAI format, as dicts or as the Pydantic
+                objects returned by the OpenAI and Mistral clients. Each must have a
+                "role" and optionally "content" or other role-specific fields.
             tools: List of tool dicts in OpenAI format, or `None`. Each tool dict must
                 have "type" and "function" keys for function tools.
             continue_final_message: If `True` and the last message is an assistant,
