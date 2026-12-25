@@ -1,7 +1,7 @@
 import re
 from collections.abc import Sequence
 from enum import StrEnum, auto
-from typing import Generic, assert_never
+from typing import Final, Generic, assert_never
 
 from mistral_common.exceptions import (
     InvalidAssistantMessageException,
@@ -14,7 +14,9 @@ from mistral_common.exceptions import (
     InvalidToolSchemaException,
     InvalidUserMessageException,
     MistralCommonException,
+    UnsupportedTokenizerFeatureException,
 )
+from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURLChunk,
@@ -43,7 +45,11 @@ from mistral_common.protocol.instruct.tool_calls import (
     Tool,
     ToolCall,
 )
-from mistral_common.tokens.tokenizers.base import InstructRequestType, TokenizerVersion
+from mistral_common.protocol.speech.request import SpeechRequest
+from mistral_common.protocol.transcription.request import StreamingMode, TranscriptionRequest
+from mistral_common.tokens.tokenizers.audio import AudioConfig, TranscriptionFormat
+from mistral_common.tokens.tokenizers.base import InstructRequestType, SpecialTokens, TokenizerVersion
+from mistral_common.tokens.tokenizers.image import ImageConfig
 from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 _NULL_TOOL_CALL_ID = "null"
@@ -51,31 +57,20 @@ _TOOL_CALL_ID_REGEX = re.compile(r"^[a-zA-Z0-9]{9}$")
 _INVALID_TOOL_CALL_ID_MESSAGE = (
     f"Tool call id must be a non-empty string other than '{_NULL_TOOL_CALL_ID}' for tokenizer version 13 or newer."
 )
-
-
-def _validate_content_chunk_types(
-    content: str | Sequence[ContentChunk] | None,
-    allowed: tuple[type[ContentChunk], ...],
-    role: str,
-    exception_cls: type[MistralCommonException],
-) -> None:
-    r"""Validate that all content chunks in a list are of allowed types.
-
-    Args:
-        content: Content to validate. If not a list, returns immediately.
-        allowed: Tuple of ContentChunk subclasses that are allowed.
-        role: The message role (for error messages).
-        exception_cls: Exception class to raise if validation fails.
-
-    Raises:
-        exception_cls: If content is a list containing any chunk not in allowed.
-            Error message includes the role and list of invalid chunk type names.
-    """
-    if not isinstance(content, list):
-        return
-    invalid = sorted({type(chunk).__name__ for chunk in content if not isinstance(chunk, allowed)})
-    if invalid:
-        raise exception_cls(f"Unexpected content chunk types in {role} message: {invalid}")
+TOOL_NAME_REGEX = r"^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$"
+_TOOL_NAME_PATTERN = re.compile(TOOL_NAME_REGEX)
+_INVALID_TOOL_NAME_MESSAGE = (
+    "Function name must be a-z, A-Z, 0-9, or contain underscores, dashes, and non consecutive dots "
+    "with a maximum length of 256."
+)
+_ROLE_EXCEPTION_CLS: Final[dict[Roles, type[MistralCommonException]]] = {
+    Roles.user: InvalidUserMessageException,
+    Roles.assistant: InvalidAssistantMessageException,
+    Roles.system: InvalidSystemPromptException,
+    Roles.tool: InvalidToolMessageException,
+}
+_THINK_SPECIAL_TOKENS: Final[frozenset[SpecialTokens]] = frozenset((SpecialTokens.begin_think, SpecialTokens.end_think))
+_FIM_SPECIAL_TOKENS: Final[frozenset[SpecialTokens]] = frozenset((SpecialTokens.prefix, SpecialTokens.suffix))
 
 
 class ValidationMode(StrEnum):
@@ -138,14 +133,23 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
     Examples:
         >>> from mistral_common.protocol.instruct.messages import UserMessage
         >>> from mistral_common.protocol.instruct.request import InstructRequest
-        >>> validator = MistralRequestValidator()
+        >>> validator = MistralRequestValidator(
+        ...     image_config=None, audio_config=None, special_tokens=frozenset()
+        ... )
         >>> request = InstructRequest(messages=[UserMessage(content="Hello how are you ?")])
         >>> _ = validator.validate_request(request)
     """
 
     _allow_tool_call_and_content: bool = False
 
-    def __init__(self, mode: ValidationMode = ValidationMode.test):
+    def __init__(
+        self,
+        mode: ValidationMode = ValidationMode.test,
+        *,
+        image_config: ImageConfig | None,
+        audio_config: AudioConfig | None,
+        special_tokens: frozenset[SpecialTokens],
+    ) -> None:
         r"""Initialize the MistralRequestValidator.
 
         Args:
@@ -153,8 +157,23 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                 Defaults to `ValidationMode.test`. See
                 [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
                 for the rules applied in each mode.
+            image_config: Image configuration of the loaded tokenizer, or `None`
+                when the tokenizer has no image encoder (in which case image
+                chunks are rejected).
+            audio_config: Audio configuration of the loaded tokenizer, or `None`
+                when the tokenizer has no audio encoder (in which case audio
+                chunks are rejected).
+            special_tokens: `SpecialTokens` members present in the loaded
+                tokenizer. Features requiring optional special tokens (e.g.
+                `[THINK]`/`[/THINK]`, `[PREFIX]`/`[SUFFIX]`) are validated
+                against this set.
         """
         self._mode = mode
+        self._image_config = image_config
+        self._audio_config = audio_config
+        self._special_tokens = special_tokens
+        self._supports_think = _THINK_SPECIAL_TOKENS.issubset(special_tokens)
+        self._supports_fim = _FIM_SPECIAL_TOKENS.issubset(special_tokens)
 
     @property
     def mode(self) -> ValidationMode:
@@ -187,7 +206,9 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
 
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage, AssistantMessage
-            >>> validator = MistralRequestValidator()
+            >>> validator = MistralRequestValidator(
+            ...     image_config=None, audio_config=None, special_tokens=frozenset()
+            ... )
             >>> messages = [AssistantMessage(content="Hi"), UserMessage(content="Hello")]
             >>> validator.validate_messages(messages)
         """
@@ -216,7 +237,9 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         Examples:
             >>> from mistral_common.protocol.instruct.messages import UserMessage
             >>> from mistral_common.protocol.instruct.request import InstructRequest
-            >>> validator = MistralRequestValidator()
+            >>> validator = MistralRequestValidator(
+            ...     image_config=None, audio_config=None, special_tokens=frozenset()
+            ... )
             >>> request = InstructRequest(messages=[UserMessage(content="Hello")])
             >>> validated_request = validator.validate_request(request)
         """
@@ -236,11 +259,123 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
 
         return request
 
+    def validate_fim_request(self, request: FIMRequest) -> FIMRequest:
+        r"""Validate a FIM request against the tokenizer's special tokens.
+
+        Args:
+            request: The FIM request to validate.
+
+        Returns:
+            The same FIM request after validation.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `FIMRequest`, or if
+                `special_tokens` does not contain both `[PREFIX]` and `[SUFFIX]`.
+        """
+        if not isinstance(request, FIMRequest):
+            raise InvalidRequestException(f"validate_fim_request expects a FIMRequest, got {type(request).__name__}.")
+        if not self._supports_fim:
+            missing = sorted(token.value for token in _FIM_SPECIAL_TOKENS - self._special_tokens)
+            raise InvalidRequestException(
+                f"FIM is not supported by this tokenizer: missing special token"
+                f"{'s' if len(missing) > 1 else ''} {', '.join(missing)}."
+            )
+        return request
+
+    def validate_transcription_request(self, request: TranscriptionRequest) -> TranscriptionRequest:
+        r"""Validate a transcription request.
+
+        Transcription is only supported on tokenizer versions >= v7.
+
+        Args:
+            request: The transcription request to validate.
+
+        Returns:
+            The validated transcription request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `TranscriptionRequest`.
+            UnsupportedTokenizerFeatureException: Always on tokenizer versions < v7.
+        """
+        if not isinstance(request, TranscriptionRequest):
+            raise InvalidRequestException(
+                f"validate_transcription_request expects a TranscriptionRequest, got {type(request).__name__}."
+            )
+        raise UnsupportedTokenizerFeatureException("Transcription is not supported by this tokenizer version.")
+
+    def validate_speech_request(self, request: SpeechRequest) -> SpeechRequest:
+        r"""Validate a speech synthesis request.
+
+        Speech synthesis is only supported on tokenizer versions >= v7.
+
+        Args:
+            request: The speech request to validate.
+
+        Returns:
+            The validated speech request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `SpeechRequest`.
+            UnsupportedTokenizerFeatureException: Always on tokenizer versions < v7.
+        """
+        if not isinstance(request, SpeechRequest):
+            raise InvalidRequestException(
+                f"validate_speech_request expects a SpeechRequest, got {type(request).__name__}."
+            )
+        raise UnsupportedTokenizerFeatureException("Speech request is not supported by this tokenizer version.")
+
+    def _validate_content_chunks(
+        self,
+        content: str | Sequence[ContentChunk] | None,
+        allowed: tuple[type[ContentChunk], ...],
+        role: Roles,
+    ) -> None:
+        r"""Validate content chunk types and loaded tokenizer capabilities.
+
+        Checks each chunk in order, raising immediately on the first disallowed
+        chunk type or chunk whose required encoder config or special tokens are
+        absent from the loaded tokenizer.
+
+        Args:
+            content: Content to validate. If not a list, returns immediately.
+            allowed: Tuple of ContentChunk subclasses allowed for this role and
+                tokenizer version.
+            role: The message role (used for both the exception class and error
+                message).
+
+        Raises:
+            MistralCommonException: The role's `Invalid*` exception if `content`
+                contains a disallowed chunk type or a chunk unsupported by the
+                loaded tokenizer's capabilities.
+        """
+        if not isinstance(content, list):
+            return
+        exception_cls = _ROLE_EXCEPTION_CLS[role]
+        for chunk in content:
+            if not isinstance(chunk, allowed):
+                raise exception_cls(f"Unexpected content chunk type in {role} message: {type(chunk).__name__}")
+            if self._image_config is None and isinstance(chunk, (ImageChunk, ImageURLChunk)):
+                raise exception_cls(
+                    f"Image chunks in {role} message are not supported by this tokenizer: "
+                    "no image config is configured."
+                )
+            if self._audio_config is None and isinstance(chunk, (AudioChunk, AudioURLChunk)):
+                raise exception_cls(
+                    f"Audio chunks in {role} message are not supported by this tokenizer: "
+                    "no audio config is configured."
+                )
+            if not self._supports_think and isinstance(chunk, ThinkChunk):
+                missing = sorted(token.value for token in _THINK_SPECIAL_TOKENS - self._special_tokens)
+                raise exception_cls(
+                    f"Thinking chunks in {role} message are not supported by this tokenizer: "
+                    f"missing special token{'s' if len(missing) > 1 else ''} {', '.join(missing)}."
+                )
+
     def _validate_function(self, function: Function) -> None:
         r"""Check that the function schema and name are valid.
 
         The schema must be a valid JSON Schema (Draft 7) and the name must
-        match `^[a-zA-Z0-9_-]{1,64}$`.
+        match `TOOL_NAME_REGEX` (`^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$`).
 
         Raises:
             InvalidToolSchemaException: If the parameters schema is not valid JSON Schema.
@@ -251,10 +386,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         except ValueError:
             raise InvalidToolSchemaException("Invalid tool schema: must be a valid Draft 7 JSON Schema.") from None
 
-        if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function.name):
-            raise InvalidToolException(
-                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
-            )
+        if not _TOOL_NAME_PATTERN.match(function.name):
+            raise InvalidToolException(_INVALID_TOOL_NAME_MESSAGE)
 
     def _validate_tools(self, tools: list[Tool]) -> None:
         r"""Check that every tool's function schema and name are valid.
@@ -273,35 +406,40 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
 
     def _validate_user_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v1/v2 user messages accept text content only (image >= v3, audio >= v7)."""
-        _validate_content_chunk_types(content, (TextChunk,), "user", InvalidUserMessageException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk,), role=Roles.user)
 
     def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""Pre-v13 assistant messages accept text content only."""
-        _validate_content_chunk_types(content, (TextChunk,), "assistant", InvalidAssistantMessageException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk,), role=Roles.assistant)
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v1-v3 system messages accept text content only."""
-        _validate_content_chunk_types(content, (TextChunk,), "system", InvalidSystemPromptException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk,), role=Roles.system)
 
     def _validate_tool_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""Pre-v15 tool messages accept text content only."""
-        _validate_content_chunk_types(content, (TextChunk,), "tool", InvalidToolMessageException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk,), role=Roles.tool)
+
+    def _validate_tool_message_name(self, message: ToolMessageType) -> None:
+        r"""Check that a tool message's optional name is valid.
+
+        Raises:
+            InvalidToolMessageException: If the optional tool name is set but
+                does not match `TOOL_NAME_REGEX`
+                (`^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$`).
+        """
+        if message.name is not None and not _TOOL_NAME_PATTERN.match(message.name):
+            raise InvalidToolMessageException(_INVALID_TOOL_NAME_MESSAGE)
 
     def _validate_tool_message(self, message: ToolMessageType) -> None:
         r"""Check that a tool message's name, content chunks, and ID are valid.
 
         Raises:
             InvalidToolMessageException: If the optional tool name is set but
-                does not match `^[a-zA-Z0-9_-]{1,64}$`, or content chunks are
-                not text.
+                does not match `TOOL_NAME_REGEX`, or content chunks are not text.
         """
         self._validate_tool_content_chunks(message.content)
-        if message.name is not None:
-            if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", message.name):
-                raise InvalidToolMessageException(
-                    "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, "
-                    "with a maximum length of 64."
-                )
+        self._validate_tool_message_name(message)
         self._validate_tool_message_id(message)
 
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
@@ -323,12 +461,10 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
 
         Raises:
             InvalidFunctionCallException: If the name does not match
-                `^[a-zA-Z0-9_-]{1,64}$`.
+                `TOOL_NAME_REGEX` (`^(?!.*\.\.)[a-zA-Z0-9_.-]{1,256}$`).
         """
-        if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", function_call.name):
-            raise InvalidFunctionCallException(
-                "Function name must be a-z, A-Z, 0-9, or contain underscores and dashes, with a maximum length of 64."
-            )
+        if not _TOOL_NAME_PATTERN.match(function_call.name):
+            raise InvalidFunctionCallException(_INVALID_TOOL_NAME_MESSAGE)
 
     def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
         r"""Check that a tool call has a valid function call.
@@ -366,6 +502,10 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             raise InvalidAssistantMessageException(
                 "Assistant message must have either content or tool_calls, but not both."
             )
+        if not message.content and not message.tool_calls:
+            raise InvalidAssistantMessageException(
+                "Assistant message must have either content or tool_calls, but not none."
+            )
 
         # If we have tool calls, validate them
         if message.tool_calls is not None:
@@ -382,7 +522,7 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         if message.prefix:
             if not is_last_message:
                 raise InvalidAssistantMessageException("Assistant message with prefix True must be last message")
-            # note : we already validate that assistant message has content 3 lines up.
+            # note: an assistant message with neither content nor tool_calls is rejected above.
 
     def _validate_tool_calls_followed_by_tool_messages(self, messages: list[UATS]) -> None:
         r"""Check that every tool call is followed by a matching tool message.
@@ -396,13 +536,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
             InvalidMessageStructureException: If tool calls and tool messages
                 do not match up per the active mode's rule.
         """
-        prev_role = None
         expected_tool_messages = 0
         for message in messages:
-            if prev_role is None:
-                prev_role = message.role
-                continue
-
             if message.role == Roles.tool:
                 expected_tool_messages -= 1
             elif message.role == Roles.assistant:
@@ -415,12 +550,17 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                     # Validate that the number of function calls and responses are the same
                     expected_tool_messages = len(message.tool_calls)
 
-            prev_role = message.role
-
-        if expected_tool_messages != 0 and self._mode == ValidationMode.serving:
-            raise InvalidMessageStructureException("Not the same number of function calls and responses")
-        elif expected_tool_messages < 0 and self._mode == ValidationMode.finetuning:
-            raise InvalidMessageStructureException("More tool responses than tool calls")
+        match self._mode:
+            case ValidationMode.serving:
+                if expected_tool_messages != 0:
+                    raise InvalidMessageStructureException("Not the same number of function calls and responses")
+            case ValidationMode.finetuning:
+                if expected_tool_messages < 0:
+                    raise InvalidMessageStructureException("More tool responses than tool calls")
+            case ValidationMode.test | ValidationMode.agnostic:
+                pass
+            case _:
+                assert_never(self._mode)
 
     def _validate_message_order(self, messages: list[UATS]) -> None:
         r"""Check that consecutive roles are in a valid sequence.
@@ -473,36 +613,39 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
                 prefix is invalid for the mode.
         """
 
-        if self._mode == ValidationMode.agnostic:
-            return
-        last_message_role = message.role
-        if self._mode == ValidationMode.finetuning:
-            if last_message_role != Roles.assistant:
-                raise InvalidMessageStructureException(
-                    f"Expected last role Assistant for finetuning but got {last_message_role}"
-                )
-            if isinstance(message, AssistantMessage) and message.prefix:
-                raise InvalidMessageStructureException("Cannot continue final message in finetuning mode")
-        else:
-            bad_assistant = isinstance(message, AssistantMessage) and not message.prefix
-            bad_role = message.role not in {Roles.user, Roles.tool}
-            if bad_assistant and bad_role:
-                raise InvalidMessageStructureException(
-                    "Expected last role User or Tool (or Assistant with prefix) "
-                    f"for serving but got {last_message_role}"
-                )
+        match self._mode:
+            case ValidationMode.agnostic:
+                return
+            case ValidationMode.finetuning:
+                last_message_role = message.role
+                if last_message_role != Roles.assistant:
+                    raise InvalidMessageStructureException(
+                        f"Expected last role Assistant for finetuning but got {last_message_role}"
+                    )
+                if isinstance(message, AssistantMessage) and message.prefix:
+                    raise InvalidMessageStructureException("Cannot continue final message in finetuning mode")
+            case ValidationMode.serving | ValidationMode.test:
+                bad_assistant = isinstance(message, AssistantMessage) and not message.prefix
+                bad_role = message.role not in {Roles.user, Roles.tool}
+                if bad_assistant and bad_role:
+                    raise InvalidMessageStructureException(
+                        f"Expected last role User or Tool (or Assistant with prefix) for serving but got {message.role}"
+                    )
+            case _:
+                assert_never(self._mode)
 
     def _validate_message_list_structure(self, messages: list[UATS]) -> None:
         r"""Check the overall structure of the conversation.
 
         The conversation must have at least one message; a single message must
-        be a user or system message; and message order, last-message role, and
-        tool call/result pairing are all validated.
+        be a user or system message; the first message cannot be a tool
+        message; and message order, last-message role, and tool call/result
+        pairing are all validated.
 
         Raises:
             InvalidMessageStructureException: If the conversation is empty,
-            starts with a non-user/system message, or violates message order
-            or tool call pairing rules.
+            is a single non-user/system message, starts with a tool message,
+            or violates message order or tool call pairing rules.
         """
 
         if len(messages) == 0:
@@ -512,6 +655,9 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         if len(messages) == 1:
             if messages[0].role not in {Roles.user, Roles.system}:
                 raise InvalidMessageStructureException("Conversation must start with a user message or system message")
+        # A tool message answers an assistant tool call, so it cannot come first
+        elif messages[0].role == Roles.tool:
+            raise InvalidMessageStructureException("Conversation must start with a user message or system message")
 
         # Always check the last message if in fine-tuning mode
         if self._mode == ValidationMode.finetuning or len(messages) > 1:
@@ -555,13 +701,17 @@ class MistralRequestValidatorV3(MistralRequestValidator):
     This validator adds additional validation for tool call IDs.
 
     Examples:
-        >>> validator = MistralRequestValidatorV3()
+        >>> validator = MistralRequestValidatorV3(
+        ...     image_config=None, audio_config=None, special_tokens=frozenset()
+        ... )
     """
 
     def _validate_user_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v3 user messages accept text and image chunks (audio >= v7)."""
-        _validate_content_chunk_types(
-            content, (TextChunk, ImageChunk, ImageURLChunk), "user", InvalidUserMessageException
+        self._validate_content_chunks(
+            content=content,
+            allowed=(TextChunk, ImageChunk, ImageURLChunk),
+            role=Roles.user,
         )
 
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
@@ -635,23 +785,24 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         For requests containing audio, this validator ensures that no system prompt is present.
 
     Examples:
-        >>> validator = MistralRequestValidatorV5()
+        >>> validator = MistralRequestValidatorV5(
+        ...     image_config=None, audio_config=None, special_tokens=frozenset()
+        ... )
     """
 
     _allow_tool_call_and_content: bool = True
 
     def _validate_user_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v7+ user messages accept text, image and audio chunks."""
-        _validate_content_chunk_types(
-            content,
-            (TextChunk, ImageChunk, ImageURLChunk, AudioChunk, AudioURLChunk),
-            "user",
-            InvalidUserMessageException,
+        self._validate_content_chunks(
+            content=content,
+            allowed=(TextChunk, ImageChunk, ImageURLChunk, AudioChunk, AudioURLChunk),
+            role=Roles.user,
         )
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v7/v11 system messages accept text and audio chunks."""
-        _validate_content_chunk_types(content, (TextChunk, AudioChunk), "system", InvalidSystemPromptException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk, AudioChunk), role=Roles.system)
 
     def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
         r"""Validates that system prompts and audio chunks are not used together prior to v13."""
@@ -672,7 +823,7 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
         if has_sp_and_audio:
             sp_indexes = [i for i, message in enumerate(messages) if _is_system(message=message)]
             audio_indexes = [i for i, message in enumerate(messages) if _has_audio(message=message)]
-            raise ValueError(
+            raise InvalidMessageStructureException(
                 f"Found system messages at indexes {sp_indexes} and audio chunks in messages at indexes {audio_indexes}"
                 ". This is not allowed prior to the tokenizer version 13."
             )
@@ -680,6 +831,119 @@ class MistralRequestValidatorV5(MistralRequestValidatorV3):
     def _validate_message_list_structure(self, messages: list[UATS]) -> None:
         super()._validate_message_list_structure(messages=messages)
         self._validate_system_prompt_and_audio(messages)
+
+    def validate_transcription_request(self, request: TranscriptionRequest) -> TranscriptionRequest:
+        r"""Validate a transcription request against the tokenizer's audio config and special tokens.
+
+        Args:
+            request: The transcription request to validate.
+
+        Returns:
+            The validated transcription request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `TranscriptionRequest`,
+                `transcription_format` is invalid, or `streaming` / `audio`
+                parameters are incompatible with `transcription_format`.
+            UnsupportedTokenizerFeatureException: If `audio_config` is `None` or
+                required transcription special tokens are absent.
+        """
+        if not isinstance(request, TranscriptionRequest):
+            raise InvalidRequestException(
+                f"validate_transcription_request expects a TranscriptionRequest, got {type(request).__name__}."
+            )
+        if self._audio_config is None:
+            raise UnsupportedTokenizerFeatureException(
+                "This tokenizer does not provide an audio encoder for transcription."
+            )
+        transcription_format = self._audio_config.transcription_format
+        if transcription_format == TranscriptionFormat.INSTRUCT:
+            if request.streaming != StreamingMode.DISABLED:
+                raise InvalidRequestException(
+                    f"Instruct transcription requires streaming mode DISABLED, got {request.streaming.upper()}."
+                )
+            if SpecialTokens.transcribe not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "This tokenizer does not provide the TRANSCRIBE marker required for transcription."
+                )
+            if SpecialTokens.begin_audio not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the begin_audio marker required for transcription."
+                )
+            if SpecialTokens.audio not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the audio marker required for transcription."
+                )
+        elif transcription_format == TranscriptionFormat.STREAMING:
+            if request.streaming not in {StreamingMode.OFFLINE, StreamingMode.ONLINE}:
+                raise InvalidRequestException(
+                    f"Streaming transcription requires mode OFFLINE or ONLINE, got {request.streaming.upper()}."
+                )
+            if SpecialTokens.streaming_pad not in self._special_tokens:
+                raise UnsupportedTokenizerFeatureException(
+                    "Audio encoder does not provide the streaming_pad marker required for transcription."
+                )
+            if request.streaming == StreamingMode.ONLINE and request.audio:
+                raise InvalidRequestException(
+                    "Online streaming transcription requests must not contain audio: pass empty audio, "
+                    "the audio is streamed separately."
+                )
+        else:
+            raise InvalidRequestException(
+                f"Transcription format should be one of 'instruct', 'streaming', got {transcription_format=}."
+            )
+        return request
+
+    def validate_speech_request(self, request: SpeechRequest) -> SpeechRequest:
+        r"""Validate a speech synthesis request against the tokenizer's audio config and special tokens.
+
+        Args:
+            request: The speech request to validate.
+
+        Returns:
+            The validated speech request.
+
+        Raises:
+            InvalidRequestException: If `request` is not a `SpeechRequest`,
+                neither `ref_audio` nor `voice` is provided, or `voice` is unknown.
+            UnsupportedTokenizerFeatureException: If `audio_config` is `None`,
+                preset voices are unconfigured when `voice` is requested without
+                `ref_audio`, or required speech special tokens are absent.
+        """
+        if not isinstance(request, SpeechRequest):
+            raise InvalidRequestException(
+                f"validate_speech_request expects a SpeechRequest, got {type(request).__name__}."
+            )
+        if self._audio_config is None:
+            raise UnsupportedTokenizerFeatureException("This tokenizer does not provide an audio encoder for speech.")
+        if request.ref_audio is None and request.voice is None:
+            raise InvalidRequestException("Either audio or voice must be defined to encode speech.")
+        if request.ref_audio is None:
+            if self._audio_config.voice_num_audio_tokens is None:
+                raise UnsupportedTokenizerFeatureException(
+                    "Preset voices are not configured for this audio configuration."
+                )
+            if request.voice not in self._audio_config.voice_num_audio_tokens:
+                raise InvalidRequestException(
+                    f"Unknown voice, expected one of {list(self._audio_config.voice_num_audio_tokens)}."
+                )
+        if SpecialTokens.begin_audio not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the begin_audio marker required for speech."
+            )
+        if SpecialTokens.audio not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "Audio encoder does not provide the audio marker required for speech."
+            )
+        if SpecialTokens.text_to_audio not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "This tokenizer does not provide the text_to_audio marker required for speech."
+            )
+        if SpecialTokens.audio_to_text not in self._special_tokens:
+            raise UnsupportedTokenizerFeatureException(
+                "This tokenizer does not provide the audio_to_text marker required for speech."
+            )
+        return request
 
 
 class MistralRequestValidatorV13(MistralRequestValidatorV5):
@@ -690,17 +954,17 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
     - Allowing system prompts with audio chunks.
     - Adding ID-based tool call/result pairing validation.
     - Requiring non-empty tool call IDs other than `'null'`.
+    - Skipping tool message name validation and validating function call names
+      only in finetuning mode.
     """
 
     def _validate_assistant_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v13+ assistant messages accept text and thinking chunks."""
-        _validate_content_chunk_types(content, (TextChunk, ThinkChunk), "assistant", InvalidAssistantMessageException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk, ThinkChunk), role=Roles.assistant)
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v13 system messages accept text, audio and thinking chunks."""
-        _validate_content_chunk_types(
-            content, (TextChunk, AudioChunk, ThinkChunk), "system", InvalidSystemPromptException
-        )
+        self._validate_content_chunks(content=content, allowed=(TextChunk, AudioChunk, ThinkChunk), role=Roles.system)
 
     def _validate_system_prompt_and_audio(self, messages: list[UATS]) -> None:
         r"""Allow system prompts and audio chunks to coexist."""
@@ -718,14 +982,9 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
                 do not pair up by ID per the active mode's rule, or IDs are
                 duplicated or unexpected.
         """
-        prev_role = None
         expected_tool_ids: set[str] = set()
         observed_tool_ids: set[str] = set()
         for message in messages:
-            if prev_role is None:
-                prev_role = message.role
-                continue
-
             if message.role == Roles.tool:
                 tool_call_id = message.tool_call_id
                 if tool_call_id in observed_tool_ids:
@@ -749,15 +1008,21 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
                             raise InvalidMessageStructureException("Duplicate tool call id in assistant message")
                         expected_tool_ids.add(tool_call.id)
 
-            prev_role = message.role
+        match self._mode:
+            case ValidationMode.serving:
+                if len(expected_tool_ids) != len(observed_tool_ids):
+                    raise InvalidMessageStructureException("Not the same number of function calls and responses")
+            case ValidationMode.finetuning | ValidationMode.agnostic:
+                if len(expected_tool_ids) < len(observed_tool_ids):
+                    raise InvalidMessageStructureException("More tool responses than tool calls")
+            case ValidationMode.test:
+                pass
+            case _:
+                assert_never(self._mode)
 
-        if len(expected_tool_ids) != len(observed_tool_ids) and self._mode == ValidationMode.serving:
-            raise InvalidMessageStructureException("Not the same number of function calls and responses")
-        elif len(expected_tool_ids) < len(observed_tool_ids) and self._mode in {
-            ValidationMode.finetuning,
-            ValidationMode.agnostic,
-        }:
-            raise InvalidMessageStructureException("More tool responses than tool calls")
+    def _validate_tool_message_name(self, message: ToolMessageType) -> None:
+        r"""Skip tool message name validation for v13+."""
+        pass
 
     def _validate_tool_message_id(self, message: ToolMessageType) -> None:
         if not message.tool_call_id or message.tool_call_id == _NULL_TOOL_CALL_ID:
@@ -767,49 +1032,101 @@ class MistralRequestValidatorV13(MistralRequestValidatorV5):
         if not tool_call.id or tool_call.id == _NULL_TOOL_CALL_ID:
             raise InvalidFunctionCallException(_INVALID_TOOL_CALL_ID_MESSAGE)
 
+    def _validate_tool_call(self, tool_call: ToolCall, is_last_message: bool) -> None:
+        r"""Validate tool call ID, and validate function call name only in finetuning mode."""
+        self._validate_tool_call_id(tool_call, is_last_message=is_last_message)
+        if self._mode == ValidationMode.finetuning:
+            self._validate_function_call(tool_call.function)
+
 
 class MistralRequestValidatorV15(MistralRequestValidatorV13):
     r"""Validator for v15 Mistral requests."""
 
     def _validate_system_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
         r"""v15 system messages accept text and audio but reject thinking chunks."""
-        _validate_content_chunk_types(content, (TextChunk, AudioChunk), "system", InvalidSystemPromptException)
+        self._validate_content_chunks(content=content, allowed=(TextChunk, AudioChunk), role=Roles.system)
 
     def _validate_tool_content_chunks(self, content: str | Sequence[ContentChunk] | None) -> None:
-        r"""v15 tool messages accept all content chunk types except thinking (rejected at ToolMessage model level)."""
-        return
+        r"""v15 tool messages accept text, image, and audio chunks (no thinking)."""
+        self._validate_content_chunks(
+            content=content,
+            allowed=(TextChunk, ImageChunk, ImageURLChunk, AudioChunk, AudioURLChunk),
+            role=Roles.tool,
+        )
 
     def _validate_model_settings(self, request: InstructRequestType) -> None:
         pass
 
 
-def get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralRequestValidator:
+def get_validator(
+    version: TokenizerVersion,
+    mode: ValidationMode,
+    *,
+    image_config: ImageConfig | None,
+    audio_config: AudioConfig | None,
+    special_tokens: frozenset[SpecialTokens],
+) -> MistralRequestValidator:
     r"""Get the appropriate validator for a given tokenizer version and validation mode.
 
     The validator version matches the tokenizer version and enforces the
-    content chunk types, tool call ID rules, and model settings supported by
-    that version.
+    content chunk types, tool call ID rules, model settings, and loaded
+    tokenizer capabilities supported by that version. Requests referencing
+    media or special-token features absent from the loaded tokenizer are
+    rejected with `Invalid*` exceptions.
 
     Args:
         version: The tokenizer version the validator should match.
         mode: The validation mode (serving, finetuning, test, or agnostic)
             controlling which constraints are enforced.
+        image_config: Image configuration of the loaded tokenizer, or `None`
+            when the tokenizer has no image encoder (in which case image chunks
+            are rejected).
+        audio_config: Audio configuration of the loaded tokenizer, or `None`
+            when the tokenizer has no audio encoder (in which case audio chunks
+            are rejected).
+        special_tokens: `SpecialTokens` members supported by the loaded
+            tokenizer.
 
     Returns:
-        The validator instance appropriate for the version and mode.
+        The validator instance appropriate for the version, mode, and capabilities.
     """
     validator: MistralRequestValidator
     match version:
         case TokenizerVersion.v1 | TokenizerVersion.v2:
-            validator = MistralRequestValidator(mode=mode)
+            validator = MistralRequestValidator(
+                mode=mode,
+                image_config=image_config,
+                audio_config=audio_config,
+                special_tokens=special_tokens,
+            )
         case TokenizerVersion.v3:
-            validator = MistralRequestValidatorV3(mode=mode)
+            validator = MistralRequestValidatorV3(
+                mode=mode,
+                image_config=image_config,
+                audio_config=audio_config,
+                special_tokens=special_tokens,
+            )
         case TokenizerVersion.v7 | TokenizerVersion.v11:
-            validator = MistralRequestValidatorV5(mode=mode)
+            validator = MistralRequestValidatorV5(
+                mode=mode,
+                image_config=image_config,
+                audio_config=audio_config,
+                special_tokens=special_tokens,
+            )
         case TokenizerVersion.v13:
-            validator = MistralRequestValidatorV13(mode=mode)
+            validator = MistralRequestValidatorV13(
+                mode=mode,
+                image_config=image_config,
+                audio_config=audio_config,
+                special_tokens=special_tokens,
+            )
         case TokenizerVersion.v15:
-            validator = MistralRequestValidatorV15(mode=mode)
+            validator = MistralRequestValidatorV15(
+                mode=mode,
+                image_config=image_config,
+                audio_config=audio_config,
+                special_tokens=special_tokens,
+            )
         case _:
             assert_never(f"Unsupported tokenizer version: {version}")
 

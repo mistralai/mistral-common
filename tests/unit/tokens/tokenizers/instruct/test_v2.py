@@ -5,7 +5,7 @@ from functools import partial
 
 import pytest
 
-from mistral_common.exceptions import TokenizerException, UnsupportedTokenizerFeatureException
+from mistral_common.exceptions import UnsupportedTokenizerFeatureException
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -15,7 +15,7 @@ from mistral_common.protocol.instruct.messages import (
 )
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, Tokenized
+from mistral_common.tokens.tokenizers.base import InstructTokenizer, MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_arbitrary_tool_call_id_request,
@@ -113,30 +113,70 @@ _ARBITRARY_TOOL_CALL_ID_TOKENS = [
 ]
 # fmt: on
 
-_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS)
-_SYSTEM_SINGLETURN_EXPECTED = Tokenized(tokens=_SYSTEM_SINGLETURN_TOKENS)
-_SYSTEM_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_MULTITURN_TOKENS)
-_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(tokens=_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1049])
-_TOOLS_SINGLETURN_EXPECTED = Tokenized(tokens=_TOOLS_SINGLETURN_TOKENS)
-_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_TOOLS_MULTITURN_TOKENS)
-_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_TOOLS_MULTITURN_TOKENS)
-_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(tokens=_ASSISTANT_TOOL_CALLS_TOKENS)
-_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TOOL_MESSAGE_TOKENS)
-_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_EXPECTED = Tokenized(
-    tokens=_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_TOKENS
+_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_SYSTEM_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_TOOL_RESULT_PLAIN_STRING_EXPECTED = Tokenized(tokens=_TOOL_RESULT_PLAIN_STRING_TOKENS)
-_TOOL_RESULT_JSON_OBJECT_STRING_EXPECTED = Tokenized(tokens=_TOOL_RESULT_JSON_OBJECT_STRING_TOKENS)
-_TOOL_RESULT_TEXT_CHUNK_LIST_EXPECTED = Tokenized(tokens=_TOOL_RESULT_TEXT_CHUNK_LIST_TOKENS)
-_TOOL_RESULT_WITHOUT_CALL_TURN_EXPECTED = Tokenized(tokens=_TOOL_RESULT_WITHOUT_CALL_TURN_TOKENS)
-_MULTIPLE_RESULTS_IN_HISTORY_EXPECTED = Tokenized(tokens=_MULTIPLE_RESULTS_IN_HISTORY_TOKENS)
-_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(tokens=_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS)
-_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(tokens=_TRAILING_SPACES_KEPT_TOKENS)
-_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(tokens=_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS, prefix_ids=[1055])
-_RESULTS_RESET_AT_CALL_TURN_EXPECTED = Tokenized(tokens=_RESULTS_RESET_AT_CALL_TURN_TOKENS)
-_RESULTS_RESET_AT_USER_EXPECTED = Tokenized(tokens=_RESULTS_RESET_AT_USER_TOKENS)
-_RESULTS_WITHOUT_USER_EXPECTED = Tokenized(tokens=_RESULTS_WITHOUT_USER_TOKENS)
-_ARBITRARY_TOOL_CALL_ID_EXPECTED = Tokenized(tokens=_ARBITRARY_TOOL_CALL_ID_TOKENS)
+_SYSTEM_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[1049], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOLS_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_TOOLS_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ASSISTANT_TOOL_CALLS_EXPECTED = Tokenized(
+    tokens=_ASSISTANT_TOOL_CALLS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_MESSAGE_EXPECTED = Tokenized(tokens=_TOOL_MESSAGE_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_EXPECTED = Tokenized(
+    tokens=_TOOL_MESSAGE_MULTIPLE_SHOTS_WITHOUT_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_PLAIN_STRING_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_PLAIN_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_JSON_OBJECT_STRING_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_JSON_OBJECT_STRING_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_TEXT_CHUNK_LIST_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_TEXT_CHUNK_LIST_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOL_RESULT_WITHOUT_CALL_TURN_EXPECTED = Tokenized(
+    tokens=_TOOL_RESULT_WITHOUT_CALL_TURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_MULTIPLE_RESULTS_IN_HISTORY_EXPECTED = Tokenized(
+    tokens=_MULTIPLE_RESULTS_IN_HISTORY_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_NON_ASCII_TOOLS_CALLS_AND_RESULTS_EXPECTED = Tokenized(
+    tokens=_NON_ASCII_TOOLS_CALLS_AND_RESULTS_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_TRAILING_SPACES_KEPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(
+    tokens=_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS,
+    prefix_ids=[1055],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
+_RESULTS_RESET_AT_CALL_TURN_EXPECTED = Tokenized(
+    tokens=_RESULTS_RESET_AT_CALL_TURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_RESULTS_RESET_AT_USER_EXPECTED = Tokenized(
+    tokens=_RESULTS_RESET_AT_USER_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_RESULTS_WITHOUT_USER_EXPECTED = Tokenized(
+    tokens=_RESULTS_WITHOUT_USER_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_ARBITRARY_TOOL_CALL_ID_EXPECTED = Tokenized(
+    tokens=_ARBITRARY_TOOL_CALL_ID_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _NORMAL_TEXT = "<s>[INST]▁a[/INST]▁b</s>[INST]▁c[/INST]▁d</s>"
 _SYSTEM_SINGLETURN_TEXT = "<s>[INST]▁SYSTEM<0x0A><0x0A>a[/INST]"
@@ -510,7 +550,9 @@ def test_encode_instruct(
     expected_text: str,
 ) -> None:
     r"""Preserve complete v2 instruct encodings for each request shape."""
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -523,7 +565,7 @@ def test_encode_instruct(
         ),
         pytest.param(
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="empty-assistant",
         ),
@@ -563,7 +605,7 @@ def test_encode_instruct_rejected(
     request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=request)
+        tokenizer.encode_instruct(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
 def test_rejects_multiple_results_for_one_v2_turn(tokenizer: InstructTokenizer) -> None:
@@ -574,4 +616,4 @@ def test_rejects_multiple_results_for_one_v2_turn(tokenizer: InstructTokenizer) 
         expected_exception=UnsupportedTokenizerFeatureException,
         match=_PARALLEL_RESULTS_MESSAGE,
     ):
-        tokenizer.encode_instruct(request=request)
+        tokenizer.encode_instruct(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)

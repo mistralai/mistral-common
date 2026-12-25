@@ -5,11 +5,11 @@ from typing import Protocol, TypeGuard
 
 import numpy as np
 
-from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import TokenizerException
 from mistral_common.imports import assert_sentencepiece_installed, is_sentencepiece_installed
 from mistral_common.tokens.tokenizers.base import (
     SpecialTokenPolicy,
+    SpecialTokens,
     Tokenizer,
     TokenizerVersion,
 )
@@ -270,19 +270,14 @@ class SentencePieceTokenizer(Tokenizer):
             raise TypeError(f"Expected int or str, got {type(token).__name__}")
 
     @cached_property
-    def _control_tokens(self) -> set[int]:
-        warn_once(
-            key="_control_tokens",
-            message="`_control_tokens` is deprecated. Make use of `is_special` or `special_ids` instead.",
-            category=FutureWarning,
-            stacklevel=4,  # cached_property adds a frame between the caller and this getter.
-        )
-        return self.special_ids
-
-    @cached_property
     def special_ids(self) -> set[int]:
         r"""Ids of the special tokens."""
         return {tok for tok in range(self.n_words) if self._model.IsControl(tok)}
+
+    @cached_property
+    def special_tokens(self) -> frozenset[SpecialTokens]:
+        r"""Known `SpecialTokens` members present as special tokens in this tokenizer."""
+        return frozenset(token for token in SpecialTokens if self.is_special(token.value))
 
     def encode(self, s: str, bos: bool, eos: bool) -> list[int]:
         r"""Encode the given string into a list of token ids.

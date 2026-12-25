@@ -59,7 +59,7 @@
 {#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, pending_calls=[]) %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, pending_calls=[], unanswered_calls=0) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
     {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
@@ -98,6 +98,7 @@
                 {%- endif %}
             {%- endfor %}
             {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}
+            {%- set ns_agg.unanswered_calls = ns_agg.unanswered_calls - (ns_t.matched | length) %}
             {%- set ns_agg.pending_calls = [] %}
         {%- elif ns_agg.current_role is not none %}
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
@@ -135,13 +136,16 @@
             {%- else %}
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}
             {%- endif %}
-            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}
-                {%- set ns_agg.pending_calls = [] %}
-                {%- for tool_call in ns_c.tool_calls %}
-                    {%- if tool_call['id'] is defined and tool_call['id'] %}
-                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}
-                    {%- endif %}
-                {%- endfor %}
+            {%- if ns_agg.current_role == 'assistant' %}
+                {%- set ns_agg.unanswered_calls = ns_c.tool_calls | length %}
+                {%- if message['role'] == 'tool' %}
+                    {%- set ns_agg.pending_calls = [] %}
+                    {%- for tool_call in ns_c.tool_calls %}
+                        {%- if tool_call['id'] is defined and tool_call['id'] %}
+                            {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}
+                        {%- endif %}
+                    {%- endfor %}
+                {%- endif %}
             {%- endif %}
         {%- endif %}
         {%- if message['role'] != '__sentinel__' %}
@@ -151,6 +155,9 @@
                 {%- endif %}
             {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}
                 {{- raise_exception('Unexpected role \'' ~ message['role'] ~ '\' after role \'' ~ ns_agg.current_role ~ '\'') }}
+            {%- endif %}
+            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls != 0 %}
+                {{- raise_exception('Not the same number of function calls and responses') }}
             {%- endif %}
             {%- set ns_agg.current_group = [message] %}
             {%- set ns_agg.current_role = message['role'] %}
@@ -190,10 +197,10 @@
                 {{- '[TOOL_CALLS]' }}
                 {%- set name = tool['function']['name'] %}
                 {%- set arguments = tool['function']['arguments'] %}
-                {%- if arguments is not string %}
-                    {%- set arguments = arguments|tojson|safe %}
-                {%- elif arguments == '' %}
+                {%- if arguments is none or arguments == '' %}
                     {%- set arguments = '{}' %}
+                {%- elif arguments is not string %}
+                    {%- set arguments = arguments|tojson|safe %}
                 {%- endif %}
                 {{- name ~ '[ARGS]' ~ arguments }}
             {%- endfor %}

@@ -54,12 +54,33 @@
     {%- if content is string -%}
         {{- content -}}
     {%- elif content -%}
-        {%- for block in content -%}
+        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}
+        {%- if support_images -%}
+            {#- When content has one trailing image preceded only by text blocks, put image first. #}
+            {%- for block in content -%}
+                {%- if block['type'] == 'text' -%}
+                    {%- if block['text'] -%}
+                        {%- if _ns_img.img is not none -%}
+                            {%- set _ns_img.valid = false -%}
+                        {%- else -%}
+                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}
+                        {%- endif -%}
+                    {%- endif -%}
+                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}
+                    {%- set _ns_img.img = block -%}
+                {%- else -%}
+                    {%- set _ns_img.valid = false -%}
+                {%- endif -%}
+            {%- endfor -%}
+            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}
+                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}
+            {%- endif -%}
+        {%- endif -%}
+        {%- for block in _ns_img.blocks -%}
             {%- if block['type'] == 'text' -%}
                 {{- block['text'] -}}
             {%- elif support_thinking and block['type'] == 'thinking' -%}
-                {{- '[THINK]' ~ block['thinking'] -}}
-                {%- if (block['closed'] if 'closed' in block else true) -%}{{- '[/THINK]' -}}{%- endif -%}
+                {{- '[THINK]' ~ block['thinking'] ~ '[/THINK]' -}}
             {%- elif support_images and block['type'] in ['image', 'image_url'] -%}
                 {{- '[IMG]' -}}
             {%- else -%}
@@ -74,7 +95,7 @@
 {#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, pending_calls=[]) %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, pending_calls=[], unanswered_calls=0) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
     {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
@@ -113,6 +134,7 @@
                 {%- endif %}
             {%- endfor %}
             {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}
+            {%- set ns_agg.unanswered_calls = ns_agg.unanswered_calls - (ns_t.matched | length) %}
             {%- set ns_agg.pending_calls = [] %}
         {%- elif ns_agg.current_role is not none %}
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
@@ -182,13 +204,16 @@
             {%- else %}
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}
             {%- endif %}
-            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}
-                {%- set ns_agg.pending_calls = [] %}
-                {%- for tool_call in ns_c.tool_calls %}
-                    {%- if tool_call['id'] is defined and tool_call['id'] %}
-                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}
-                    {%- endif %}
-                {%- endfor %}
+            {%- if ns_agg.current_role == 'assistant' %}
+                {%- set ns_agg.unanswered_calls = ns_c.tool_calls | length %}
+                {%- if message['role'] == 'tool' %}
+                    {%- set ns_agg.pending_calls = [] %}
+                    {%- for tool_call in ns_c.tool_calls %}
+                        {%- if tool_call['id'] is defined and tool_call['id'] %}
+                            {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}
+                        {%- endif %}
+                    {%- endfor %}
+                {%- endif %}
             {%- endif %}
         {%- endif %}
         {%- if message['role'] != '__sentinel__' %}
@@ -198,6 +223,9 @@
                 {%- endif %}
             {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}
                 {{- raise_exception('Unexpected role \'' ~ message['role'] ~ '\' after role \'' ~ ns_agg.current_role ~ '\'') }}
+            {%- endif %}
+            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls != 0 %}
+                {{- raise_exception('Not the same number of function calls and responses') }}
             {%- endif %}
             {%- set ns_agg.current_group = [message] %}
             {%- set ns_agg.current_role = message['role'] %}
@@ -218,19 +246,8 @@
             {{- model_settings }}
             {%- set ns.available_tools_and_settings_emitted = true %}
         {%- endif %}
-        {%- if message['content'] is not string and message['content'] %}
-            {#- When content has exactly one image and one text block, put image first. #}
-            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}
-                {%- set blocks = [message['content'][1], message['content'][0]] %}
-            {%- else %}
-                {%- set blocks = message['content'] %}
-            {%- endif %}
-            {%- set user_content = blocks %}
-        {%- else %}
-            {%- set user_content = message['content'] %}
-        {%- endif %}
         {{- '[INST]' -}}
-        {{- render_content(content=user_content, context_name='user message content', supported_types_desc='text, image and image_url', support_thinking=false, support_images=true) -}}
+        {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_thinking=false, support_images=true) -}}
         {{- '[/INST]' }}
 
     {#- Assistant messages supports text and thinking content. #}
@@ -249,10 +266,10 @@
                 {{- '[TOOL_CALLS]' }}
                 {%- set name = tool['function']['name'] %}
                 {%- set arguments = tool['function']['arguments'] %}
-                {%- if arguments is not string %}
-                    {%- set arguments = arguments|tojson|safe %}
-                {%- elif arguments == '' %}
+                {%- if arguments is none or arguments == '' %}
                     {%- set arguments = '{}' %}
+                {%- elif arguments is not string %}
+                    {%- set arguments = arguments|tojson|safe %}
                 {%- endif %}
                 {{- name ~ '[ARGS]' ~ arguments }}
             {%- endfor %}
@@ -264,7 +281,9 @@
     {#- Tool messages (multimodal). #}
     {%- elif message['role'] == 'tool' %}
         {{- '[TOOL_RESULTS]' -}}
-        {{- render_content(content=message['content'], context_name='tool message contents', supported_types_desc='text and image', support_thinking=false, support_images=true) -}}
+        {%- if message['content'] != [] -%}
+            {{- render_content(content=message['content'], context_name='tool message contents', supported_types_desc='text and image', support_thinking=false, support_images=true) -}}
+        {%- endif -%}
         {{- '[/TOOL_RESULTS]' }}
 
     {#- System messages. #}

@@ -632,11 +632,41 @@ def _generate_macros(config: TemplateConfig) -> str:
         "    {%- elif content -%}",
     ]
 
+    # Image-first reordering for callers that support images (user and v15+ tool).
+    if config.image_support:
+        lines.extend(
+            [
+                "        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}",
+                "        {%- if support_images -%}",
+                "            {#- When content has one trailing image preceded only by text blocks, put image first. #}",
+                "            {%- for block in content -%}",
+                "                {%- if block['type'] == 'text' -%}",
+                "                    {%- if block['text'] -%}",
+                "                        {%- if _ns_img.img is not none -%}",
+                "                            {%- set _ns_img.valid = false -%}",
+                "                        {%- else -%}",
+                "                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}",
+                "                        {%- endif -%}",
+                "                    {%- endif -%}",
+                "                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}",
+                "                    {%- set _ns_img.img = block -%}",
+                "                {%- else -%}",
+                "                    {%- set _ns_img.valid = false -%}",
+                "                {%- endif -%}",
+                "            {%- endfor -%}",
+                "            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}",
+                "                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}",
+                "            {%- endif -%}",
+                "        {%- endif -%}",
+            ]
+        )
+
     # SPM prev_img tracking: create local namespace
     if config.spm and config.image_support:
         lines.append("        {%- set _ns = namespace(prev_img=initial_prev_img) -%}")
 
-    lines.append("        {%- for block in content -%}")
+    loop_target = "_ns_img.blocks" if config.image_support else "content"
+    lines.append(f"        {{%- for block in {loop_target} -%}}")
 
     # SPM prev_img: add space before text if previous block was image
     if config.spm and config.image_support:
@@ -662,9 +692,7 @@ def _generate_macros(config: TemplateConfig) -> str:
         lines.extend(
             [
                 "            {%- elif support_thinking and block['type'] == 'thinking' -%}",
-                "                {{- '" + begin_tag + "' ~ block['thinking'] -}}",
-                "                {%- if (block['closed'] if 'closed' in block else true) -%}"
-                "{{- '" + end_tag + "' -}}{%- endif -%}",
+                "                {{- '" + begin_tag + "' ~ block['thinking'] ~ '" + end_tag + "' -}}",
             ]
         )
 
@@ -785,8 +813,8 @@ def _emit_call_id_resolution(indent: str) -> list[str]:
 def _emit_argument_normalization(indent: str) -> list[str]:
     r"""Generate the Jinja2 block for normalizing tool call `arguments`.
 
-    Converts non-string arguments to JSON via `tojson|safe`, and replaces
-    empty-string arguments with `'{}'`.
+    Replaces null and empty-string arguments with `'{}'`, like the tokenizer,
+    and converts other non-string arguments to JSON via `tojson|safe`.
 
     Args:
         indent: Whitespace prefix for each emitted line.
@@ -795,10 +823,10 @@ def _emit_argument_normalization(indent: str) -> list[str]:
         Lines of Jinja2 template code for argument normalization.
     """
     return [
-        f"{indent}{{%- if arguments is not string %}}",
-        f"{indent}    {{%- set arguments = arguments|tojson|safe %}}",
-        f"{indent}{{%- elif arguments == '' %}}",
+        f"{indent}{{%- if arguments is none or arguments == '' %}}",
         f"{indent}    {{%- set arguments = '{{}}' %}}",
+        f"{indent}{{%- elif arguments is not string %}}",
+        f"{indent}    {{%- set arguments = arguments|tojson|safe %}}",
         f"{indent}{{%- endif %}}",
     ]
 
@@ -923,7 +951,7 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
     if track_max_idx_user:
         ns_agg_fields.append("max_idx_user=-1")
     if config.version >= TokenizerVersion.v13:
-        ns_agg_fields.append("pending_calls=[]")
+        ns_agg_fields.extend(["pending_calls=[]", "unanswered_calls=0"])
 
     lines = [
         "",
@@ -961,6 +989,14 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
                 "                {%- endif %}",
                 "            {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}",
                 "                {{- raise_exception('Unexpected role \\'' ~ message['role'] ~ '\\' after role \\'' ~ ns_agg.current_role ~ '\\'') }}",  # noqa: E501
+                "            {%- endif %}",
+            ]
+        )
+    if config.version >= TokenizerVersion.v13:
+        lines.extend(
+            [
+                "            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls != 0 %}",
+                "                {{- raise_exception('Not the same number of function calls and responses') }}",
                 "            {%- endif %}",
             ]
         )
@@ -1014,8 +1050,9 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     are effectively coalesced individually. Tool messages pass through as-is to
     preserve extra fields like `tool_call_id` and `name`. From v13, a run of tool
     messages that follows an assistant message is first sorted by the order of its tool
-    calls, and a result whose ID matches none of these calls, or repeats the ID of another
-    result, raises an exception.
+    calls, a result whose ID matches none of these calls or repeats the ID of another
+    result raises an exception, and `unanswered_calls` tracks calls still awaiting
+    responses so any subsequent assistant turn rejects missing results.
 
     Args:
         config: The template configuration.
@@ -1063,16 +1100,20 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "                {%- endif %}",
             "            {%- endfor %}",
             "            {%- set ns_agg.messages = ns_agg.messages + (ns_t.matched | sort(attribute='idx') | map(attribute='msg') | list) %}",  # noqa: E501
+            "            {%- set ns_agg.unanswered_calls = ns_agg.unanswered_calls - (ns_t.matched | length) %}",
             "            {%- set ns_agg.pending_calls = [] %}",
         ]
         pending_calls_lines = [
-            "            {%- if ns_agg.current_role == 'assistant' and message['role'] == 'tool' %}",
-            "                {%- set ns_agg.pending_calls = [] %}",
-            "                {%- for tool_call in ns_c.tool_calls %}",
-            "                    {%- if tool_call['id'] is defined and tool_call['id'] %}",
-            "                        {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}",  # noqa: E501
-            "                    {%- endif %}",
-            "                {%- endfor %}",
+            "            {%- if ns_agg.current_role == 'assistant' %}",
+            "                {%- set ns_agg.unanswered_calls = ns_c.tool_calls | length %}",
+            "                {%- if message['role'] == 'tool' %}",
+            "                    {%- set ns_agg.pending_calls = [] %}",
+            "                    {%- for tool_call in ns_c.tool_calls %}",
+            "                        {%- if tool_call['id'] is defined and tool_call['id'] %}",
+            "                            {%- set ns_agg.pending_calls = ns_agg.pending_calls + [{'id': tool_call['id'], 'kind': 0, 'idx': loop.index0}] %}",  # noqa: E501
+            "                        {%- endif %}",
+            "                    {%- endfor %}",
+            "                {%- endif %}",
             "            {%- endif %}",
         ]
     else:
@@ -1370,48 +1411,26 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
         # =================================================================
         # v7+ path: self-contained, no tag/render_content duplication
         # =================================================================
-        needs_content_prep = config.image_support or (
-            config.version >= TokenizerVersion.v13 and not config.audio_support
+        needs_content_prep = (
+            config.version >= TokenizerVersion.v13 and not config.image_support and not config.audio_support
         )
 
         if needs_content_prep:
-            # --- Content preparation: sort/reorder list content ---
+            # --- Content preparation: v13+ non-multimodal sort blocks by type ---
             lines.append("        {%- if message['content'] is not string and message['content'] %}")
-
-            if config.image_support:
-                lines.append(
-                    "            {#- When content has exactly one image and one text block, put image first. #}"
-                )
-                lines.append(
-                    "            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}"  # noqa: E501
-                )
-                lines.append("                {%- set blocks = [message['content'][1], message['content'][0]] %}")
-                lines.append("            {%- else %}")
-                lines.append("                {%- set blocks = message['content'] %}")
-                lines.append("            {%- endif %}")
-                lines.append("            {%- set user_content = blocks %}")
-            else:
-                # v13+ non-audio: sort blocks by type
-                lines.append("            {%- set user_content = message['content'] | sort(attribute='type') %}")
-
-            if config.spm and config.image_support:
-                # SPM + prev_img: list content gets [INST] without space
-                lines.append("            {%- set inst_tag = '" + _BEGIN_INST + "' %}")
-
+            lines.append("            {%- set user_content = message['content'] | sort(attribute='type') %}")
             lines.append("        {%- else %}")
             lines.append("            {%- set user_content = message['content'] %}")
-
-            if config.spm and config.image_support:
-                # SPM + prev_img: string content gets [INST] with a space, unless it is empty
-                lines.append(
-                    "            {%- set inst_tag = '" + _BEGIN_INST + "' ~ (' ' if message['content'] else '') %}"
-                )
-
             lines.append("        {%- endif %}")
 
         # --- Emit [INST] tag ---
         if config.spm and config.image_support:
-            lines.append("        {{- inst_tag -}}")
+            # SPM + prev_img: string content gets [INST] with a space (unless empty); list content gets [INST]
+            lines.append(
+                "        {{- '"
+                + _BEGIN_INST
+                + "' ~ (' ' if message['content'] is string and message['content'] else '') -}}"  # noqa: E501
+            )
         elif config.spm:
             lines.append("        {{- '" + _BEGIN_INST + "' ~ (' ' if message['content'] else '') -}}")
         else:
@@ -1492,23 +1511,10 @@ def _generate_user_message_handling(config: TemplateConfig) -> str:
             lines.append("            {{- " + rc_str + " -}}")
             lines.append("        {%- elif message['content'] | length > 0 %}")
 
-        # Shared: image sorting + render_content for list case (pre-v7 only, call site 3)
-        if config.image_support:
-            lines.append("            {#- When content has exactly one image and one text block, put image first. #}")
-            lines.append(
-                "            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}"  # noqa: E501
-            )
-            lines.append("                {%- set blocks = [message['content'][1], message['content'][0]] %}")
-            lines.append("            {%- else %}")
-            lines.append("                {%- set blocks = message['content'] %}")
-            lines.append("            {%- endif %}")
-            block_var = "blocks"
-        else:
-            block_var = "message['content']"
-
+        # Shared: render_content for list case (pre-v7 only, call site 3)
         rc_list = _render_content_call(
             config=config,
-            content_expr=block_var,
+            content_expr="message['content']",
             context_name="user message content",
             supported_types_desc=user_types_desc,
             support_thinking=False,
@@ -1827,7 +1833,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 + _BEGIN_TOOL_RESULTS
                 + " ' ~ tool_id ~ '"
                 + _BEGIN_TOOL_CONTENT
-                + " ' ~ message['content']|string ~ '"
+                + "' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '"
                 + _END_TOOL_RESULTS
                 + "' }}"  # noqa: E501
             )
@@ -1860,7 +1866,10 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 initial_prev_img="false",
             )
             lines.append("        {{- '" + _BEGIN_TOOL_RESULTS + "' -}}")
-            lines.append("        {{- " + tool_rc + " -}}")
+            # The tokenizer encodes a tool result without chunks as an empty result.
+            lines.append("        {%- if message['content'] != [] -%}")
+            lines.append("            {{- " + tool_rc + " -}}")
+            lines.append("        {%- endif -%}")
             lines.append("        {{- '" + _END_TOOL_RESULTS + "' }}")
         else:
             lines.append(

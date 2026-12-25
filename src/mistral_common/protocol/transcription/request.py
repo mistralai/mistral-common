@@ -5,9 +5,10 @@ from typing import Any
 from pydantic import Field, model_validator
 from pydantic_extra_types.language_code import LanguageAlpha2
 
+from mistral_common.exceptions import InvalidRequestException
 from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
-from mistral_common.protocol.instruct.chunk import _detect_audio_format
+from mistral_common.protocol.instruct.chunk import SerializableAudio, _detect_audio_format
 from mistral_common.tokens.tokenizers.audio import Audio
 
 if is_soundfile_installed():
@@ -58,13 +59,14 @@ class TranscriptionRequest(BaseCompletionRequest):
             decoding is attempted.
         streaming: The streaming mode for the request. See StreamingMode.
         target_streaming_delay_ms: When streaming is enabled, the target delay in
-            milliseconds between hearing a word and producing its transcript. This
-            is a request, not a guarantee; unsupported models ignore it.
+            milliseconds between hearing a word and producing its transcript. Must be
+            non-negative when provided. This is a request, not a guarantee;
+            unsupported models ignore it.
     """
 
     id: str | None = None
     model: str | None = None
-    audio: str | bytes
+    audio: SerializableAudio
     language: LanguageAlpha2 | None = Field(
         None,
         description=(
@@ -82,7 +84,8 @@ class TranscriptionRequest(BaseCompletionRequest):
         ),
     )
     target_streaming_delay_ms: int | None = Field(
-        None,
+        default=None,
+        ge=0,
         description=(
             "When streaming is enabled, the target streaming delay (in milli-seconds). "
             "This controls how much latency will the model be requested to target after "
@@ -193,17 +196,21 @@ class TranscriptionRequest(BaseCompletionRequest):
             A TranscriptionRequest instance with the audio base64-encoded.
 
         Raises:
-            AssertionError: If no "file" entry is present.
+            InvalidRequestException: If no "file" entry is present.
+            ValueError: If both "seed" and `random_seed` are specified.
         """
+        if "seed" in openai_request and "random_seed" in openai_request:
+            raise ValueError("Cannot specify both `seed` and `random_seed`.")
+
         file = openai_request.get("file")
-        seed = openai_request.get("seed")
         converted_dict = {
             k: v
             for k, v in openai_request.items()
             if (k in cls.model_fields and not (v is None and k in ["temperature", "top_p"]))
         }
 
-        assert file is not None, file
+        if file is None:
+            raise InvalidRequestException("file must be provided for transcription requests.")
         if isinstance(file, io.BytesIO):
             audio_bytes = file.getvalue()
         elif hasattr(file, "file"):
@@ -216,5 +223,6 @@ class TranscriptionRequest(BaseCompletionRequest):
         audio_str = audio.to_base64(audio.format)
 
         converted_dict["audio"] = audio_str
-        converted_dict["random_seed"] = seed
+        if "seed" in openai_request:
+            converted_dict["random_seed"] = openai_request["seed"]
         return cls(**converted_dict)

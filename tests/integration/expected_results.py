@@ -15,10 +15,12 @@ from typing import Any
 import numpy as np
 
 from mistral_common.tokens.tokenizers.audio import Audio
-from mistral_common.tokens.tokenizers.base import Tokenized
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, Tokenized
 from tests.utils.tokenized import assert_tokenized_equal
 
 _EXPECTED_ROOT = Path(__file__).resolve().parents[1] / "data" / "expected"
+EXPECTED_MANIFEST_FILENAME = "expected.json"
+EXPECTED_PLACEHOLDER_MANIFEST_FILENAME = "expected_placeholder.json"
 
 
 @dataclass(frozen=True)
@@ -271,7 +273,11 @@ def _validate_manifest_schema(*, value: Any, case_id: str) -> _ValidatedManifest
 
 
 def load_expected_success(
-    *, case_id: str, tokenizer_configuration_id: str, expected_root: Path | None = None
+    *,
+    case_id: str,
+    tokenizer_configuration_id: str,
+    expected_root: Path | None = None,
+    media_encoding_policy: MediaEncodingPolicy = MediaEncodingPolicy.TOKENIZED,
 ) -> ExpectedSuccess:
     r"""Load and verify one reviewed success manifest.
 
@@ -280,17 +286,29 @@ def load_expected_success(
         tokenizer_configuration_id: The bound configuration id; must equal the manifest's.
         expected_root: Root of expected manifests; defaults to the repository's
             ``tests/data/expected``.
+        media_encoding_policy: Media encoding policy whose expectation to load.
+            Under `MediaEncodingPolicy.PLACEHOLDER`, loads the sibling
+            ``expected_placeholder.json`` if present, otherwise falls back to
+            ``expected.json``, and requires empty ``images`` and ``audios``.
 
     Returns:
         The verified expected success.
 
     Raises:
         ValueError: The manifest is missing, its ids disagree with the
-            requested case, or a media reference is invalid.
+            requested case, a media reference is invalid, or a placeholder
+            manifest declares media entries.
     """
     root = expected_root if expected_root is not None else _EXPECTED_ROOT
     case_dir = root / case_id
-    manifest_path = case_dir / "expected.json"
+    placeholder_path = case_dir / EXPECTED_PLACEHOLDER_MANIFEST_FILENAME
+    # Only media-bearing cases have a sibling expected_placeholder.json; text-only cases share
+    # expected.json. The manifest.images/manifest.audios check below prevents a media case from
+    # silently falling back to expected.json.
+    if media_encoding_policy is MediaEncodingPolicy.PLACEHOLDER and placeholder_path.is_file():
+        manifest_path = placeholder_path
+    else:
+        manifest_path = case_dir / EXPECTED_MANIFEST_FILENAME
     if not manifest_path.is_file():
         raise ValueError(f"Missing expected manifest: {manifest_path}")
     manifest = _validate_manifest_schema(value=json.loads(manifest_path.read_text()), case_id=case_id)
@@ -306,6 +324,8 @@ def load_expected_success(
             f"({type(manifest.tokenizer_configuration_id).__name__}) "
             f"does not match the requested configuration {tokenizer_configuration_id!r}"
         )
+    if media_encoding_policy is MediaEncodingPolicy.PLACEHOLDER and (manifest.images or manifest.audios):
+        raise ValueError(f"Placeholder manifest for case {case_id!r} must not declare images or audios")
 
     images = [
         _load_manifest_sidecar(
@@ -336,7 +356,12 @@ def load_expected_success(
         for index, audio_entry in enumerate(manifest.audios)
     ]
     return ExpectedSuccess(
-        tokenized=Tokenized(tokens=manifest.token_ids, images=images, audios=audios),
+        tokenized=Tokenized(
+            tokens=manifest.token_ids,
+            images=images,
+            audios=audios,
+            media_encoding_policy=media_encoding_policy,
+        ),
         decoded_text=manifest.decoded_text,
     )
 

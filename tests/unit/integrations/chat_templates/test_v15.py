@@ -7,7 +7,7 @@ from jinja2 import BaseLoader
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from mistral_common.integrations.chat_templates.template_generator import TemplateConfig, build_chat_template
-from mistral_common.protocol.instruct.chunk import AudioURLChunk, ImageURLChunk, TextChunk, ThinkChunk
+from mistral_common.protocol.instruct.chunk import AudioURLChunk, ContentChunk, ImageURLChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ReasoningFieldFormat,
@@ -536,9 +536,7 @@ class TestV15MultimodalContent:
         )
 
         output = render_template(template, **build_render_args(request))
-        assert "[TOOL_RESULTS]" in output
-        assert "[IMG]" in output
-        assert "result" in output
+        assert "[TOOL_RESULTS][IMG]result[/TOOL_RESULTS]" in output
 
     def test_v15_tool_message_with_audio_content(self) -> None:
         r"""V15 audio template renders tool message with audio content."""
@@ -560,6 +558,40 @@ class TestV15MultimodalContent:
         assert "[TOOL_RESULTS]" in output
         assert "[AUDIO]" in output
         assert "result" in output
+
+    @pytest.mark.parametrize("image", [False, True])
+    @pytest.mark.parametrize(
+        "content", ["", [], [TextChunk(text="")]], ids=["empty_string", "no_chunks", "empty_chunk"]
+    )
+    def test_v15_tool_message_with_empty_content(self, content: str | list[ContentChunk], image: bool) -> None:
+        r"""Tools can return nothing, e.g. an MCP result with `content: []`."""
+        template = build_test_template(TestConfig(version=TokenizerVersion.v15, image=image))
+        request = build_tool_call_request(
+            tool_name="fn",
+            call_id="test12345",
+            arguments="{}",
+            result_content=content,
+            assistant_content="",
+            terminal_content=None,
+            tools=[build_function_tool(name="fn", description="test", parameters={})],
+        )
+
+        output = render_template(template, **build_render_args(request))
+
+        assert output.endswith("[TOOL_RESULTS][/TOOL_RESULTS]")
+
+    @pytest.mark.parametrize("message", [{"content": None}, {}], ids=["null", "missing"])
+    def test_v15_tool_message_without_content_raises(self, message: dict[str, Any]) -> None:
+        template = build_test_template(TestConfig(version=TokenizerVersion.v15))
+        tool_call = {"id": "test12345", "type": "function", "function": {"name": "fn", "arguments": "{}"}}
+        messages = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+            {"role": "tool", "tool_call_id": "test12345", **message},
+        ]
+
+        with pytest.raises(ValueError, match="tool message contents must have non-empty content"):
+            render_template(template, messages=messages)
 
     def test_v15_system_message_with_audio_content(self) -> None:
         r"""V15 audio template renders system message with audio content."""

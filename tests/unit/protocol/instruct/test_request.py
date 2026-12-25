@@ -6,7 +6,16 @@ from typing import Any, TypeAlias
 import pytest
 from pydantic import ValidationError
 
-from mistral_common.exceptions import InvalidAssistantMessageException, InvalidMessageStructureException
+from mistral_common.exceptions import (
+    InvalidAssistantMessageException,
+    InvalidContentChunkException,
+    InvalidMessageStructureException,
+    InvalidRequestException,
+    InvalidSystemPromptException,
+    InvalidToolMessageException,
+    InvalidUserMessageException,
+    MistralCommonException,
+)
 from mistral_common.protocol.instruct.chunk import AudioURL, AudioURLChunk, TextChunk, ThinkChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -415,7 +424,7 @@ def test_request_from_openai_rejects_invalid_recognized_value() -> None:
 def test_request_to_openai_forwards_reasoning_field_format() -> None:
     messages: list[ChatMessage] = [
         UserMessage(content="Hi"),
-        AssistantMessage(content=[ThinkChunk(thinking="Let me think", closed=True), TextChunk(text="Done")]),
+        AssistantMessage(content=[ThinkChunk(thinking="Let me think"), TextChunk(text="Done")]),
     ]
     request = ChatCompletionRequest(messages=messages)
 
@@ -428,12 +437,147 @@ def test_request_to_openai_forwards_reasoning_field_format() -> None:
 def test_request_to_openai_rejects_interleaved_thinking() -> None:
     messages: list[ChatMessage] = [
         UserMessage(content="Hi"),
-        AssistantMessage(content=[TextChunk(text="Done"), ThinkChunk(thinking="Let me think", closed=True)]),
+        AssistantMessage(content=[TextChunk(text="Done"), ThinkChunk(thinking="Let me think")]),
     ]
     request = ChatCompletionRequest(messages=messages)
 
-    with pytest.raises(InvalidAssistantMessageException, match="to_openai does not support interleaved thinking"):
+    with pytest.raises(InvalidRequestException, match="to_openai does not support interleaved thinking") as exc:
         request.to_openai()
+
+    assert isinstance(exc.value.__cause__, InvalidAssistantMessageException)
+
+
+@pytest.mark.parametrize(
+    ("messages", "kwargs", "expected_cause", "match"),
+    [
+        pytest.param(
+            [UserMessage(content="Hi"), ToolMessage(content="sunny")],
+            {},
+            InvalidToolMessageException,
+            "tool_call_id must be provided for tool messages.",
+            id="tool-missing-tool-call-id",
+        ),
+        pytest.param(
+            [AssistantMessage(content=[ThinkChunk(thinking="hmm"), TextChunk(text="Hi")])],
+            {"reasoning_field_format": "unsupported_format"},
+            InvalidAssistantMessageException,
+            r"^Unsupported reasoning_field_format\. Expected one of: ",
+            id="unsupported-reasoning-field-format",
+        ),
+    ],
+)
+def test_request_to_openai_wraps_sublevel_exceptions_as_invalid_request(
+    messages: list[ChatMessage],
+    kwargs: dict[str, Any],
+    expected_cause: type[MistralCommonException],
+    match: str,
+) -> None:
+    request = ChatCompletionRequest(messages=messages)
+
+    with pytest.raises(InvalidRequestException, match=match) as exc:
+        request.to_openai(**kwargs)
+
+    assert isinstance(exc.value.__cause__, expected_cause)
+
+
+@pytest.mark.parametrize(
+    ("messages", "expected_cause", "match"),
+    [
+        pytest.param(
+            [{"role": "unknown_role", "content": "hi"}],
+            InvalidMessageStructureException,
+            r"^Unknown message role\. Expected one of: system, developer, user, assistant, tool\.$",
+            id="unknown-role",
+        ),
+        pytest.param(
+            [{"role": "user"}],
+            InvalidUserMessageException,
+            "content must be provided for user messages.",
+            id="user-missing-content",
+        ),
+        pytest.param(
+            [{"role": "user", "content": 42}],
+            InvalidUserMessageException,
+            r"^Unknown content type: int$",
+            id="user-unsupported-content-type",
+        ),
+        pytest.param(
+            [{"role": "system"}],
+            InvalidSystemPromptException,
+            "content must be provided for system messages.",
+            id="system-missing-content",
+        ),
+        pytest.param(
+            [{"role": "developer"}],
+            InvalidSystemPromptException,
+            "content must be provided for system messages.",
+            id="developer-missing-content",
+        ),
+        pytest.param(
+            [{"role": "tool", "content": "sunny"}],
+            InvalidToolMessageException,
+            "tool_call_id must be provided for tool messages.",
+            id="tool-missing-tool-call-id",
+        ),
+        pytest.param(
+            [{"role": "tool", "tool_call_id": "c1"}],
+            InvalidToolMessageException,
+            "content must be provided for tool messages.",
+            id="tool-missing-content",
+        ),
+        pytest.param(
+            [{"role": "assistant", "content": "hi", "tool_calls": {"not": "a list"}}],
+            InvalidAssistantMessageException,
+            r"^tool_calls must be a list, got dict\.$",
+            id="assistant-non-list-tool-calls",
+        ),
+        pytest.param(
+            [{"role": "assistant", "content": "hi", "reasoning": "a", "reasoning_content": "b"}],
+            InvalidAssistantMessageException,
+            r"`reasoning_content` and `reasoning` should be equal",
+            id="assistant-differing-reasoning",
+        ),
+        pytest.param(
+            [
+                {
+                    "role": "assistant",
+                    "content": [{"type": "thinking", "thinking": "a", "closed": True}],
+                    "reasoning": "b",
+                }
+            ],
+            InvalidAssistantMessageException,
+            "cannot have both thinking chunks",
+            id="assistant-thinking-chunks-and-reasoning",
+        ),
+        pytest.param(
+            [{"role": "user", "content": [{"text": "missing type"}]}],
+            InvalidContentChunkException,
+            "Content chunk must have a type field.",
+            id="chunk-missing-type",
+        ),
+        pytest.param(
+            [{"role": "user", "content": [{"type": "unknown_chunk"}]}],
+            InvalidContentChunkException,
+            r"^Unknown content chunk type\. Expected one of: ",
+            id="chunk-unknown-type",
+        ),
+        pytest.param(
+            [{"role": "user", "content": [{"type": "image_url"}]}],
+            InvalidContentChunkException,
+            "image_url must be provided for image_url chunks.",
+            id="chunk-missing-image-url",
+        ),
+    ],
+)
+def test_request_from_openai_wraps_sublevel_exceptions_as_invalid_request(
+    messages: list[dict[str, Any]],
+    expected_cause: type[MistralCommonException],
+    match: str,
+) -> None:
+    with pytest.raises(InvalidRequestException, match=match) as exc:
+        ChatCompletionRequest.from_openai(messages=messages)
+
+    assert isinstance(exc.value.__cause__, expected_cause)
 
 
 def test_request_from_openai_maps_continuation_without_warning() -> None:
@@ -493,7 +637,7 @@ def test_request_from_openai_rejects_invalid_continuation_without_warning() -> N
 def test_request_from_openai_rejects_true_continuation_for_non_assistant_final() -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        with pytest.raises(InvalidMessageStructureException, match="requires final message to be an assistant"):
+        with pytest.raises(InvalidRequestException, match="requires final message to be an assistant") as exc:
             ChatCompletionRequest.from_openai(
                 messages=[
                     {"role": "user", "content": "foo"},
@@ -502,6 +646,7 @@ def test_request_from_openai_rejects_true_continuation_for_non_assistant_final()
                 continue_final_message=True,
             )
 
+    assert isinstance(exc.value.__cause__, InvalidMessageStructureException)
     assert caught == []
 
 
@@ -558,7 +703,6 @@ def test_prefixed_assistant_request_exports_continuation_without_message_prefix(
         pytest.param(ToolChoiceEnum.auto, "auto", ToolChoiceEnum.auto.value, id="auto"),
         pytest.param(ToolChoiceEnum.none, "none", ToolChoiceEnum.none.value, id="none"),
         pytest.param(ToolChoiceEnum.required, "required", ToolChoiceEnum.required.value, id="required"),
-        pytest.param(ToolChoiceEnum.any, "required", ToolChoiceEnum.required.value, id="any-maps-to-required"),
         pytest.param(
             NamedToolChoice(function=FunctionName(name="get_weather")),
             {"type": "function", "function": {"name": "get_weather"}},
@@ -583,6 +727,30 @@ def test_request_tool_choice_round_trip(
 
     reconstructed = ChatCompletionRequest.from_openai(**openai_request)
     assert reconstructed.tool_choice == expected_reconstructed
+
+
+def test_request_tool_choice_any_coerces_to_required_and_excluded_from_schema() -> None:
+    weather_tool = Tool(function=Function(name="get_weather", parameters={}))
+
+    from_dict = ChatCompletionRequest[ChatMessage].model_validate(
+        {"messages": [{"role": "user", "content": "Hello"}], "tools": [weather_tool], "tool_choice": "any"}
+    )
+    from_json = ChatCompletionRequest[ChatMessage].model_validate_json(
+        '{"messages": [{"role": "user", "content": "Hello"}], "tool_choice": "any"}'
+    )
+    from_openai = ChatCompletionRequest.from_openai(
+        messages=[{"role": "user", "content": "Hello"}],
+        tools=[weather_tool.to_openai()],
+        tool_choice="any",
+    )
+
+    assert from_dict.tool_choice == ToolChoiceEnum.required
+    assert from_json.tool_choice == ToolChoiceEnum.required
+    assert from_openai.tool_choice == ToolChoiceEnum.required
+    assert from_dict.to_openai()["tool_choice"] == "required"
+
+    schema = ChatCompletionRequest.model_json_schema()
+    assert schema["$defs"]["ToolChoiceEnum"]["enum"] == ["auto", "none", "required"]
 
 
 @pytest.mark.parametrize(

@@ -35,7 +35,7 @@ JINJA_DIR = Path(__file__).parent / "data"
 
 
 class _GrammarMode(StrEnum):
-    r"""Template branch selected by a tool choice; the deprecated `any` maps to `required`."""
+    r"""Template branch selected by a tool choice."""
 
     auto = "auto"
     required = "required"
@@ -44,7 +44,6 @@ class _GrammarMode(StrEnum):
 
 _TOOL_CHOICE_TO_GRAMMAR_MODE: dict[ToolChoiceEnum, _GrammarMode] = {
     ToolChoiceEnum.auto: _GrammarMode.auto,
-    ToolChoiceEnum.any: _GrammarMode.required,
     ToolChoiceEnum.required: _GrammarMode.required,
     ToolChoiceEnum.none: _GrammarMode.none,
 }
@@ -135,7 +134,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
                 return None
             case ToolChoiceEnum.none:
                 mode = _GrammarMode.none
-            case ToolChoiceEnum.any | ToolChoiceEnum.required:
+            case ToolChoiceEnum.required:
                 raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
             case NamedToolChoice():
                 raise InvalidRequestException("No tools provided for named tool choice.")
@@ -152,7 +151,7 @@ def _text_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec | None:
                 tools = [tool for tool in tools if tool.function.name == name]
                 mode = _GrammarMode.required
                 force_tool_names = True
-            case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.any | ToolChoiceEnum.required:
+            case ToolChoiceEnum.auto | ToolChoiceEnum.none | ToolChoiceEnum.required:
                 mode = _TOOL_CHOICE_TO_GRAMMAR_MODE[choice]
                 force_tool_names = False
             case _ as unreachable:
@@ -172,7 +171,17 @@ def _json_grammar_spec(request: ChatCompletionRequest) -> _GrammarSpec:
     r"""Resolve JSON response settings and any compatible tool-call union."""
     tools = request.tools or None
     choice = request.tool_choice
-    if tools is not None and choice not in (ToolChoiceEnum.none, ToolChoiceEnum.auto):
+    if tools is None:
+        match choice:
+            case ToolChoiceEnum.auto | ToolChoiceEnum.none:
+                pass
+            case ToolChoiceEnum.required:
+                raise InvalidRequestException(f"No tools provided for tool choice `{choice}`")
+            case NamedToolChoice():
+                raise InvalidRequestException("No tools provided for named tool choice.")
+            case _ as unreachable:
+                assert_never(unreachable)
+    elif choice not in (ToolChoiceEnum.none, ToolChoiceEnum.auto):
         raise InvalidRequestException(
             f"`{request.response_format.type}` response type with tools is only compatible with `tool_choice: auto`"
         )
@@ -280,7 +289,9 @@ def _convert_tool_calls(
         " | ".join(f"({part})" for part in grammar_parts) if len(grammar_parts) > 1 else grammar_parts[0]
     )
 
-    return f"({grammar_tool_call})+" if parallel_tool_calls else grammar_tool_call
+    if parallel_tool_calls:
+        return f"({grammar_tool_call})+"
+    return f"({grammar_tool_call})" if len(grammar_parts) > 1 else grammar_tool_call
 
 
 class GrammarFactory:
@@ -414,15 +425,15 @@ class GrammarFactory:
 
         Args:
             template: Jinja template to render, as obtained from `select_jinja_template`.
-            mode: The tool choice. `none` disables tool calls; `required` (and the
-                deprecated `any`) forces a tool call. Named tool choices go through
-                `get_grammar_for_chat_request`.
-            tools: The list of tools available. Required when mode is any/required;
-                ignored when mode is none.
+            mode: The tool choice. `none` disables tool calls; `required` forces a
+                tool call. Named tool choices go through `get_grammar_for_chat_request`.
+            tools: The list of tools available. Required when mode is `required`;
+                ignored when mode is `none`.
             json_schema: Optional JSON schema additionally allowed by the grammar,
                 unioned with tool call and text alternatives. If `None`, no JSON
-                section is added. With tools and a mode other than `none`, the
-                `required` branch is rendered so plain text cannot replace the JSON
+                section is added; an empty schema `{}` allows any JSON value. With
+                tools and a mode other than `none`, the `required` branch is
+                rendered so plain text cannot replace the JSON
                 answer; think templates still allow text that does not start
                 like JSON before a tool call.
             parallel_tool_calls: If `True`, the grammar allows one or more tool
@@ -436,7 +447,7 @@ class GrammarFactory:
             The rendered lark grammar string.
 
         Raises:
-            ValueError: If `mode` is a `NamedToolChoice`, or mode is any/required
+            ValueError: If `mode` is a `NamedToolChoice`, or `mode` is `required`
                 with no tools provided.
         """
         if isinstance(mode, NamedToolChoice):
@@ -465,7 +476,7 @@ class GrammarFactory:
         if mode == _GrammarMode.required and not tools:
             raise ValueError(f"A forced tool call requires tools, please ensure to pass tools, got {tools=}.")
 
-        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema else None
+        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema is not None else None
         if json_schema_str is not None and tools and not json_only and mode == _GrammarMode.auto:
             # Free text before a tool call would also match the JSON answer and defeat the schema,
             # so the union with tools only allows JSON or tool calls.

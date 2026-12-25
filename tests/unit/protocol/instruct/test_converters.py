@@ -3,7 +3,11 @@ from typing import Any
 
 import pytest
 
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import (
+    InvalidMessageStructureException,
+    InvalidRequestException,
+    InvalidSystemPromptException,
+)
 from mistral_common.protocol.instruct.chunk import TextChunk
 from mistral_common.protocol.instruct.converters import convert_openai_messages
 from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, UserMessage
@@ -20,8 +24,21 @@ def test_convert_openai_messages_developer_role_maps_to_system_without_mutating_
 
 
 def test_convert_openai_messages_rejects_developer_message_without_content() -> None:
-    with pytest.raises(InvalidRequestException, match="content must be provided for system messages."):
+    with pytest.raises(InvalidSystemPromptException, match="content must be provided for system messages.") as exc:
         convert_openai_messages([{"role": "developer"}])
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+def test_convert_openai_messages_rejects_unknown_role() -> None:
+    with pytest.raises(
+        InvalidMessageStructureException,
+        match=r"^Unknown message role\. Expected one of: system, developer, user, assistant, tool\.$",
+    ) as exc:
+        convert_openai_messages([{"role": "secret_role", "content": "hi"}])
+
+    assert not isinstance(exc.value, InvalidRequestException)
+    assert "secret_role" not in str(exc.value)
 
 
 def test_from_openai_chat_completion_request_with_developer_role() -> None:

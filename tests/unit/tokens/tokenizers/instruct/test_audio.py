@@ -41,7 +41,12 @@ from mistral_common.tokens.tokenizers.audio import (
     SpecialAudioIDs,
     TranscriptionFormat,
 )
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, SpecialTokens, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import (
+    MediaEncodingPolicy,
+    SpecialTokenPolicy,
+    SpecialTokens,
+    TokenizerVersion,
+)
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV7
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer, load_audio_encoder
 from mistral_common.tokens.tokenizers.tekken import SpecialTokenInfo, Tekkenizer
@@ -195,7 +200,13 @@ def build_synthetic_v7_audio_tokenizer(profile: SyntheticV7AudioProfile) -> Mist
         instruct_tokenizer = InstructTokenizerV7(tokenizer=tekkenizer, audio_encoder=audio_encoder)
     return MistralTokenizer(
         instruct_tokenizer=instruct_tokenizer,
-        validator=get_validator(version=TokenizerVersion.v7, mode=ValidationMode.test),
+        validator=get_validator(
+            version=TokenizerVersion.v7,
+            mode=ValidationMode.test,
+            image_config=None,
+            audio_config=audio_encoder.audio_config if audio_encoder is not None else None,
+            special_tokens=tekkenizer.special_tokens,
+        ),
         request_normalizer=get_normalizer(version=TokenizerVersion.v7),
     )
 
@@ -323,7 +334,8 @@ def test_tokenize_user_assistant_message(tekkenizer: InstructTokenizerV7) -> Non
                 ),
                 AssistantMessage(content="c b d"),
             ],
-        )
+        ),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -367,7 +379,8 @@ def test_tokenize_user_message(tekkenizer: InstructTokenizerV7, audio_first: boo
             messages=[
                 UserMessage(content=chunks),
             ],
-        )
+        ),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -421,7 +434,8 @@ def test_tokenize_multi_turn(tekkenizer: InstructTokenizerV7) -> None:
                 AssistantMessage(content="g"),
                 UserMessage(content=chunks),
             ],
-        )
+        ),
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
     )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -464,20 +478,20 @@ def test_tokenize_multi_turn(tekkenizer: InstructTokenizerV7) -> None:
 
 
 def test_tokenize_audio_raise(tekkenizer: InstructTokenizerV7) -> None:
-    # the request constructs fine; the encoder rejects system+audio at encode time
+    # the request constructs fine; direct encoder asserts the system+audio invariant
     request: InstructRequest = InstructRequest(
         messages=[
             SystemMessage(content="a b c d"),
             UserMessage(content=[TextChunk(text="a"), DUMMY_AUDIO]),
         ],
     )
-    with pytest.raises(ValueError, match="System messages are not yet allowed when audio is present"):
-        tekkenizer.encode_instruct(request)
+    with pytest.raises(AssertionError, match="System messages are not yet allowed when audio is present"):
+        tekkenizer.encode_instruct(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
 @pytest.mark.parametrize(
     "url_kind",
-    ["path", "path_file", "http", "https", "base64", "base64_prefix"],
+    ["path_file", "http", "https", "base64", "base64_prefix"],
 )
 def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Path, url_kind: str) -> None:
     sampling_rate = 44100
@@ -487,7 +501,6 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
     wav_path.write_bytes(_wav_bytes(sample_audio))
 
     url_by_kind = {
-        "path": str(wav_path),
         "path_file": f"file://{wav_path}",
         "http": "http://example.com/audio.wav",
         "https": "https://example.com/audio.wav",
@@ -506,7 +519,8 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
                     UserMessage(content=[audio_url_chunk]),
                     AssistantMessage(content="c b d"),
                 ],
-            )
+            ),
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
         )
 
     BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
@@ -540,6 +554,62 @@ def test_tokenize_audio_url_chunk(tekkenizer: InstructTokenizerV7, tmp_path: Pat
     ]
 
 
+@pytest.mark.usefixtures("forbid_media_io")
+def test_tokenize_audio_placeholder_skips_io_and_emits_single_audio_token(
+    tekkenizer: InstructTokenizerV7,
+) -> None:
+    r"""Emit one `[AUDIO]` token per audio chunk with zero I/O or decoding under `PLACEHOLDER`."""
+    tokenized = tekkenizer.encode_instruct(
+        InstructRequest(
+            messages=[
+                UserMessage(
+                    content=[
+                        TextChunk(text="a"),
+                        AudioChunk(input_audio=b"not-a-valid-audio"),
+                        AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/clip.wav")),
+                        AudioURLChunk(audio_url=AudioURL(url="file:///nonexistent/clip.wav")),
+                    ]
+                ),
+                AssistantMessage(content="c"),
+            ],
+        ),
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
+
+    BOS, EOS, BEGIN_INST, END_INST, AUDIO, BEGIN_AUDIO, _ = _get_specials(tekkenizer)
+    assert BEGIN_AUDIO not in tokenized.tokens
+    assert tokenized.tokens == [
+        BOS,
+        BEGIN_INST,
+        197,  # "a"
+        AUDIO,
+        AUDIO,
+        AUDIO,
+        END_INST,
+        199,  # "c"
+        EOS,
+    ]
+    assert decode_keep(tekkenizer, tokenized) == "<s>[INST]a[AUDIO][AUDIO][AUDIO][/INST]c</s>"
+    assert tokenized.media_encoding_policy == MediaEncodingPolicy.PLACEHOLDER
+    assert tokenized.audios == []
+    assert tokenized.images == []
+
+
+@pytest.mark.parametrize(argnames="media_encoding_policy", argvalues=list(MediaEncodingPolicy))
+@pytest.mark.usefixtures("forbid_media_io")
+def test_tokenize_audio_requires_audio_encoder(media_encoding_policy: MediaEncodingPolicy) -> None:
+    r"""Reject audio chunks under both policies when no `AudioEncoder` is configured."""
+    tokenizer = load_bundled_v7_no_audio_tokenizer()
+    instruct_request: InstructRequest = InstructRequest(
+        messages=[UserMessage(content=[AudioURLChunk(audio_url=AudioURL(url="https://nonexistent.invalid/clip.wav"))])]
+    )
+    with pytest.raises(expected_exception=AssertionError, match="audio encoder"):
+        tokenizer.instruct_tokenizer.encode_instruct(
+            instruct_request,
+            media_encoding_policy=media_encoding_policy,
+        )
+
+
 def _wav_bytes(audio: Audio) -> bytes:
     import io
 
@@ -564,7 +634,7 @@ def test_encode_invalid_audio_url_chunk(tekkenizer: InstructTokenizerV7) -> None
 
     # Test with an invalid file path
     with pytest.raises(AudioDecodeException, match=r"^Audio file does not exist or could not be read\.$"):
-        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file://invalid_file_path.wav"))
+        tekkenizer.audio_encoder(AudioURLChunk(audio_url="file:///invalid_file_path.wav"))
 
 
 # --- transcription ---
@@ -646,7 +716,7 @@ TRANSCRIPTION_ERROR_CASES = (
         None,
         undecodable_transcription_request,
         UnsupportedTokenizerFeatureException,
-        r"Tokenizer v7 does not provide an audio encoder for transcription",
+        r"does not provide an audio encoder for transcription",
         id="audio-v7-transcription-no-encoder-test",
     ),
     pytest.param(
@@ -709,6 +779,8 @@ def test_direct_transcription_errors(
     request = request_factory()
 
     with pytest.raises(error_type, match=message):
+        tokenizer.encode_transcription(request)
+    with pytest.raises(AssertionError, match=message):
         tokenizer.instruct_tokenizer.encode_transcription(request)
 
 
@@ -927,6 +999,8 @@ def test_direct_streaming_transcription_errors(
     )
 
     with pytest.raises(error_type, match=message):
+        tokenizer.encode_transcription(request)
+    with pytest.raises(AssertionError, match=message):
         tokenizer.instruct_tokenizer.encode_transcription(request)
 
 
@@ -982,6 +1056,8 @@ def test_online_base64_audio_is_rejected_by_the_tokenizer() -> None:
     )
 
     with pytest.raises(InvalidRequestException, match="Online streaming transcription requests must not contain audio"):
+        tokenizer.encode_transcription(request)
+    with pytest.raises(AssertionError, match="Online streaming transcription requests must not contain audio"):
         tokenizer.instruct_tokenizer.encode_transcription(request)
 
 
@@ -1146,7 +1222,7 @@ def test_encode_speech_request_no_audio_encoder_fails() -> None:
 
     request = SpeechRequest(input="Hello world", voice="female")
     with pytest.raises(
-        UnsupportedTokenizerFeatureException,
+        AssertionError,
         match=r"Tokenizer v7 does not provide an audio encoder for speech",
     ):
         tokenizer_no_encoder.encode_speech_request(request)
@@ -1177,6 +1253,45 @@ def test_encode_speech_request_audio_resampled(tts_tokenizer: InstructTokenizerV
     expected = _make_fake_audio(duration, source_sr)
     expected.resample(target_sr)
     assert np.allclose(tokenized.audios[0].audio_array, expected.audio_array, atol=1e-3)
+
+
+# At 24 kHz / 12.5 Hz one audio token covers 1920 samples; the +1 is the end-of-audio token.
+@pytest.mark.parametrize(
+    ("num_samples", "expected_num_audio_tokens"),
+    [
+        pytest.param(1, 2, id="one-sample"),
+        pytest.param(1_919, 2, id="stride-minus-one"),
+        pytest.param(1_920, 2, id="one-frame"),
+        pytest.param(1_921, 3, id="stride-plus-one"),
+        pytest.param(7 * 1_920, 8, id="7-frames"),
+        pytest.param(14 * 1_920, 15, id="14-frames"),
+        pytest.param(28 * 1_920, 29, id="28-frames"),
+        pytest.param(55 * 1_920, 56, id="55-frames"),
+        pytest.param(55 * 1_920 + 1, 57, id="55-frames-plus-one"),
+    ],
+)
+def test_encode_audio_for_speech_request_num_audio_tokens(
+    tts_tokenizer: InstructTokenizerV7, num_samples: int, expected_num_audio_tokens: int
+) -> None:
+    audio_encoder = tts_tokenizer.audio_encoder
+    assert isinstance(audio_encoder, AudioEncoder)
+    audio = Audio(audio_array=np.zeros(num_samples, dtype=np.float32), sampling_rate=24_000, format="wav")
+
+    encoding = audio_encoder.encode_audio_for_speech_request(audio=audio, voice=None)
+
+    expected = [audio_encoder.begin_audio_token] + [audio_encoder.audio_token] * expected_num_audio_tokens
+    assert encoding.tokens == expected
+
+
+def test_mistral_tokenizer_speech_request_exact_frame_multiple() -> None:
+    tokenizer = build_synthetic_v7_audio_tokenizer(profile=SYNTHETIC_V7_SPEECH)
+    audio = Audio(audio_array=np.zeros(7 * 1_920, dtype=np.float32), sampling_rate=24_000, format="wav")
+    request = SpeechRequest(input="hello", ref_audio=audio.to_base64("wav"))
+
+    tokenized = tokenizer.encode_speech_request(request)
+
+    AUDIO = tokenizer.instruct_tokenizer.tokenizer.get_special_token(SpecialTokens.audio.value)
+    assert tokenized.tokens.count(AUDIO) == 7 + 1
 
 
 PUBLIC_SPEECH_ERROR_CASES = (
@@ -1233,41 +1348,47 @@ PUBLIC_SPEECH_ERROR_CASES = (
 
 
 @pytest.mark.parametrize(
-    ("profile", "request_factory", "message"),
+    ("profile", "request_factory", "direct_error_type", "message"),
     [
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_MARKER,
             reference_speech_request,
+            AssertionError,
             r"the text_to_audio marker required for speech",
             id="v7-speech-profile-without-required-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_AUDIO_TO_TEXT,
             reference_speech_request,
+            AssertionError,
             r"the audio_to_text marker required for speech",
             id="v7-speech-profile-without-audio-to-text-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_AUDIO,
             reference_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"the audio marker required for speech",
             id="v7-speech-profile-without-audio-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_BEGIN_AUDIO,
             reference_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"the begin_audio marker required for speech",
             id="v7-speech-profile-without-begin-audio-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_VOICE_MAP,
             preset_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"(?i)preset voices.*not configured",
             id="v7-speech-profile-without-voice-map",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_VOICE_MAP,
             unknown_voice_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"(?i)preset voices.*not configured",
             id="v7-speech-absent-voice-map-precedes-unknown-voice",
         ),
@@ -1276,12 +1397,15 @@ PUBLIC_SPEECH_ERROR_CASES = (
 def test_direct_unsupported_speech_capability(
     profile: SyntheticV7AudioProfile | None,
     request_factory: Callable[[], SpeechRequest],
+    direct_error_type: type[Exception],
     message: str,
 ) -> None:
     tokenizer = load_v7_audio_error_tokenizer(profile=profile)
 
     request = request_factory()
     with pytest.raises(UnsupportedTokenizerFeatureException, match=message):
+        tokenizer.encode_speech_request(request)
+    with pytest.raises(direct_error_type, match=message):
         tokenizer.instruct_tokenizer.encode_speech_request(request)
 
 

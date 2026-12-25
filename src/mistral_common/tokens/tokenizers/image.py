@@ -14,6 +14,7 @@ from PIL import Image, UnidentifiedImageError
 from mistral_common.image import (
     SerializableImage,
     download_image,
+    maybe_apply_exif_orientation,
 )
 from mistral_common.imports import assert_opencv_installed, is_opencv_installed
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
@@ -81,19 +82,20 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         ImageDecodeException: If downloading or decoding the image from an HTTP(S) URL fails.
     """
     if isinstance(chunk, ImageChunk):
-        return chunk.image
+        return maybe_apply_exif_orientation(image=chunk.image)
     url = chunk.get_url()
-    if url.startswith("data:"):
+    if url[:5].lower() == "data:":
         data = maybe_strip_base64_data_url_prefix(url)
         try:
             image_data = base64.b64decode(data)
         except ValueError as e:
             raise ValueError("Invalid image data URL: payload is not valid base64.") from e
         try:
-            return Image.open(BytesIO(image_data))
+            image = Image.open(BytesIO(image_data))
+            return maybe_apply_exif_orientation(image=image)
         except Exception as e:
             raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
-    if url.startswith("file://"):
+    if url[:7].lower() == "file://":
         parsed = urlparse(url)
         if parsed.netloc not in ("", "localhost"):
             raise ValueError("Unsupported file URI host: only local files are supported.")
@@ -107,8 +109,8 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
             if isinstance(e.errno, int) and e.errno in errno.errorcode:
                 raise ValueError(f"Invalid image file URI: cannot load file: {os.strerror(e.errno)}.") from None
             raise ValueError("Invalid image file URI: cannot load file.") from None
-        return image
-    if url.startswith("http"):
+        return maybe_apply_exif_orientation(image=image)
+    if url[:8].lower().startswith(("https://", "http://")):
         return download_image(url=url, timeout=None)
 
     raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
@@ -170,13 +172,18 @@ class ImageConfig:
 def _convert_to_rgb(image: Image.Image) -> Image.Image:
     r"""Convert a PIL image to RGB.
 
-    Transparent areas become white: RGBA images are composited over a white
-    background before the final RGB conversion.
+    Transparent areas become white: RGBA images, and RGB images with a color-key
+    transparency (a PNG `tRNS` chunk), are composited over a white background
+    before the final RGB conversion.
 
     Returns:
         The image in RGB mode, or the input unchanged if already RGB.
     """
-    if image.mode == "RGB":
+    key = image.info.get("transparency")
+    # Pillow reports a PNG `tRNS` color key for RGB images as an int triple. Ignore other values: a text chunk
+    # named `transparency` is a str, and the key of a 16-bit PNG is not in the 8-bit range of the converted pixels.
+    has_color_key = isinstance(key, tuple) and len(key) == 3 and all(isinstance(c, int) and 0 <= c <= 255 for c in key)
+    if image.mode == "RGB" and not has_color_key:
         return image
     if image.mode != "RGBA":
         image = image.convert("RGBA")
@@ -223,8 +230,9 @@ def normalize(
 def transform_image(image: Image.Image, new_size: tuple[int, int]) -> np.ndarray:
     r"""Resize and normalize an image for the model.
 
-    Converts to RGB (transparent backgrounds become white), resizes with cubic
-    interpolation, then normalizes with the dataset statistics.
+    Converts to RGB (transparent backgrounds become white), resizes with area
+    interpolation (`cv2.INTER_AREA`), then normalizes with the dataset
+    statistics.
 
     Args:
         image: PIL image to transform.
@@ -238,7 +246,7 @@ def transform_image(image: Image.Image, new_size: tuple[int, int]) -> np.ndarray
     """
     assert_opencv_installed()
 
-    np_image = cv2.resize(np.array(_convert_to_rgb(image), dtype=np.float32), new_size, interpolation=cv2.INTER_CUBIC)
+    np_image = cv2.resize(np.array(_convert_to_rgb(image), dtype=np.float32), new_size, interpolation=cv2.INTER_AREA)
     return normalize(np_image, DATASET_MEAN, DATASET_STD)
 
 
@@ -262,18 +270,6 @@ class ImageEncoder:
         """
         self.image_config = image_config
         self.special_ids = special_ids
-
-    @property
-    def mm_config(self) -> ImageConfig:
-        r"""Deprecated alias for `image_config`.
-
-        Returns:
-            The image config.
-        """
-        # this property is deprecated, use image_config instead
-        # TODO(Patrick) - throw deprecation warning once
-        # changes implemented into vLLM and transformers
-        return self.image_config
 
     def _image_to_num_tokens(self, img: Image.Image) -> tuple[int, int]:
         w: int | float
@@ -304,11 +300,15 @@ class ImageEncoder:
         Returns:
             An ImageEncoding with the marker tokens and the processed image
             of shape (C, H, W).
+
+        Raises:
+            ValueError: If the image has a zero width or height.
         """
         image = image_from_chunk(content)
+        width, height = image.size
+        if width == 0 or height == 0:
+            raise ValueError(f"Unsupported image dimensions (width: {width}, height: {height}): both must be positive.")
         w, h = self._image_to_num_tokens(image)
-        assert w > 0
-        assert h > 0
         image_tokens = ([self.special_ids.img] * w + [self.special_ids.img_break]) * h
         image_tokens[-1] = self.special_ids.img_end
         new_image_size = (

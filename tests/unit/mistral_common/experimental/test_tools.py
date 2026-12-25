@@ -67,7 +67,11 @@ def _mistral_tokenizer_v11() -> MistralTokenizer:
                 version=TokenizerVersion.v11,
             ),
         ),
-        validator=MistralRequestValidatorV5(),
+        validator=MistralRequestValidatorV5(
+            image_config=None,
+            audio_config=None,
+            special_tokens=frozenset(),
+        ),
         request_normalizer=InstructRequestNormalizerV7(
             UserMessage, AssistantMessage, ToolMessage, SystemMessage, InstructRequest, None
         ),
@@ -113,7 +117,11 @@ def _mistral_tokenizer_v13() -> MistralTokenizer:
                 version=TokenizerVersion.v13,
             )
         ),
-        validator=MistralRequestValidatorV13(),
+        validator=MistralRequestValidatorV13(
+            image_config=None,
+            audio_config=None,
+            special_tokens=frozenset(),
+        ),
         request_normalizer=InstructRequestNormalizerV13(
             UserMessage, AssistantMessage, ToolMessage, SystemMessage, InstructRequest, None
         ),
@@ -142,6 +150,9 @@ _TWO_TOOL_CALLS = [
     ToolCall(id="call_1", function=FunctionCall(name="ab", arguments="{}")),
     ToolCall(id="call_2", function=FunctionCall(name="cd", arguments='{"a": "b", "c": "d"}')),
 ]
+_NON_ASCII_TOOL_CALL = [
+    ToolCall(id="call_1", function=FunctionCall(name="ab", arguments='{"city": "São Paulo", "note": "東京 😀"}'))
+]
 
 _VERSIONED_TOKENIZERS = [
     pytest.param(MistralTokenizer.v2(), id="v2"),
@@ -165,7 +176,12 @@ def _encode_tool_calls(tokenizer: MistralTokenizer, tool_calls: list[ToolCall]) 
 
 @pytest.mark.parametrize("tokenizer", _VERSIONED_TOKENIZERS)
 @pytest.mark.parametrize(
-    "tool_calls", [pytest.param(_ONE_TOOL_CALL, id="one-call"), pytest.param(_TWO_TOOL_CALLS, id="two-calls")]
+    "tool_calls",
+    [
+        pytest.param(_ONE_TOOL_CALL, id="one-call"),
+        pytest.param(_TWO_TOOL_CALLS, id="two-calls"),
+        pytest.param(_NON_ASCII_TOOL_CALL, id="non-ascii"),
+    ],
 )
 def test_decode_tool_calls_round_trip(tokenizer: MistralTokenizer, tool_calls: list[ToolCall]) -> None:
     splitted_tool_calls = _encode_tool_calls(tokenizer, tool_calls)
@@ -228,6 +244,24 @@ _DEEP_NESTING_JSON = "[" * 100_000 + "]" * 100_000
         ),
         pytest.param("[1]", InvalidToolCallError, "Expected a dict with a name.", id="list-of-int"),
         pytest.param('[{"arguments": {}}]', InvalidToolCallError, "Expected a dict with a name.", id="missing-name"),
+        pytest.param(
+            '[{"name": 123, "arguments": {}}]', InvalidToolCallError, "Expected a dict with a name.", id="non-str-name"
+        ),
+        pytest.param(
+            '[{"name": null, "arguments": {}}]', InvalidToolCallError, "Expected a dict with a name.", id="null-name"
+        ),
+        pytest.param(
+            '[{"id": 123, "name": "f", "arguments": {}}]',
+            InvalidToolCallError,
+            "Expected a string id.",
+            id="non-str-id",
+        ),
+        pytest.param(
+            '[{"id": null, "name": "f", "arguments": {}}]',
+            InvalidToolCallError,
+            "Expected a string id.",
+            id="null-id",
+        ),
         pytest.param('[{"name": "f"}]', InvalidArgsToolCallError, "Expected a dict.", id="missing-args"),
         pytest.param(
             '[{"name": "f", "arguments": 1}]', InvalidArgsToolCallError, "Expected a dict.", id="non-dict-args"
@@ -265,6 +299,67 @@ def test_decode_tool_calls_up_to_v7_malformed(
     ]
 
     with pytest.raises(expected_error, match=re.escape(expected_message)):
+        _decode_tool_calls(tool_call_tokens=[tool_call_tokens], tokenizer=raw_tokenizer)
+
+
+@pytest.mark.parametrize(
+    ("tokenizer", "with_call_id"),
+    (
+        pytest.param(_mistral_tokenizer_v11(), True, id="v11-with-call-id"),
+        pytest.param(_mistral_tokenizer_v11(), False, id="v11-without-call-id"),
+        pytest.param(_mistral_tokenizer_v13(), False, id="v13"),
+    ),
+)
+@pytest.mark.parametrize(
+    ("args_json", "expected_message"),
+    (
+        pytest.param("5", "Expected a dict.", id="int"),
+        pytest.param("null", "Expected a dict.", id="null"),
+        pytest.param('"hello"', "Expected a dict.", id="str"),
+        pytest.param("[1]", "Expected a dict.", id="list"),
+        pytest.param("true", "Expected a dict.", id="bool"),
+        pytest.param(
+            '{"a": ' + "1" * 5000 + "}",
+            "Invalid tokenized tool call arguments.",
+            id="oversized-int",
+        ),
+        pytest.param(
+            _DEEP_NESTING_JSON,
+            "Invalid tokenized tool call arguments.",
+            marks=pytest.mark.skipif(
+                not is_unloadable_json(_DEEP_NESTING_JSON),
+                reason="json.loads accepts deeply nested JSON on this interpreter (Python 3.14+ with a large stack)",
+            ),
+            id="deep-nesting",
+        ),
+    ),
+)
+def test_decode_tool_calls_v11_plus_malformed_arguments(
+    tokenizer: MistralTokenizer,
+    with_call_id: bool,
+    args_json: str,
+    expected_message: str,
+) -> None:
+    raw_tokenizer = tokenizer.instruct_tokenizer.tokenizer
+    tool_call_tokens = [
+        raw_tokenizer.get_special_token("[TOOL_CALLS]"),
+        *raw_tokenizer.encode("ab", bos=False, eos=False),
+    ]
+    if with_call_id:
+        tool_call_tokens.extend(
+            [
+                raw_tokenizer.get_special_token("[CALL_ID]"),
+                *raw_tokenizer.encode("call_1", bos=False, eos=False),
+            ]
+        )
+    tool_call_tokens.extend(
+        [
+            raw_tokenizer.get_special_token("[ARGS]"),
+            *raw_tokenizer.encode(args_json, bos=False, eos=False),
+        ]
+    )
+
+    with pytest.raises(InvalidArgsToolCallError, match=re.escape(expected_message)):
         _decode_tool_calls(tool_call_tokens=[tool_call_tokens], tokenizer=raw_tokenizer)
 
 

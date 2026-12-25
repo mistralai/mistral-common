@@ -652,13 +652,10 @@ def test_is_byte_classifies_byte_range_boundaries(tekkenizer: Tekkenizer, token_
     assert tekkenizer.is_byte(token_id=token_id) == expected
 
 
-def test_special_token_lookup_and_deprecated_alias(tekkenizer: Tekkenizer) -> None:
+def test_special_token_lookup(tekkenizer: Tekkenizer) -> None:
     assert tekkenizer.get_special_token(s=SpecialTokens.bos.value) == 1
     with pytest.raises(ValueError, match="Unknown control token <unknown>"):
         tekkenizer.get_special_token(s="<unknown>")
-
-    with pytest.warns(FutureWarning, match="get_control_token.*deprecated"):
-        assert tekkenizer.get_control_token(s=SpecialTokens.eos.value) == 2
 
 
 @pytest.mark.parametrize(
@@ -880,6 +877,52 @@ def test_encode_reraises_non_panic_base_exceptions(
     with pytest.raises(type(exc)) as exc_info:
         tekkenizer.encode(s="hello", bos=False, eos=False)
     assert exc_info.value is exc
+
+
+def test_special_tokens_returns_known_enum_members(tekkenizer: Tekkenizer) -> None:
+    r"""Expose known `SpecialTokens` members present in the Tekken file as a `frozenset`."""
+    expected_base = frozenset(
+        {
+            SpecialTokens.unk,
+            SpecialTokens.bos,
+            SpecialTokens.eos,
+            SpecialTokens.begin_inst,
+            SpecialTokens.end_inst,
+            SpecialTokens.begin_tools,
+            SpecialTokens.end_tools,
+            SpecialTokens.begin_tool_results,
+            SpecialTokens.end_tool_results,
+            SpecialTokens.tool_calls,
+            SpecialTokens.img,
+            SpecialTokens.pad,
+            SpecialTokens.img_break,
+            SpecialTokens.img_end,
+            SpecialTokens.prefix,
+            SpecialTokens.middle,
+            SpecialTokens.suffix,
+            SpecialTokens.begin_system,
+            SpecialTokens.end_system,
+            SpecialTokens.begin_tool_content,
+        }
+    )
+    assert tekkenizer.special_tokens == expected_base
+
+    # Custom/non-enum special tokens and filler tokens are excluded; added known tokens are included.
+    base = deprecated_special_tokens()
+    custom_tok = Tekkenizer(
+        vocab=quick_vocab([]),
+        special_tokens=[
+            *base,
+            SpecialTokenInfo(rank=len(base), token_str=SpecialTokens.begin_think, is_control=True),
+            SpecialTokenInfo(rank=len(base) + 1, token_str=SpecialTokens.end_think, is_control=True),
+            SpecialTokenInfo(rank=len(base) + 2, token_str="[CUSTOM_TOKEN]", is_control=True),
+        ],
+        pattern=r".+",
+        vocab_size=256 + 100,
+        num_special_tokens=100,
+        version=TokenizerVersion.v13,
+    )
+    assert custom_tok.special_tokens == expected_base | {SpecialTokens.begin_think, SpecialTokens.end_think}
 
 
 @pytest.mark.parametrize("policy", list(SpecialTokenPolicy), ids=[p.value for p in SpecialTokenPolicy])

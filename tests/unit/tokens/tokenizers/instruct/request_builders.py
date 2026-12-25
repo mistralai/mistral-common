@@ -320,17 +320,6 @@ def build_system_and_user_words_request(*, settings: ModelSettings | None) -> In
     )
 
 
-def build_truncation_last_user_at_limit_request(
-    *, settings: ModelSettings | None, truncate_at_max_tokens: int = 9
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a one-message request whose tokens, BOS excluded, equal the limit."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[UserMessage(content="a" * 7)],
-        truncate_at_max_tokens=truncate_at_max_tokens,
-        settings=settings or ModelSettings.none(),
-    )
-
-
 # --- Data builders shared by multiple request builders ---
 
 
@@ -666,140 +655,6 @@ def build_system_list_content_request(*, settings: ModelSettings | None) -> Inst
     )
 
 
-# --- Truncation variants (success) ---
-
-
-def build_truncation_keep_sys_and_last_message_request(
-    *, settings: ModelSettings | None
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 15-token request where, next to the system prompts, only the last user message fits."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[
-            SystemMessage(content="a"),
-            UserMessage(content="c"),
-            UserMessage(content="c"),
-            SystemMessage(content="a"),
-            UserMessage(content="bbbbbbb"),
-        ],
-        truncate_at_max_tokens=15,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_drop_first_assistant_request(
-    *, settings: ModelSettings | None
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 15-token request where dropping the first assistant message makes everything else fit."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[
-            AssistantMessage(content="c"),
-            UserMessage(content="b"),
-            UserMessage(content="a"),
-            UserMessage(content="aaaaaaa"),
-        ],
-        truncate_at_max_tokens=15,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_start_with_assistant_request(
-    *, settings: ModelSettings | None
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 15-token request whose truncated result may start with an assistant message because the input did."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[
-            AssistantMessage(content="c"),
-            AssistantMessage(content="b"),
-            UserMessage(content="a"),
-            UserMessage(content="aaaaaaa"),
-        ],
-        truncate_at_max_tokens=15,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_drop_by_chunk_1_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 15-token request where the first assistant message, then the user and tool pair, are dropped."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[
-            AssistantMessage(content="c"),
-            UserMessage(content="c"),
-            ToolMessage(content="c", tool_call_id="1234"),
-            UserMessage(content="a"),
-            AssistantMessage(content="bbbbbbb"),
-        ],
-        truncate_at_max_tokens=15,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_drop_by_chunk_2_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 15-token request where only the last message is kept because the first chunk of three is too big."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[
-            UserMessage(content="c"),
-            AssistantMessage(content="c"),
-            AssistantMessage(content="c"),
-            UserMessage(content="aaaaaaa"),
-        ],
-        truncate_at_max_tokens=15,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_full_convo_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 15-token request over a conversation with several system messages, truncated at its start."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[
-            SystemMessage(content="a"),
-            UserMessage(content="c"),
-            AssistantMessage(content="c"),
-            UserMessage(content="a"),
-            AssistantMessage(content="a"),
-            SystemMessage(content="b"),
-            UserMessage(content="a"),
-        ],
-        truncate_at_max_tokens=15,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-# --- Truncation variants (rejected) ---
-
-
-def build_truncation_system_prompt_too_long_request(
-    *, settings: ModelSettings | None
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 9-token request whose only message is a system prompt that does not fit."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[SystemMessage(content="a" * 10)],
-        truncate_at_max_tokens=9,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_last_user_too_long_request(
-    *, settings: ModelSettings | None
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a 9-token request whose only message is a last user message that does not fit."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[UserMessage(content="a" * 10)],
-        truncate_at_max_tokens=9,
-        settings=settings or ModelSettings.none(),
-    )
-
-
-def build_truncation_last_user_one_over_request(
-    *, settings: ModelSettings | None
-) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a one-message request whose tokens, BOS excluded, exceed the limit by one."""
-    return InstructRequest[ChatMessage, Tool](
-        messages=[UserMessage(content="a" * 8)],
-        truncate_at_max_tokens=9,
-        settings=settings or ModelSettings.none(),
-    )
-
-
 # --- Assistant think ---
 
 
@@ -926,6 +781,14 @@ def build_system_then_audio_user_request(
     )
 
 
+def build_system_then_audio_url_user_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a request with a text-only system message followed by a user message with an audio URL."""
+    return InstructRequest[ChatMessage, Tool](
+        messages=[SystemMessage(content="hello"), UserMessage(content=[build_silent_audio_url_chunk()])],
+        settings=settings or ModelSettings.none(),
+    )
+
+
 # --- System message content variants ---
 
 
@@ -980,24 +843,24 @@ def build_system_think_between_text_request(*, settings: ModelSettings | None) -
     )
 
 
-def build_system_two_closed_thinks_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a system message with two closed think chunks between text."""
+def build_system_two_thinks_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a system message with two think chunks between text."""
     return build_system_request(
         content=[
             TextChunk(text="S1"),
             TextChunk(text="S3"),
-            ThinkChunk(thinking="TS", closed=True),
-            ThinkChunk(thinking="TS", closed=True),
+            ThinkChunk(thinking="TS"),
+            ThinkChunk(thinking="TS"),
             TextChunk(text="S2"),
         ],
         settings=settings,
     )
 
 
-def build_system_open_think_last_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a system message ending with an open think chunk."""
+def build_system_think_last_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a system message ending with a think chunk."""
     return build_system_request(
-        content=[TextChunk(text="S1"), TextChunk(text="S3"), ThinkChunk(thinking="TS", closed=False)],
+        content=[TextChunk(text="S1"), TextChunk(text="S3"), ThinkChunk(thinking="TS")],
         settings=settings,
     )
 
@@ -1035,34 +898,26 @@ def build_trailing_spaces_assistant_chunk_request(
     )
 
 
-def build_closed_think_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a closed assistant think chunk request."""
+def build_think_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build an assistant think chunk request."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(content=[ThinkChunk(thinking="T1")]), settings=settings
     )
 
 
-def build_open_think_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build an open assistant think chunk request."""
-    return build_user_then_assistant_request(
-        assistant=AssistantMessage(content=[ThinkChunk(thinking="T1", closed=False)]),
-        settings=settings,
-    )
-
-
-def build_closed_think_then_text_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build a closed think chunk followed by assistant text."""
+def build_think_then_text_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build a think chunk followed by assistant text."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(content=[ThinkChunk(thinking="T1"), TextChunk(text="A1")]),
         settings=settings,
     )
 
 
-def build_open_think_text_and_call_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
-    r"""Build assistant content with an open think chunk, text and a tool call."""
+def build_think_text_and_call_request(*, settings: ModelSettings | None) -> InstructRequest[ChatMessage, Tool]:
+    r"""Build assistant content with a think chunk, text and a tool call."""
     return build_user_then_assistant_request(
         assistant=AssistantMessage(
-            content=[ThinkChunk(thinking="R1", closed=False), TextChunk(text="A1")],
+            content=[ThinkChunk(thinking="R1"), TextChunk(text="A1")],
             tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="F1", arguments="{'a': 1}"))],
         ),
         settings=settings,

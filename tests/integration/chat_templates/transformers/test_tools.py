@@ -1,5 +1,6 @@
 import copy
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jinja2.exceptions import TemplateError
@@ -40,6 +41,7 @@ _V2_V3_PARITY_TOOL_CONTENTS = [
     "-inf",
     "hello",
 ]
+_PARITY_TOOL_CALL_ARGUMENTS: tuple[str | dict[str, object] | None, ...] = (None, "", "{}", {})
 
 
 class TestToolCallValidation:
@@ -141,6 +143,50 @@ class TestToolCallValidation:
         with pytest.raises(TemplateError, match="Assistant message cannot have both content and tool calls."):
             encode_transformers_from_openai(chat_template, invalid_message_conv)
 
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize(
+        "messages",
+        [
+            pytest.param(
+                [
+                    {"role": "user", "content": "Add"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"id": "call0001a", "function": {"name": "add", "arguments": "{}"}},
+                            {"id": "call0002a", "function": {"name": "add", "arguments": "{}"}},
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "call0001a", "content": "4"},
+                    {"role": "assistant", "content": "Done"},
+                ],
+                id="partial_results",
+            ),
+            pytest.param(
+                [
+                    {"role": "user", "content": "Add"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{"id": "call0001a", "function": {"name": "add", "arguments": "{}"}}],
+                    },
+                    {"role": "user", "content": "Skip"},
+                    {"role": "assistant", "content": "Ok"},
+                ],
+                id="zero_results",
+            ),
+        ],
+    )
+    def test_v13_plus_missing_tool_results_rejected(
+        self,
+        version: TokenizerVersion,
+        messages: list[dict[str, object]],
+    ) -> None:
+        chat_template = build_chat_template(config=build_template_config(TestConfig(version=version)))
+        with pytest.raises(TemplateError, match="Not the same number of function calls and responses"):
+            encode_transformers_from_openai(chat_template, {"messages": messages})
+
 
 class TestToolDefinitionParity:
     @pytest.mark.parametrize("config", _TOOLS_CONFIGS, ids=[format_config_id(c) for c in _TOOLS_CONFIGS])
@@ -194,3 +240,44 @@ class TestV2V3ToolResultParity:
             assert rendered == encode_mistral_common(mistral_tokenizer, request, config.spm), (
                 f"Mismatch for {format_config_id(config)} with tool content={content!r}"
             )
+
+
+class TestToolCallArgumentsParity:
+    @pytest.mark.parametrize("config", _TOOLS_CONFIGS, ids=[format_config_id(c) for c in _TOOLS_CONFIGS])
+    def test_null_and_empty_tool_call_arguments_render_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:
+        if config.spm:
+            tokenizer_path = build_spm_path(config=config, output_dir=tmp_path)
+        else:
+            tokenizer_path = build_tekken_json(config=config, output_dir=tmp_path)
+        mistral_tokenizer = MistralTokenizer.from_file(tokenizer_filename=str(tokenizer_path), mode=ValidationMode.test)
+        chat_template = build_chat_template(config=build_template_config(config=config))
+
+        for arguments in _PARITY_TOOL_CALL_ARGUMENTS:
+            openai_conv: dict[str, Any] = {
+                "messages": [
+                    {"role": "user", "content": "Check status"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "abc123def",
+                                "type": "function",
+                                "function": {"name": "check", "arguments": arguments},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "abc123def", "name": "check", "content": "ok"},
+                ],
+                "tools": [{"type": "function", "function": {"name": "check", "parameters": {"type": "object"}}}],
+            }
+            request = ChatCompletionRequest.from_openai(**copy.deepcopy(openai_conv))
+            rendered = encode_transformers_from_openai(
+                chat_template=chat_template,
+                openai_request=copy.deepcopy(openai_conv),
+            )
+            assert rendered == encode_mistral_common(
+                mistral_tokenizer=mistral_tokenizer,
+                chat_request=request,
+                spm=config.spm,
+            ), f"Mismatch for {format_config_id(config)} with tool call arguments={arguments!r}"

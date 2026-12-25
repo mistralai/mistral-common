@@ -31,7 +31,7 @@ from mistral_common.protocol.instruct.messages import AssistantMessage, Reasonin
 from mistral_common.protocol.instruct.request import ChatCompletionRequest, ReasoningEffort
 from mistral_common.protocol.instruct.validator import ValidationMode
 from mistral_common.tokens.tokenizers.audio import Audio
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerBase
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.model_settings_builder import (
@@ -259,14 +259,11 @@ def encode_mistral_common(mistral_tokenizer: MistralTokenizer, chat_request: Cha
     with the Jinja template rendering. Token ID comparison is handled
     separately via `encode_hf_tokens`.
     """
-    encoded = mistral_tokenizer.encode_chat_completion(chat_request)
+    encoded = mistral_tokenizer.encode_chat_completion(
+        request=chat_request,
+        media_encoding_policy=MediaEncodingPolicy.PLACEHOLDER,
+    )
     mistral_encoded = decode_keep(mistral_tokenizer, encoded)
-    # Collapse each image token sequence ([IMG]...[IMG_BREAK]...[IMG_END]) into a single [IMG].
-    # Each sequence has exactly one [IMG_END], so replacing inner tokens and converting [IMG_END]
-    # preserves one [IMG] per image (important for multi-image inputs).
-    mistral_encoded = mistral_encoded.replace("[IMG]", "").replace("[IMG_BREAK]", "").replace("[IMG_END]", "[IMG]")
-    # Remove audio tokens except one per audio
-    mistral_encoded = mistral_encoded.replace("[AUDIO]", "").replace("[BEGIN_AUDIO]", "[AUDIO]")
     if spm:
         mistral_encoded = mistral_encoded.replace(SPM_WHITESPACE, " ").replace("<0x0A>", "\n")
     return mistral_encoded
@@ -302,9 +299,11 @@ def _create_dummy_image() -> Image.Image:
     return Image.new("RGB", (2, 2), color="red")
 
 
-def _sin_wave(sampling_rate: int, duration: float) -> np.ndarray:
+def _sin_wave(sampling_rate: int, duration: float, frequency: float = 440.0) -> np.ndarray:
     r"""Generate a sine wave numpy array."""
-    return np.sin(np.ones([int(duration * sampling_rate)]))
+    num_samples = int(duration * sampling_rate)
+    t = np.arange(num_samples, dtype=np.float64) / sampling_rate
+    return np.sin(2.0 * np.pi * frequency * t).astype(np.float32)
 
 
 def _sample_audio() -> Audio:

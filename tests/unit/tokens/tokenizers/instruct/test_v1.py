@@ -9,7 +9,7 @@ from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.instruct.messages import ChatMessage
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Tool
-from mistral_common.tokens.tokenizers.base import InstructTokenizer, Tokenized
+from mistral_common.tokens.tokenizers.base import InstructTokenizer, MediaEncodingPolicy, Tokenized
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_assistant_tool_calls_request,
@@ -46,11 +46,19 @@ _PREFIXED_FINAL_MESSAGE_TOKENS = [
 _TOOLS_SINGLETURN_TOKENS = [1, 733, 16289, 28793, 264, 733, 28748, 16289, 28793]
 # fmt: on
 
-_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS)
-_SYSTEM_SINGLETURN_EXPECTED = Tokenized(tokens=_SYSTEM_SINGLETURN_TOKENS)
-_SYSTEM_MULTITURN_EXPECTED = Tokenized(tokens=_SYSTEM_MULTITURN_TOKENS)
-_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(tokens=_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[281])
-_TOOLS_SINGLETURN_EXPECTED = Tokenized(tokens=_TOOLS_SINGLETURN_TOKENS)
+_NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
+_SYSTEM_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_SYSTEM_MULTITURN_EXPECTED = Tokenized(
+    tokens=_SYSTEM_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(
+    tokens=_PREFIXED_FINAL_MESSAGE_TOKENS, prefix_ids=[281], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_TOOLS_SINGLETURN_EXPECTED = Tokenized(
+    tokens=_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
 
 _NORMAL_TEXT = "<s>▁[INST]▁a▁[/INST]▁b</s>▁[INST]▁c▁[/INST]▁d</s>"
 _SYSTEM_SINGLETURN_TEXT = "<s>▁[INST]▁SYSTEM<0x0A><0x0A>a▁[/INST]"
@@ -117,7 +125,9 @@ def test_encode_instruct(
     expected_text: str,
 ) -> None:
     r"""Preserve the complete v1 instruct encoding for each request shape."""
-    tokenized = tokenizer.encode_instruct(request=request_builder())
+    tokenized = tokenizer.encode_instruct(
+        request=request_builder(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
     assert_tokenized_equal(actual=tokenized, expected=expected)
     assert decode_keep(tokenizer=tokenizer, tokenized=tokenized) == expected_text
 
@@ -137,9 +147,7 @@ def test_encode_instruct(
             _TOOLS_NOT_IMPLEMENTED_MESSAGE,
             id="assistant-tool-calls",
         ),
-        pytest.param(
-            partial(build_empty_assistant_request, settings=None), TokenizerException, None, id="empty-assistant"
-        ),
+        pytest.param(partial(build_empty_assistant_request, settings=None), AssertionError, None, id="empty-assistant"),
         pytest.param(
             partial(build_system_message_request, settings=None),
             NotImplementedError,
@@ -176,4 +184,4 @@ def test_encode_instruct_rejected(
     request = request_builder()
 
     with pytest.raises(expected_exception=expected_exception, match=expected_message):
-        tokenizer.encode_instruct(request=request)
+        tokenizer.encode_instruct(request=request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)

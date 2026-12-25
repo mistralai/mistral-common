@@ -20,6 +20,7 @@ from mistral_common.protocol.instruct.validator import ValidationMode
 from mistral_common.tokens.tokenizers.base import (
     PLAIN_BEGIN_THINK,
     PLAIN_END_THINK,
+    MediaEncodingPolicy,
     SpecialTokenPolicy,
     SpecialTokens,
     TokenizerVersion,
@@ -334,7 +335,10 @@ def _encode_assistant_generation(
     tokenizer = MistralTokenizer.from_file(tokenizer_filename=str(path), mode=ValidationMode.test)
     messages: list[ChatMessage] = [UserMessage(content="hi"), assistant]
     request = ChatCompletionRequest(messages=messages)
-    tokens = tokenizer.encode_chat_completion(request=request).tokens
+    tokens = tokenizer.encode_chat_completion(
+        request=request,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    ).tokens
     inst_id = tokenizer.instruct_tokenizer.tokenizer.get_special_token(SpecialTokens.end_inst.value)
     last_inst = len(tokens) - 1 - tokens[::-1].index(inst_id)
     generation = tokens[last_inst + 1 :]

@@ -339,7 +339,12 @@ def _load_synthetic_v13_audio(mode: ValidationMode) -> MistralTokenizer:
     instruct_tokenizer = InstructTokenizerV13(tokenizer=tekkenizer, audio_encoder=audio_encoder)
     return MistralTokenizer(
         instruct_tokenizer=instruct_tokenizer,
-        validator=MistralRequestValidatorV13(mode=mode),
+        validator=MistralRequestValidatorV13(
+            mode=mode,
+            image_config=None,
+            audio_config=audio_encoder.audio_config,
+            special_tokens=tekkenizer.special_tokens,
+        ),
         request_normalizer=InstructRequestNormalizerV13.normalizer(),
     )
 
@@ -391,7 +396,13 @@ def _synthetic_v15_loader(
         instruct_tokenizer = InstructTokenizerV15(tokenizer=tekkenizer, audio_encoder=audio_encoder)
         return MistralTokenizer(
             instruct_tokenizer=instruct_tokenizer,
-            validator=get_validator(version=TokenizerVersion.v15, mode=mode),
+            validator=get_validator(
+                version=TokenizerVersion.v15,
+                mode=mode,
+                image_config=None,
+                audio_config=audio_encoder.audio_config if audio_encoder is not None else None,
+                special_tokens=tekkenizer.special_tokens,
+            ),
             request_normalizer=get_normalizer(version=TokenizerVersion.v15, model_settings_builder=settings_builder),
         )
 
@@ -526,7 +537,13 @@ def _synthetic_v7_audio_loader(
         instruct_tokenizer = InstructTokenizerV7(tokenizer=tekkenizer, audio_encoder=audio_encoder)
         return MistralTokenizer(
             instruct_tokenizer=instruct_tokenizer,
-            validator=get_validator(version=TokenizerVersion.v7, mode=mode),
+            validator=get_validator(
+                version=TokenizerVersion.v7,
+                mode=mode,
+                image_config=None,
+                audio_config=audio_encoder.audio_config,
+                special_tokens=tekkenizer.special_tokens,
+            ),
             request_normalizer=get_normalizer(version=TokenizerVersion.v7),
         )
 

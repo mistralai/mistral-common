@@ -10,7 +10,7 @@ from pathlib import Path
 
 SRC_PATH = "./src/"
 REF_PATH = "code_reference"
-IGNORED_FILES = ["__init__.py", "multimodal.py"]
+IGNORED_FILES = ["__init__.py"]
 
 
 class Nav(dict):

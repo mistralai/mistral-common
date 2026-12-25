@@ -1,6 +1,5 @@
 import base64
 import io
-import warnings
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
@@ -15,8 +14,7 @@ from openai.types.chat.chat_completion_content_part_image_param import (
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
-import mistral_common.deprecation
-from mistral_common.exceptions import InvalidRequestException
+from mistral_common.exceptions import InvalidContentChunkException, InvalidRequestException
 from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURL,
@@ -27,7 +25,10 @@ from mistral_common.protocol.instruct.chunk import (
     ImageURLChunk,
     TextChunk,
     ThinkChunk,
+    _convert_openai_content_chunks,
 )
+from mistral_common.protocol.instruct.messages import UserMessage
+from mistral_common.protocol.instruct.request import ChatCompletionRequest
 
 
 @pytest.mark.parametrize(
@@ -40,16 +41,10 @@ from mistral_common.protocol.instruct.chunk import (
             id="text",
         ),
         pytest.param(
-            ThinkChunk(thinking="Hello", closed=False),
-            {"type": "thinking", "thinking": "Hello", "closed": False},
-            ThinkChunk(thinking="Hello", closed=False),
-            id="thinking-open",
-        ),
-        pytest.param(
             ThinkChunk(thinking="Finished"),
-            {"type": "thinking", "thinking": "Finished", "closed": True},
-            ThinkChunk(thinking="Finished", closed=True),
-            id="thinking-default-closed",
+            {"type": "thinking", "thinking": "Finished"},
+            ThinkChunk(thinking="Finished"),
+            id="thinking",
         ),
     ],
 )
@@ -62,13 +57,14 @@ def test_text_and_thinking_chunks_convert_with_explicit_canonical_values(
     assert type(chunk).from_openai(openai_chunk) == canonical_chunk
 
 
-def test_thinking_chunk_from_openai_defaults_missing_closed_to_true() -> None:
-    openai_chunk = {"type": "thinking", "thinking": "Finished"}
+@pytest.mark.parametrize("closed", [True, False])
+def test_thinking_chunk_from_openai_ignores_closed(closed: bool) -> None:
+    openai_chunk = {"type": "thinking", "thinking": "Finished", "closed": closed}
 
     imported = ThinkChunk.from_openai(openai_chunk)
 
-    assert imported == ThinkChunk(thinking="Finished", closed=True)
-    assert imported.to_openai() == {"type": "thinking", "thinking": "Finished", "closed": True}
+    assert imported == ThinkChunk(thinking="Finished")
+    assert imported.to_openai() == {"type": "thinking", "thinking": "Finished"}
 
 
 @pytest.mark.parametrize(
@@ -79,9 +75,14 @@ def test_thinking_chunk_from_openai_defaults_missing_closed_to_true() -> None:
             "extra",
             id="text-chunk-extra",
         ),
+        pytest.param(
+            lambda: ThinkChunk(thinking="Hello", closed=True),  # type: ignore[call-arg]
+            "closed",
+            id="think-chunk-closed",
+        ),
     ],
 )
-def test_text_chunk_direct_construction_rejects_extra_fields(constructor: Callable[[], BaseModel], field: str) -> None:
+def test_chunk_direct_construction_rejects_extra_fields(constructor: Callable[[], BaseModel], field: str) -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted") as error:
         constructor()
 
@@ -98,8 +99,8 @@ def test_text_chunk_direct_construction_rejects_extra_fields(constructor: Callab
             id="text-annotations",
         ),
         pytest.param(
-            {"type": "thinking", "thinking": "hmm", "closed": True, "extra": 1},
-            ThinkChunk(thinking="hmm", closed=True),
+            {"type": "thinking", "thinking": "hmm", "extra": 1},
+            ThinkChunk(thinking="hmm"),
             id="thinking-extra-field",
         ),
         pytest.param(
@@ -120,10 +121,19 @@ def test_text_chunk_direct_construction_rejects_extra_fields(constructor: Callab
             AudioChunk(input_audio="audio-data"),
             id="input-audio-data-and-extra-field",
         ),
+        pytest.param(
+            {
+                "type": "image_url",
+                "image_url": {"url": "https://example.com/image.png", "detail": "low", "format": "image/png"},
+                "extra": True,
+            },
+            ImageURLChunk(image_url=ImageURL(url="https://example.com/image.png", detail="low")),
+            id="image-url-extra-fields",
+        ),
     ],
 )
 def test_from_openai_drops_unknown_fields_and_converts_known_data(
-    openai_chunk: dict[str, Any], expected: TextChunk | ThinkChunk | AudioURLChunk | AudioChunk
+    openai_chunk: dict[str, Any], expected: TextChunk | ThinkChunk | AudioURLChunk | AudioChunk | ImageURLChunk
 ) -> None:
     chunk_type = expected.__class__
 
@@ -166,6 +176,23 @@ def test_audio_chunk_conversion_preserves_data_and_detected_format(format: str, 
     assert AudioChunk.from_openai(openai_chunk) == AudioChunk(input_audio=expected_data)
 
 
+@pytest.mark.parametrize("raw_audio", [b"RIFF\xff\xfb\xef", b"text"], ids=["invalid-utf8", "valid-utf8"])
+def test_audio_chunk_json_serializes_bytes_as_base64(raw_audio: bytes) -> None:
+    request = ChatCompletionRequest(messages=[UserMessage(content=[AudioChunk(input_audio=raw_audio)])])
+    expected_chunk = AudioChunk(input_audio=base64.b64encode(raw_audio).decode("ascii"))
+    expected = ChatCompletionRequest(messages=[UserMessage(content=[expected_chunk])])
+
+    assert ChatCompletionRequest.model_validate_json(request.model_dump_json()) == expected
+    assert ChatCompletionRequest.model_validate(request.model_dump(mode="json")) == expected
+
+
+def test_audio_chunk_serialization_keeps_python_bytes_and_json_strings() -> None:
+    data_url = "data:audio/wav;base64,YXVkaW8="
+
+    assert AudioChunk(input_audio=b"\xff").model_dump()["input_audio"] == b"\xff"
+    assert AudioChunk(input_audio=data_url).model_dump(mode="json")["input_audio"] == data_url
+
+
 @pytest.mark.parametrize(
     ("url", "representation"),
     [
@@ -204,6 +231,11 @@ def test_audio_url_chunk_conversion_preserves_url(url: str, representation: str)
             ("ftp", "pass", "files.example.com", "audio.wav"),
             id="ftp-scheme",
         ),
+        pytest.param(
+            r"C:\private\audio.wav",
+            ("C:", "private", "audio.wav"),
+            id="windows-drive-path",
+        ),
     ],
 )
 def test_audio_url_chunk_url_type_rejects_unsupported_schemes(url: str, redacted_tokens: tuple[str, ...]) -> None:
@@ -236,32 +268,13 @@ def test_audio_url_chunk_from_openai_rejects_invalid_known_url() -> None:
         AudioURLChunk.from_openai(openai_chunk)
 
 
-_BARE_PATH_WARNING = (
-    "Passing a local file path to `AudioURLChunk` without the `file://` scheme is deprecated "
-    "and will be removed in 2.0.0. Use a file URI instead, e.g. `file:///path/to/audio.wav`."
-)
-
-
-def _get_url_type_with_warnings(url: str) -> tuple[AudioURLType, list[str]]:
-    mistral_common.deprecation._warned_keys.discard(_BARE_PATH_WARNING)
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            url_type = AudioURLChunk(audio_url=url).get_url_type()
-    finally:
-        mistral_common.deprecation._warned_keys.discard(_BARE_PATH_WARNING)
-    for warning in caught:
-        assert warning.category is FutureWarning
-        assert warning.filename == __file__
-    return url_type, [str(warning.message) for warning in caught]
-
-
-def test_audio_url_chunk_bare_file_path_is_deprecated(tmp_path: Path) -> None:
+def test_audio_url_chunk_bare_file_path_is_not_resolved_as_file(tmp_path: Path) -> None:
     audio_path = tmp_path / "audio.wav"
     audio_path.write_bytes(b"")
 
-    assert _get_url_type_with_warnings(str(audio_path)) == (AudioURLType.file, [_BARE_PATH_WARNING])
-    assert _get_url_type_with_warnings(audio_path.as_uri()) == (AudioURLType.file_uri, [])
+    assert list(AudioURLType) == [AudioURLType.url, AudioURLType.base64, AudioURLType.file_uri]
+    assert AudioURLChunk(audio_url=audio_path.as_uri()).get_url_type() == AudioURLType.file_uri
+    assert AudioURLChunk(audio_url=str(audio_path)).get_url_type() == AudioURLType.base64
 
 
 @pytest.mark.parametrize(
@@ -274,8 +287,8 @@ def test_audio_url_chunk_bare_file_path_is_deprecated(tmp_path: Path) -> None:
         pytest.param("UklGRg==", AudioURLType.base64, id="base64"),
     ],
 )
-def test_audio_url_chunk_non_path_urls_do_not_warn(url: str, url_type: AudioURLType) -> None:
-    assert _get_url_type_with_warnings(url) == (url_type, [])
+def test_audio_url_chunk_url_type_classification(url: str, url_type: AudioURLType) -> None:
+    assert AudioURLChunk(audio_url=url).get_url_type() == url_type
 
 
 @pytest.mark.parametrize(
@@ -300,7 +313,6 @@ def test_from_openai_rejects_invalid_recognized_data(openai_chunk: dict[str, Any
     ("openai_chunk", "field"),
     [
         pytest.param({"type": "thinking", "thinking": 42}, "thinking", id="thinking-is-not-a-string"),
-        pytest.param({"type": "thinking", "thinking": "hmm", "closed": "unknown"}, "closed", id="closed-is-not-a-bool"),
     ],
 )
 def test_think_chunk_from_openai_rejects_invalid_recognized_fields(openai_chunk: dict[str, Any], field: str) -> None:
@@ -348,11 +360,43 @@ def test_image_chunk_from_openai_does_not_mutate_input() -> None:
     assert openai_chunk == original_openai_chunk
 
 
-def test_image_chunk_from_openai_rejects_missing_nested_url() -> None:
-    openai_chunk = {"type": "image_url", "image_url": {"detail": "high"}}
-
-    with pytest.raises(AssertionError, match=r"\{'detail': 'high'\}"):
+@pytest.mark.parametrize(
+    ("openai_chunk", "match", "secret"),
+    [
+        pytest.param(
+            {"type": "text", "text": "secret-payload"},
+            "Expected chunk type 'image_url'.",
+            "secret-payload",
+            id="wrong-type",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": {"detail": "secret-detail"}},
+            "image_url must be a mapping containing a 'url' key.",
+            "secret-detail",
+            id="missing-nested-url",
+        ),
+        pytest.param(
+            {"type": "image_url"},
+            "image_url must be a mapping containing a 'url' key.",
+            "secret",
+            id="missing-image-url",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": "https://secret.example/img.png"},
+            "image_url must be a mapping containing a 'url' key.",
+            "secret.example",
+            id="non-mapping-image-url",
+        ),
+    ],
+)
+def test_image_chunk_from_openai_rejects_malformed_chunks(
+    openai_chunk: dict[str, Any], match: str, secret: str
+) -> None:
+    with pytest.raises(InvalidContentChunkException, match=match) as exc_info:
         ImageChunk.from_openai(openai_chunk)
+
+    assert not isinstance(exc_info.value, InvalidRequestException)
+    assert secret not in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
@@ -399,8 +443,34 @@ def test_image_url_chunk_conversion(
 
 
 def test_image_url_chunk_from_openai_rejects_missing_image_url() -> None:
-    with pytest.raises(InvalidRequestException, match="image_url must be provided for image_url chunks."):
+    with pytest.raises(InvalidContentChunkException, match="image_url must be provided for image_url chunks.") as exc:
         ImageURLChunk.from_openai({"type": "image_url"})
+
+    assert not isinstance(exc.value, InvalidRequestException)
+
+
+@pytest.mark.parametrize(
+    ("chunk", "match", "secret"),
+    [
+        pytest.param("secret-text", r"^Content chunk must be a mapping, got str\.$", "secret-text", id="non-mapping"),
+        pytest.param(
+            {"text": "secret-text"}, "Content chunk must have a type field.", "secret-text", id="missing-type"
+        ),
+        pytest.param(
+            {"type": "secret_chunk_type"},
+            r"^Unknown content chunk type\. Expected one of: ",
+            "secret_chunk_type",
+            id="unknown-type",
+        ),
+    ],
+)
+def test_convert_openai_content_chunks_rejects_invalid_chunks(chunk: Any, match: str, secret: str) -> None:
+    with pytest.raises(InvalidContentChunkException, match=match) as exc_info:
+        _convert_openai_content_chunks(chunk)
+
+    assert not isinstance(exc_info.value, InvalidRequestException)
+    assert exc_info.value.__cause__ is None
+    assert secret not in str(exc_info.value)
 
 
 def _png_b64() -> str:
@@ -476,6 +546,17 @@ def test_audio_chunk_to_openai_strips_data_url_with_media_type_parameter() -> No
     result = chunk.to_openai()
 
     assert result["input_audio"] == {"format": "wav", "data": b64}
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_audio_chunk_to_openai_reports_extensible_wav_as_wav(representation: str) -> None:
+    buffer = io.BytesIO()
+    sf.write(file=buffer, data=np.zeros(160, dtype=np.float32), samplerate=16_000, format="WAVEX", subtype="PCM_24")
+    raw_audio = buffer.getvalue()
+    b64 = base64.b64encode(raw_audio).decode("ascii")
+    chunk = AudioChunk(input_audio=b64 if representation == "base64" else raw_audio)
+
+    assert chunk.to_openai()["input_audio"] == {"data": b64, "format": "wav"}
 
 
 def test_audio_chunk_to_openai_rejects_malformed_data_url() -> None:

@@ -1,4 +1,4 @@
-from typing import cast
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -21,7 +21,7 @@ from mistral_common.protocol.instruct.normalize import InstructRequestNormalizer
 from mistral_common.protocol.instruct.request import ChatCompletionRequest, InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
 from mistral_common.protocol.instruct.validator import MistralRequestValidatorV13, ValidationMode
-from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, TokenizerVersion
+from mistral_common.tokens.tokenizers.base import MediaEncodingPolicy, SpecialTokenPolicy, TokenizerVersion
 from mistral_common.tokens.tokenizers.instruct import InstructTokenizerV13
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
@@ -86,7 +86,11 @@ def mistral_tokenizer_v13() -> MistralTokenizer:
                 version=TokenizerVersion.v13,
             )
         ),
-        validator=MistralRequestValidatorV13(),
+        validator=MistralRequestValidatorV13(
+            image_config=None,
+            audio_config=None,
+            special_tokens=frozenset(),
+        ),
         request_normalizer=InstructRequestNormalizerV13(
             UserMessage, AssistantMessage, ToolMessage, SystemMessage, InstructRequest, None
         ),
@@ -199,7 +203,14 @@ def test_redirect_to_docs(app_kind: str, request: pytest.FixtureRequest) -> None
 def test_tokenize_request(app_kind: str, request_format: str, request: pytest.FixtureRequest) -> None:
     client = _client(request, app_kind)
     chat_request = _chat_request(app_kind)
-    expected_tokens = _tokenizer_of(client).encode_chat_completion(chat_request).tokens
+    expected_tokens = (
+        _tokenizer_of(client)
+        .encode_chat_completion(
+            request=chat_request,
+            media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+        )
+        .tokens
+    )
     if request_format == "mistral":
         body = jsonable_encoder(chat_request)
     else:
@@ -358,22 +369,22 @@ def _think_chunk_case(case_id: str) -> tuple[AssistantMessage, AssistantMessage]
             TextChunk(text="Here is my final answer."),
         ]
         return AssistantMessage(content=content), AssistantMessage(content=expected_content)
-    unclosed: list[ContentChunk] = [think_1, ThinkChunk(thinking="I need to consider all options.", closed=False)]
-    unclosed_expected: list[ContentChunk] = [
+    prefixed: list[ContentChunk] = [think_1, think_2]
+    prefixed_expected: list[ContentChunk] = [
         ThinkChunk(thinking="Let me think about this..."),
-        ThinkChunk(thinking="I need to consider all options.", closed=False),
+        ThinkChunk(thinking="I need to consider all options."),
     ]
-    if case_id == "unclosed-think-prefix":
-        return AssistantMessage(content=unclosed, prefix=True), AssistantMessage(
-            content=unclosed_expected,
+    if case_id == "think-prefix":
+        return AssistantMessage(content=prefixed, prefix=True), AssistantMessage(
+            content=prefixed_expected,
             prefix=True,
         )
-    assert case_id == "unclosed-think-prefix-with-tool-call"
+    assert case_id == "think-prefix-with-tool-call"
     tool_call = ToolCall(
         id="call_1", function=FunctionCall(name="get_current_weather", arguments='{"location": "Paris"}')
     )
-    return AssistantMessage(content=unclosed, prefix=True, tool_calls=[tool_call]), AssistantMessage(
-        content=unclosed_expected,
+    return AssistantMessage(content=prefixed, prefix=True, tool_calls=[tool_call]), AssistantMessage(
+        content=prefixed_expected,
         prefix=True,
         # v13 does not encode the call ID; the decoded call gets the default id.
         tool_calls=[ToolCall(function=FunctionCall(name="get_current_weather", arguments='{"location": "Paris"}'))],
@@ -386,8 +397,8 @@ def _think_chunk_case(case_id: str) -> tuple[AssistantMessage, AssistantMessage]
         "single-text-chunk",
         "single-think-chunk",
         "think-think-text",
-        "unclosed-think-prefix",
-        "unclosed-think-prefix-with-tool-call",
+        "think-prefix",
+        "think-prefix-with-tool-call",
     ],
 )
 def test_detokenize_assistant_message_think_chunks(
@@ -400,6 +411,26 @@ def test_detokenize_assistant_message_think_chunks(
 
     assert response.status_code == 200
     assert AssistantMessage.model_validate(response.json()) == expected
+
+
+def test_detokenize_assistant_message_truncated_think_chunk(
+    mistral_tokenizer_v13: MistralTokenizer, tekken_v13_client: TestClient
+) -> None:
+    message = AssistantMessage(
+        content=[
+            ThinkChunk(thinking="Let me think about this..."),
+            ThinkChunk(thinking="I need to consider all options."),
+        ],
+        prefix=True,
+    )
+    encoded_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(message, False)  # type: ignore[attr-defined]
+    # Drop the trailing END_THINK token to simulate a truncated mid-think generation.
+    truncated_tokens = encoded_tokens[:-1]
+
+    response = tekken_v13_client.post("/v1/detokenize/", json=truncated_tokens)
+
+    assert response.status_code == 200
+    assert AssistantMessage.model_validate(response.json()) == message
 
 
 def _generate_request_body(request_shape: str) -> tuple[object, ChatCompletionRequest]:
@@ -464,7 +495,10 @@ def test_generate(
     body, expected_request = _generate_request_body(request_shape)
     output_message, expected_decoded = _generate_output_case(output_id)
     output_tokens = mistral_tokenizer_v13.instruct_tokenizer.encode_assistant_message(output_message, False)  # type: ignore[attr-defined]
-    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(expected_request).tokens
+    expected_prompt = mistral_tokenizer_v13.encode_chat_completion(
+        request=expected_request,
+        media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+    ).tokens
 
     with patch("mistral_common.experimental.app.routers.requests.post") as mock_generate:
         mock_generate.return_value = MockResponse(200, {"tokens": output_tokens})
@@ -613,3 +647,113 @@ def test_generate_streaming_rejected_before_engine(app_kind: str, request: pytes
     assert response.status_code == 400
     assert response.json() == {"detail": "Streaming is not supported."}
     assert mock_generate.call_count == 0
+
+
+_USER: dict[str, Any] = {"role": "user", "content": "Hello"}
+_ASSISTANT: dict[str, Any] = {"role": "assistant", "content": "Hi"}
+_TOOL: dict[str, Any] = {"type": "function", "function": {"name": "f", "parameters": {}}}
+_INVALID_TOOL_CALL: dict[str, Any] = {"id": "call", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+_UNDECODABLE_IMAGE: dict[str, Any] = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+
+# `max_completion_tokens` is not a `ChatCompletionRequest` field, so these bodies are parsed as OpenAI requests.
+_REJECTED_REQUESTS = [
+    pytest.param(
+        {"messages": [_USER], "max_tokens": 8, "max_completion_tokens": 16},
+        "Cannot specify different values for `max_tokens` (8) and `max_completion_tokens` (16).",
+        id="openai-conversion-value-error",
+    ),
+    pytest.param(
+        {"messages": [_USER], "continue_final_message": True, "max_completion_tokens": 16},
+        "continue_final_message=True requires final message to be an assistant.",
+        id="openai-conversion-mistral-common-exception",
+    ),
+    pytest.param(
+        {"messages": [_USER, _ASSISTANT], "max_completion_tokens": 16},
+        "Expected last role User or Tool (or Assistant with prefix) for serving but got assistant",
+        id="openai-invalid-message-structure",
+    ),
+    pytest.param(
+        {"messages": [_USER, _ASSISTANT]},
+        "Expected last role User or Tool (or Assistant with prefix) for serving but got assistant",
+        id="mistral-invalid-message-structure",
+    ),
+    pytest.param(
+        {"messages": [_USER, {"role": "tool", "content": "42", "tool_call_id": "abcdefghi"}]},
+        "Unexpected role 'tool' after role 'user'",
+        id="tool-result-without-tool-call",
+    ),
+    pytest.param(
+        {
+            "messages": [
+                _USER,
+                {"role": "assistant", "tool_calls": [_INVALID_TOOL_CALL]},
+                {"role": "tool", "content": "42", "tool_call_id": "call"},
+            ],
+            "tools": [_TOOL],
+        },
+        "Tool call id",
+        id="invalid-tool-call-id",
+    ),
+    pytest.param(
+        {"messages": [{"role": "user", "content": [_UNDECODABLE_IMAGE]}]},
+        "Invalid image data URL",
+        id="undecodable-image",
+    ),
+]
+
+
+@pytest.mark.parametrize(("body", "detail"), _REJECTED_REQUESTS)
+def test_tokenize_rejected_request(tekken_client: TestClient, body: dict[str, Any], detail: str) -> None:
+    response = tekken_client.post("/v1/tokenize", json=body)
+
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("body", "detail"), _REJECTED_REQUESTS)
+def test_generate_rejected_request_does_not_call_the_engine(
+    tekken_client: TestClient, body: dict[str, Any], detail: str
+) -> None:
+    with patch("mistral_common.experimental.app.routers.requests.post") as mock_engine:
+        response = tekken_client.post("/v1/chat/completions", json=body)
+
+    assert response.status_code == 400
+    assert detail in response.json()["detail"]
+    mock_engine.assert_not_called()
+
+
+@pytest.mark.parametrize("endpoint", ["/v1/tokenize", "/v1/chat/completions"])
+@pytest.mark.parametrize(
+    ("target", "method_name", "body"),
+    [
+        pytest.param(
+            ChatCompletionRequest,
+            "from_openai",
+            {"messages": [_USER], "max_completion_tokens": 16},
+            id="openai-conversion",
+        ),
+        pytest.param(
+            MistralTokenizer,
+            "encode_chat_completion",
+            {"messages": [_USER]},
+            id="tokenization",
+        ),
+    ],
+)
+def test_unexpected_error_returns_500(
+    tekken_app: FastAPI,
+    endpoint: str,
+    target: type[Any],
+    method_name: str,
+    body: dict[str, Any],
+) -> None:
+    with (
+        patch.object(target, method_name, side_effect=RuntimeError("unexpected failure")) as mock_target,
+        patch("mistral_common.experimental.app.routers.requests.post") as mock_engine,
+        TestClient(tekken_app, raise_server_exceptions=False) as client,
+    ):
+        response = client.post(endpoint, json=body)
+
+    assert response.status_code == 500
+    mock_target.assert_called_once()
+    mock_engine.assert_not_called()

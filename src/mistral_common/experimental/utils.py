@@ -25,12 +25,16 @@ def _split_integer_list_by_value(list_: list[int], value: int) -> tuple[list[int
         >>> _split_integer_list_by_value([1, 2, 3, 4, 5, 3, 5, 6, 7], 3)
         ([1, 2], [3, 4, 5], [3, 5, 6, 7])
     """
-    result = [list_[0]]
-    for i, item in enumerate(list_[1:]):
+    segments: list[list[int]] = []
+    current = [list_[0]]
+    for item in list_[1:]:
         if item == value:
-            return (result, *_split_integer_list_by_value(list_[1 + i :], value))
-        result.append(item)
-    return (result,)
+            segments.append(current)
+            current = [item]
+        else:
+            current.append(item)
+    segments.append(current)
+    return tuple(segments)
 
 
 def _split_tokens_by_one_occurrence_control_token(
@@ -46,16 +50,20 @@ def _split_tokens_by_one_occurrence_control_token(
 
     Returns:
         A tuple of (first, second): the tokens before the control token and
-        the tokens after it.
+        the tokens from the control token onwards. `first` is empty when the
+        control token is the first element.
 
     Raises:
         ValueError: If the control token is not found in the list or if it is
             found more than once.
     """
     control_token_id = tokenizer.get_special_token(control_token)
-    first, *rest = _split_integer_list_by_value(list_, control_token_id)
-    if len(rest) == 0:
+    # Count before splitting: `_split_integer_list_by_value` never splits at the first element, so it can't
+    # tell a leading control token from a missing one.
+    occurrences = list_.count(control_token_id)
+    if occurrences == 0:
         raise ValueError(f"Control token {control_token} not found in the list of tokens.")
-    if len(rest) > 1:
+    if occurrences > 1:
         raise ValueError(f"Control token {control_token} found more than once in the list of tokens.")
-    return first, rest[0]
+    index = list_.index(control_token_id)
+    return list_[:index], list_[index:]

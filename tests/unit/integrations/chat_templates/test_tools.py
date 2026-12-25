@@ -4,10 +4,11 @@ from typing import Any
 import pytest
 
 from mistral_common.exceptions import InvalidMessageStructureException
-from mistral_common.protocol.instruct.messages import AssistantMessage, ToolMessage, UserMessage
+from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
+from mistral_common.protocol.instruct.normalize import get_normalizer
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
-from mistral_common.protocol.instruct.validator import ValidationMode, get_validator
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.protocol.instruct.validator import MistralRequestValidator, ValidationMode, get_validator
+from mistral_common.tokens.tokenizers.base import SpecialTokens, TokenizerVersion
 from tests.integration.chat_recipes import (
     build_aggregated_tool_calls_request,
     build_conversation_request,
@@ -15,7 +16,7 @@ from tests.integration.chat_recipes import (
     build_tool_call_request,
     build_tool_results_request,
 )
-from tests.utils.chat_templates.configs import TestConfig
+from tests.utils.chat_templates.configs import ALL_CONFIGS, TestConfig, format_config_id
 from tests.utils.chat_templates.helpers import (
     build_render_args,
     build_template_config,
@@ -30,6 +31,20 @@ _ADD_PARAMETERS: dict[str, Any] = {
 }
 _SEARCH_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {"q": {"type": "string"}}}
 _WEATHER_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {"city": {"type": "string"}}}
+
+
+def _tool_call(call_id: str) -> ToolCall:
+    return ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+
+
+def _get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralRequestValidator:
+    return get_validator(
+        version=version,
+        mode=mode,
+        image_config=None,
+        audio_config=None,
+        special_tokens=frozenset(SpecialTokens),
+    )
 
 
 class TestToolRoleSupport:
@@ -131,7 +146,7 @@ class TestToolRoleSupport:
             tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
         )
 
-        get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        _get_validator(version, ValidationMode.test).validate_messages(request.messages)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert output.index("result_second") < output.index("result_first")
 
@@ -434,6 +449,20 @@ class TestV7ToolCalls:
         assert "Let me check the weather for you." in output
         assert "[TOOL_CALLS]" in output
 
+    @pytest.mark.parametrize("image", [False, True])
+    @pytest.mark.parametrize(("content", "expected"), [("", ""), ("Sunny", " Sunny"), (" ", "  ")])
+    def test_v7_spm_tool_result_space_only_before_content(self, image: bool, content: str, expected: str) -> None:
+        template = build_test_template(TestConfig(version=TokenizerVersion.v7, spm=True, image=image))
+        request = build_tool_call_request(
+            tool_name="get_weather",
+            call_id="abc123def",
+            arguments="{}",
+            result_content=content,
+        )
+
+        output = render_template(template, **build_render_args(request))
+        assert output.endswith(f"[TOOL_RESULTS] abc123def[TOOL_CONTENT]{expected}[/TOOL_RESULTS]")
+
     @pytest.mark.parametrize(
         ("version", "spm"),
         [
@@ -483,6 +512,71 @@ class TestV7ToolCalls:
         output = render_template(template, **build_render_args(request))
         assert "{}" in output
         assert "greet" in output
+
+    @pytest.mark.parametrize("config", [c for c in ALL_CONFIGS if c.version.has_tools], ids=format_config_id)
+    def test_tool_call_null_arguments_render_like_empty_object(self, config: TestConfig) -> None:
+        template = build_test_template(config=config)
+
+        def render(arguments: str | None) -> str:
+            tool_call = {
+                "id": "abc123def",
+                "type": "function",
+                "function": {"name": "greet", "arguments": arguments},
+            }
+            return render_template(
+                template=template,
+                messages=[
+                    {"role": "user", "content": "Say hi"},
+                    {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+                    {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+                ],
+            )
+
+        output = render(arguments=None)
+        assert "greet" in output
+        assert output == render(arguments="{}")
+
+    @pytest.mark.parametrize(
+        ("version", "spm"),
+        [
+            (TokenizerVersion.v2, False),
+            (TokenizerVersion.v2, True),
+            (TokenizerVersion.v3, False),
+            (TokenizerVersion.v3, True),
+            (TokenizerVersion.v7, False),
+            (TokenizerVersion.v7, True),
+            (TokenizerVersion.v11, False),
+            (TokenizerVersion.v13, False),
+            (TokenizerVersion.v15, False),
+        ],
+    )
+    @pytest.mark.parametrize("arguments", [None, "", {}])
+    def test_tool_call_null_and_empty_arguments_render_as_empty_object(
+        self,
+        version: TokenizerVersion,
+        spm: bool,
+        arguments: str | dict[str, object] | None,
+    ) -> None:
+        template = build_test_template(config=TestConfig(version=version, spm=spm))
+        tools = [{"type": "function", "function": {"name": "greet", "parameters": {"type": "object"}}}]
+
+        def _messages(args: str | dict[str, object] | None) -> list[dict[str, Any]]:
+            return [
+                {"role": "user", "content": "Say hi"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "abc123def", "type": "function", "function": {"name": "greet", "arguments": args}}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+            ]
+
+        expected = render_template(template=template, messages=_messages(args="{}"), tools=tools)
+        actual = render_template(template=template, messages=_messages(args=arguments), tools=tools)
+        assert actual == expected
+        assert "null" not in actual
 
 
 class TestV11ToolCalls:
@@ -609,7 +703,7 @@ class TestV13PlusToolCalls:
         )
 
         with pytest.raises(InvalidMessageStructureException, match=error):
-            get_validator(version, ValidationMode.test).validate_messages(request.messages)
+            _get_validator(version, ValidationMode.test).validate_messages(request.messages)
         with pytest.raises(ValueError, match=error):
             render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
 
@@ -687,3 +781,227 @@ class TestV13PlusToolCalls:
     def test_tool_result_without_id_raises(self, version: TokenizerVersion, result: dict[str, Any], error: str) -> None:
         with pytest.raises(ValueError, match=re.escape(error)):
             self._render_raw_tool_results(version, [{"content": "4", **result}])
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize(
+        "messages",
+        [
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                    ),
+                    ToolMessage(content="4", tool_call_id="call0001a"),
+                    AssistantMessage(content="Done"),
+                ],
+                id="partial_first_then_assistant",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                    ),
+                    ToolMessage(content="6", tool_call_id="call0002a"),
+                    AssistantMessage(content="Done"),
+                ],
+                id="partial_second_then_assistant",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                    ),
+                    ToolMessage(content="4", tool_call_id="call0001a"),
+                    UserMessage(content="Keep going"),
+                    AssistantMessage(content="Done"),
+                ],
+                id="partial_then_user_then_assistant",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2"),
+                    AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                    UserMessage(content="Never mind"),
+                    AssistantMessage(content="Okay"),
+                ],
+                id="zero_results_then_user_then_assistant",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2"),
+                    AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                    UserMessage(content="Never mind"),
+                    SystemMessage(content="Be concise"),
+                    AssistantMessage(content="Okay"),
+                ],
+                id="zero_results_then_user_system_assistant",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                    AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0002a")]),
+                    ToolMessage(content="4", tool_call_id="call0001a"),
+                    AssistantMessage(content="Done"),
+                ],
+                id="consecutive_assistants_partial_results_then_assistant",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Round 1"),
+                    AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                    ToolMessage(content="4", tool_call_id="call0001a"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0002a"), _tool_call(call_id="call0003a")],
+                    ),
+                    ToolMessage(content="6", tool_call_id="call0002a"),
+                    AssistantMessage(content="Done"),
+                ],
+                id="second_round_missing_result_then_assistant",
+            ),
+        ],
+    )
+    def test_missing_tool_results_before_next_assistant_raises(
+        self, version: TokenizerVersion, messages: list[Any]
+    ) -> None:
+        request = build_conversation_request(
+            messages=messages,
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+        normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
+        error = "Not the same number of function calls and responses"
+
+        with pytest.raises(InvalidMessageStructureException, match=re.escape(error)):
+            _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        with pytest.raises(ValueError, match=re.escape(error)):
+            render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    @pytest.mark.parametrize(
+        "messages",
+        [
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                    ),
+                ],
+                id="trailing_zero_results",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                    ),
+                    ToolMessage(content="4", tool_call_id="call0001a"),
+                ],
+                id="trailing_partial_results",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2"),
+                    AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                    UserMessage(content="Follow up"),
+                ],
+                id="trailing_zero_results_then_user",
+            ),
+            pytest.param(
+                [
+                    UserMessage(content="Add 2+2 and 3+3"),
+                    AssistantMessage(
+                        content=None,
+                        tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                    ),
+                    ToolMessage(content="6", tool_call_id="call0002a"),
+                    UserMessage(content="Follow up"),
+                ],
+                id="trailing_partial_results_then_user",
+            ),
+        ],
+    )
+    def test_trailing_unanswered_tool_calls_preserved(self, version: TokenizerVersion, messages: list[Any]) -> None:
+        # Matches ValidationMode.agnostic: unanswered tool calls at conversation end are allowed when no
+        # subsequent assistant turn follows (test/finetuning apply additional _validate_last_message rules).
+        request = build_conversation_request(
+            messages=messages,
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+        normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
+
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+        assert "[TOOL_CALLS]" in output
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_multi_round_tool_calls_with_reused_id_and_empty_tool_calls(self, version: TokenizerVersion) -> None:
+        request = build_conversation_request(
+            messages=[
+                UserMessage(content="Round 1"),
+                AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                ToolMessage(content="r1", tool_call_id="call0001a"),
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[_tool_call(call_id="call0001a"), _tool_call(call_id="call0002a")],
+                ),
+                ToolMessage(content="r2_second", tool_call_id="call0002a"),
+                ToolMessage(content="r2_first", tool_call_id="call0001a"),
+                AssistantMessage(content="Middle", tool_calls=[]),
+                UserMessage(content="More"),
+                AssistantMessage(content="Final"),
+            ],
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+        normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
+
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+        assert output.index("r1[/TOOL_RESULTS]") < output.index("r2_first[/TOOL_RESULTS]")
+        assert output.index("r2_first[/TOOL_RESULTS]") < output.index("r2_second[/TOOL_RESULTS]")
+        assert "Final" in output
+
+    @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
+    def test_missing_tool_results_edge_cases(self, version: TokenizerVersion) -> None:
+        template = build_test_template(TestConfig(version=version))
+        tools = [{"type": "function", "function": {"name": "add", "parameters": _ADD_PARAMETERS}}]
+
+        # Consecutive assistants whose merged tool calls are all answered succeed.
+        merged_ok = build_conversation_request(
+            messages=[
+                UserMessage(content="Add"),
+                AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0001a")]),
+                AssistantMessage(content=None, tool_calls=[_tool_call(call_id="call0002a")]),
+                ToolMessage(content="second", tool_call_id="call0002a"),
+                ToolMessage(content="first", tool_call_id="call0001a"),
+                AssistantMessage(content="Done"),
+            ],
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+        normalized = get_normalizer(version=version)._aggregate_messages(merged_ok.messages)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        output = render_template(template, **build_render_args(merged_ok))
+        assert output.index("first[/TOOL_RESULTS]") < output.index("second[/TOOL_RESULTS]")
+
+        # Raw dict assistant tool call missing an id is still counted as unanswered before the next assistant.
+        missing_id_call_messages: list[dict[str, Any]] = [
+            {"role": "user", "content": "Add"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"type": "function", "function": {"name": "add", "arguments": "{}"}}],
+            },
+            {"role": "user", "content": "Never mind"},
+            {"role": "assistant", "content": "Ok"},
+        ]
+        with pytest.raises(ValueError, match="Not the same number of function calls and responses"):
+            render_template(template, missing_id_call_messages, tools=tools)

@@ -1,7 +1,6 @@
 from pathlib import Path
-from typing import Generic
+from typing import Generic, assert_never
 
-from mistral_common.deprecation import warn_once
 from mistral_common.exceptions import (
     InvalidRequestException,
     TokenizerException,
@@ -28,6 +27,7 @@ from mistral_common.tokens.tokenizers.base import (
     InstructRequest,
     InstructRequestType,
     InstructTokenizer,
+    MediaEncodingPolicy,
     SpecialTokenPolicy,
     SpecialTokens,
     TokenizedType,
@@ -150,7 +150,7 @@ class MistralTokenizer(
             request_normalizer: Normalizer converting ChatCompletionRequests
                 into InstructRequests before validation and tokenization.
         """
-        self._chat_completion_request_validator = validator
+        self._instruct_request_validator = validator
         self._instruct_request_normalizer = request_normalizer
         self.instruct_tokenizer: InstructTokenizer[InstructRequest, FIMRequest, TokenizedType] = instruct_tokenizer
 
@@ -162,7 +162,7 @@ class MistralTokenizer(
             The [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]
             used by this tokenizer's validator.
         """
-        return self._chat_completion_request_validator.mode
+        return self._instruct_request_validator.mode
 
     @property
     def version(self) -> TokenizerVersion:
@@ -303,9 +303,9 @@ class MistralTokenizer(
 
         Raises:
             TokenizerException: If the file is neither a tekken nor a sentencepiece
-                tokenizer, or the tokenizer version is unrecognized.
-            AssertionError: If the file declares image/audio support that its
-                tokenizer version does not support.
+                tokenizer, the tokenizer version is unrecognized, the file declares
+                image/audio support that its tokenizer version does not support, or a
+                sentencepiece file declares version v13.
         """
         tokenizer: SentencePieceTokenizer | Tekkenizer
 
@@ -321,6 +321,15 @@ class MistralTokenizer(
         else:
             raise TokenizerException(f"Unrecognized tokenizer file: {tokenizer_filename}")
 
+        if image_config is not None and tokenizer.version < TokenizerVersion.v3:
+            raise TokenizerException(
+                f"Tokenizer version needs to be >= v3 for images, got {tokenizer.version.value} in {tokenizer_filename}"
+            )
+        if audio_config is not None and tokenizer.version < TokenizerVersion.v7:
+            raise TokenizerException(
+                f"Tokenizer version needs to be >= v7 for audio, got {tokenizer.version.value} in {tokenizer_filename}"
+            )
+
         image_encoder = load_image_encoder(image_config, tokenizer) if image_config is not None else None
 
         audio_encoder = None
@@ -329,60 +338,65 @@ class MistralTokenizer(
             audio_encoder = load_audio_encoder(audio_config, tokenizer)
 
         request_normalizer = get_normalizer(tokenizer.version, tokenizer.model_settings_builder)
-        validator = get_validator(tokenizer.version, mode=mode)
+        validator = get_validator(
+            tokenizer.version,
+            mode=mode,
+            image_config=image_config,
+            audio_config=audio_config,
+            special_tokens=tokenizer.special_tokens,
+        )
 
-        if tokenizer.version == TokenizerVersion.v1:
-            assert image_encoder is None, "Tokenizer version needs to be >= v3"
-            assert audio_encoder is None, "Tokenizer version needs to be >= v7"
-            return MistralTokenizer(
-                InstructTokenizerV1(tokenizer),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v2:
-            assert image_encoder is None, "Tokenizer version needs to be >= v3"
-            assert audio_encoder is None, "Tokenizer version needs to be >= v7"
-            return MistralTokenizer(
-                InstructTokenizerV2(tokenizer),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v3:
-            assert audio_encoder is None, "Tokenizer version needs to be >= v7"
-            return MistralTokenizer(
-                InstructTokenizerV3(tokenizer, image_encoder=image_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v7:
-            return MistralTokenizer(
-                InstructTokenizerV7(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v11:
-            return MistralTokenizer(
-                InstructTokenizerV11(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v13:
-            return MistralTokenizer(
-                InstructTokenizerV13(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-        elif tokenizer.version == TokenizerVersion.v15:
-            return MistralTokenizer(
-                InstructTokenizerV15(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
-                validator=validator,
-                request_normalizer=request_normalizer,
-            )
-
-        raise TokenizerException(f"Unrecognized tokenizer filename: {tokenizer_filename}")
+        match tokenizer.version:
+            case TokenizerVersion.v1:
+                return MistralTokenizer(
+                    InstructTokenizerV1(tokenizer),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v2:
+                return MistralTokenizer(
+                    InstructTokenizerV2(tokenizer),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v3:
+                return MistralTokenizer(
+                    InstructTokenizerV3(tokenizer, image_encoder=image_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v7:
+                return MistralTokenizer(
+                    InstructTokenizerV7(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v11:
+                return MistralTokenizer(
+                    InstructTokenizerV11(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v13:
+                return MistralTokenizer(
+                    InstructTokenizerV13(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case TokenizerVersion.v15:
+                return MistralTokenizer(
+                    InstructTokenizerV15(tokenizer, image_encoder=image_encoder, audio_encoder=audio_encoder),
+                    validator=validator,
+                    request_normalizer=request_normalizer,
+                )
+            case _:
+                assert_never(tokenizer.version)
 
     def encode_chat_completion(
-        self, request: ChatCompletionRequest[UATS], max_model_input_len: int | None = None
+        self,
+        request: ChatCompletionRequest[UATS],
+        *,
+        media_encoding_policy: MediaEncodingPolicy,
     ) -> TokenizedType:
         r"""Encode a chat completion request into tokens.
 
@@ -393,53 +407,33 @@ class MistralTokenizer(
 
         Args:
             request: The chat completion request to encode.
-            max_model_input_len: Deprecated and will be removed in 2.0.0: truncate the
-                conversation before encoding instead. Passing a value other than `None`
-                emits a `DeprecationWarning`. Maximum number of input tokens the model
-                accepts. Used only when `request.truncate_for_context_length` is `True` to
-                truncate the conversation from the start. If `None`, no truncation
-                is applied.
+            media_encoding_policy: Policy controlling whether media chunks are
+                decoded and expanded (`TOKENIZED`) or replaced by a single
+                placeholder token without media I/O (`PLACEHOLDER`).
 
         Returns:
             The tokenized request (tokens, message boundaries, etc.), specific to
             the tokenizer version.
 
         Raises:
-            TokenizerException: If `request.truncate_for_context_length` is `True` but
-                `max_model_input_len` is `None`.
+            ValueError: If `media_encoding_policy` is not a valid
+                [`MediaEncodingPolicy`][mistral_common.tokens.tokenizers.base.MediaEncodingPolicy].
             MistralCommonException: If request validation fails under `self.mode`
                 (see
                 [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]).
         """
-        if max_model_input_len is not None:
-            warn_once(
-                key="MistralTokenizer.encode_chat_completion.max_model_input_len",
-                message=(
-                    "`MistralTokenizer.encode_chat_completion(max_model_input_len=...)` is deprecated and will be "
-                    "removed in 2.0.0. Truncate the conversation before encoding instead."
-                ),
-                category=DeprecationWarning,
-                stacklevel=3,
-            )
-
-        if max_model_input_len is None and request.truncate_for_context_length:
-            # the max_model_input_len arg should not be optional ;
-            # but this function is used in many small scripts that have no use
-            # for truncation, and don't provide the max model len
-            raise TokenizerException(
-                "encoding a chat completion request with truncation, but no max model len was provided",
-            )
+        media_encoding_policy = MediaEncodingPolicy(media_encoding_policy)
 
         if self.mode == ValidationMode.serving and request.model is None:
             raise InvalidRequestException("Model name parameter is required for serving mode")
 
         normalized_request = self._instruct_request_normalizer.from_chat_completion_request(request)
-        instruct_request = self._chat_completion_request_validator.validate_request(normalized_request)
+        instruct_request = self._instruct_request_validator.validate_request(normalized_request)
 
-        if request.truncate_for_context_length:
-            instruct_request.truncate_at_max_tokens = max_model_input_len
-
-        return self.instruct_tokenizer.encode_instruct(instruct_request)
+        return self.instruct_tokenizer.encode_instruct(
+            instruct_request,
+            media_encoding_policy=media_encoding_policy,
+        )
 
     def encode_transcription(self, request: TranscriptionRequest) -> TokenizedType:
         r"""Encode a transcription request into tokens.
@@ -449,7 +443,14 @@ class MistralTokenizer(
 
         Returns:
             The tokenized transcription request.
+
+        Raises:
+            InvalidRequestException: If request parameters are incompatible with
+                the tokenizer's transcription configuration.
+            UnsupportedTokenizerFeatureException: If the tokenizer does not
+                support transcription or lacks required audio special tokens.
         """
+        request = self._instruct_request_validator.validate_transcription_request(request)
         return self.instruct_tokenizer.encode_transcription(request)
 
     def encode_speech_request(self, request: SpeechRequest) -> TokenizedType:
@@ -460,7 +461,14 @@ class MistralTokenizer(
 
         Returns:
             The tokenized speech request.
+
+        Raises:
+            InvalidRequestException: If request parameters are invalid (e.g.
+                neither `ref_audio` nor `voice` is provided, or `voice` is unknown).
+            UnsupportedTokenizerFeatureException: If the tokenizer does not
+                support speech synthesis or lacks required audio special tokens.
         """
+        request = self._instruct_request_validator.validate_speech_request(request)
         return self.instruct_tokenizer.encode_speech_request(request)
 
     def encode_fim(self, request: FIMRequest) -> TokenizedType:
@@ -474,7 +482,12 @@ class MistralTokenizer(
 
         Returns:
             The tokenized fill-in-the-middle request.
+
+        Raises:
+            InvalidRequestException: If FIM validation fails (e.g. missing
+                `[PREFIX]` or `[SUFFIX]` special tokens).
         """
+        request = self._instruct_request_validator.validate_fim_request(request)
         return self.instruct_tokenizer.encode_fim(request)
 
     def decode(self, tokens: list[int], special_token_policy: SpecialTokenPolicy = SpecialTokenPolicy.IGNORE) -> str:

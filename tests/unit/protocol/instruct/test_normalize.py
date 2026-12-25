@@ -35,6 +35,7 @@ from mistral_common.protocol.instruct.normalize import (
     InstructRequestNormalizerV7,
     InstructRequestNormalizerV13,
     InstructRequestNormalizerV15,
+    _aggregate_content_chunks_impl,
     get_normalizer,
 )
 from mistral_common.protocol.instruct.request import (
@@ -2006,3 +2007,23 @@ class TestCrossVersionNormalization:
         ]
         assert isinstance(normalized.messages[1], FinetuningAssistantMessage)
         assert normalized.messages[1].weight == 0.5
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.name)
+    def test_leading_tool_message_does_not_prepend_empty_user(self, version: TokenizerVersion) -> None:
+        tool_message = ToolMessage(content="result", tool_call_id="123456789")
+        user_message = UserMessage(content="hello")
+        request = ChatCompletionRequest[ChatMessage](messages=[tool_message, user_message])
+        normalized = _normalizer_for(version).from_chat_completion_request(request)
+        assert normalized.messages == [tool_message, user_message]
+
+
+@pytest.mark.parametrize(
+    argnames=("bad_content", "expected_type"),
+    argvalues=[(123, "int"), (0, "int"), ({}, "dict")],
+    ids=["truthy-int", "falsy-int", "empty-dict"],
+)
+def test_aggregate_content_chunks_impl_rejects_unexpected_type(bad_content: Any, expected_type: str) -> None:
+    with pytest.raises(
+        expected_exception=InvalidRequestException, match=rf"Unexpected message content type: {expected_type}"
+    ):
+        _aggregate_content_chunks_impl(contents=[bad_content], msg_join_str="\n\n", chunk_join_str="\n\n")

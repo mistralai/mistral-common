@@ -35,7 +35,13 @@ TEKKENIZER = Tekkenizer(
 LLG_TOKENIZER = MistralLLGTokenizer(TEKKENIZER)
 MISTRAL_TOKENIZER = MistralTokenizer(
     InstructTokenizerV7(TEKKENIZER),
-    validator=get_validator(TEKKENIZER.version, mode=ValidationMode.test),
+    validator=get_validator(
+        TEKKENIZER.version,
+        mode=ValidationMode.test,
+        image_config=None,
+        audio_config=None,
+        special_tokens=TEKKENIZER.special_tokens,
+    ),
     request_normalizer=get_normalizer(TEKKENIZER.version, TEKKENIZER.model_settings_builder),
 )
 LL_TOKENIZER = from_mistral_tokenizer(MISTRAL_TOKENIZER)
@@ -155,6 +161,16 @@ class TestMistralLLGTokenizer:
         )
         with pytest.raises(ValueError, match="Duplicate special token"):
             MistralLLGTokenizer(tekkenizer)
+
+    def test_init_rejects_inconsistent_special_token_count(self) -> None:
+        # A Tekkenizer built by its constructor always has at least `num_special_tokens` words,
+        # so this defensive check is only reachable with an inconsistent tokenizer object.
+        mock_tokenizer = MagicMock(spec=Tekkenizer)
+        mock_tokenizer.n_words = 1
+        mock_tokenizer.num_special_tokens = 2
+        mock_tokenizer.id_to_piece.return_value = "<unk>"
+        with pytest.raises(ValueError, match="Expected 2 special tokens, but found 1"):
+            MistralLLGTokenizer(mock_tokenizer)
 
 
 class TestFromMistralTokenizer:

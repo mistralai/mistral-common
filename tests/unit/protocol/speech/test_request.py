@@ -1,6 +1,7 @@
 import base64
 import io
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -11,6 +12,19 @@ from mistral_common.exceptions import AudioDecodeException
 from mistral_common.protocol.speech.request import SpeechRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from tests.unit.protocol.audio_helpers import assert_audio_buffer, audio_bytes
+
+
+@pytest.mark.parametrize("buffering", [-1, 0])
+def test_speech_request_from_openai_reads_open_binary_file(
+    audio_samples: np.ndarray, tmp_path: Path, buffering: int
+) -> None:
+    raw_audio = audio_bytes(samples=audio_samples, fmt="wav")
+    path = tmp_path / "reference.wav"
+    path.write_bytes(raw_audio)
+    expected = SpeechRequest.from_openai({"input": "Hello", "ref_audio": io.BytesIO(raw_audio)})
+
+    with path.open("rb", buffering=buffering) as ref_audio:
+        assert SpeechRequest.from_openai({"input": "Hello", "ref_audio": ref_audio}) == expected
 
 
 def test_speech_request_from_openai_filters_instructions_and_decodes_reference_audio(audio_samples: np.ndarray) -> None:
@@ -68,6 +82,14 @@ def test_speech_request_from_openai_rejects_undecodable_reference_audio(ref_audi
         SpeechRequest.from_openai({"input": "Hello world", "ref_audio": io.BytesIO(ref_audio)}, strict=strict)
 
 
+def test_speech_request_from_openai_downmixes_multichannel() -> None:
+    samples = np.array([[0.5, -0.25], [-0.5, 0.25]], dtype=np.float32)
+    raw_audio = audio_bytes(samples=samples, fmt="wav")
+    request = SpeechRequest.from_openai({"input": "Hello", "ref_audio": io.BytesIO(raw_audio)})
+    assert isinstance(request.ref_audio, str)
+    np.testing.assert_array_equal(Audio.from_base64(request.ref_audio).audio_array, samples.mean(axis=1))
+
+
 @pytest.mark.parametrize(
     ("fmt", "representation"),
     [
@@ -97,6 +119,14 @@ def test_speech_request_to_openai_exports_reference_audio_and_from_openai_canoni
     }
     assert_audio_buffer(buffer=exported["ref_audio"], raw_audio=raw_audio, fmt=fmt, samples=audio_samples)
     assert SpeechRequest.from_openai(exported) == SpeechRequest(input="Hello world", ref_audio=canonical_audio)
+
+
+@pytest.mark.parametrize("representation", ["base64", "bytes"])
+def test_speech_request_to_openai_names_extensible_wav_as_wav(representation: str) -> None:
+    raw_audio = audio_bytes(samples=np.zeros(160, dtype=np.float32), fmt="WAVEX")
+    audio = base64.b64encode(raw_audio).decode("ascii") if representation == "base64" else raw_audio
+
+    assert SpeechRequest(input="Hello", ref_audio=audio).to_openai()["ref_audio"].name == "audio.wav"
 
 
 def test_speech_request_to_openai_rejects_invalid_reference_audio_bytes() -> None:
@@ -182,3 +212,57 @@ def test_speech_request_openai_round_trip(
     assert SpeechRequest.from_openai(exported) == SpeechRequest(
         input="Round trip test", ref_audio=canonical_audio, voice=voice, model="tts-1", random_seed=seed
     )
+
+
+@pytest.mark.parametrize(
+    "seed_value",
+    [
+        pytest.param(0, id="zero"),
+        pytest.param(42, id="positive"),
+    ],
+)
+def test_speech_request_from_openai_preserves_random_seed(seed_value: int) -> None:
+    request = SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": "female", "random_seed": seed_value})
+
+    assert request.random_seed == seed_value
+
+
+@pytest.mark.parametrize(
+    ("seed", "random_seed"),
+    [
+        pytest.param(1, 2, id="both-ints"),
+        pytest.param(None, 42, id="seed-none-random-seed-int"),
+        pytest.param(42, None, id="seed-int-random-seed-none"),
+    ],
+)
+def test_speech_request_from_openai_rejects_both_seed_and_random_seed(
+    seed: int | None, random_seed: int | None
+) -> None:
+    with pytest.raises(ValueError, match="Cannot specify both `seed` and `random_seed`"):
+        SpeechRequest.from_openai(
+            openai_request={"input": "Hello", "voice": "female", "seed": seed, "random_seed": random_seed}
+        )
+
+
+@pytest.mark.parametrize(
+    "voice_payload",
+    [
+        pytest.param({}, id="empty-dict"),
+        pytest.param({"name": "secret-voice-name"}, id="missing-id-key"),
+    ],
+)
+def test_speech_request_from_openai_rejects_voice_dict_without_id(voice_payload: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="Voice object must contain an 'id' key") as exc_info:
+        SpeechRequest.from_openai(openai_request={"input": "Hello", "voice": voice_payload})
+    assert "secret-voice-name" not in str(exc_info.value)
+
+
+def test_speech_request_json_serializes_bytes_as_base64() -> None:
+    request = SpeechRequest(input="Hello", ref_audio=b"RIFF\xff\xfb\xef")
+    expected = SpeechRequest(input="Hello", ref_audio=base64.b64encode(b"RIFF\xff\xfb\xef").decode("ascii"))
+
+    assert SpeechRequest.model_validate_json(request.model_dump_json()) == expected
+
+
+def test_speech_request_json_serializes_missing_reference_audio_as_null() -> None:
+    assert SpeechRequest(input="Hello", voice="female").model_dump(mode="json")["ref_audio"] is None

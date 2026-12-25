@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 import pytest
 import requests
-from PIL import Image
+from PIL import Image, ImageOps
 
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
 from mistral_common.tokens.tokenizers.image import (
@@ -21,6 +22,7 @@ from mistral_common.tokens.tokenizers.image import (
     normalize,
     transform_image,
 )
+from tests.utils.image import asymmetric_rgb_image, encode_image_with_exif_orientation
 
 _SPECIAL_IDS = SpecialImageIDs(img=0, img_break=1, img_end=2)
 
@@ -152,6 +154,46 @@ def test_image_from_chunk_file_uri_os_error_without_errno_does_not_leak_path(tmp
         image_from_chunk(chunk=ImageURLChunk(image_url=url))
 
     _assert_anonymized_file_uri_error(e.value, url=url, path=path)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("httpfoo://example.com/image.png", id="http-prefix-scheme"),
+        pytest.param("http:/example.com/image.png", id="http-single-slash"),
+        pytest.param("https:example.com/image.png", id="https-no-slashes"),
+        pytest.param("http_image.png", id="http-prefixed-filename"),
+        pytest.param("ftp://example.com/image.png", id="ftp-scheme"),
+    ],
+)
+def test_image_from_chunk_unsupported_scheme_raises_value_error(url: str) -> None:
+    with (
+        patch("mistral_common.tokens.tokenizers.image.download_image") as mock_download,
+        pytest.raises(
+            ValueError,
+            match=r"^Unsupported image URL scheme: expected data:, file://, http://, or https://\.$",
+        ),
+    ):
+        image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    mock_download.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://example.com/image.png", id="http"),
+        pytest.param("https://example.com/image.png", id="https"),
+    ],
+)
+def test_image_from_chunk_http_and_https_download_image(url: str) -> None:
+    expected = _create_test_image(size=(8, 8))
+
+    with patch("mistral_common.tokens.tokenizers.image.download_image", return_value=expected) as mock_download:
+        image = image_from_chunk(chunk=ImageURLChunk(image_url=url))
+
+    assert image is expected
+    mock_download.assert_called_once_with(url=url, timeout=None)
 
 
 @pytest.mark.parametrize("spatial_merge_size", [1, 2])
@@ -318,3 +360,129 @@ def test_transform_image_returns_float32() -> None:
     pil_img = _create_test_image((128, 128))
     transformed = transform_image(pil_img, (64, 64))
     assert transformed.dtype == np.float32, f"Expected float32 but got {transformed.dtype}"
+
+
+def test_transform_image_uses_inter_area_interpolation() -> None:
+    rng = np.random.default_rng(0)
+    raw = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+    pil_img = Image.fromarray(raw)
+    target_size = (32, 32)
+
+    transformed = transform_image(image=pil_img, new_size=target_size)
+    expected_area = normalize(
+        np_image=cv2.resize(raw.astype(np.float32), target_size, interpolation=cv2.INTER_AREA),
+        mean=DATASET_MEAN,
+        std=DATASET_STD,
+    )
+    cubic = normalize(
+        np_image=cv2.resize(raw.astype(np.float32), target_size, interpolation=cv2.INTER_CUBIC),
+        mean=DATASET_MEAN,
+        std=DATASET_STD,
+    )
+
+    np.testing.assert_array_equal(transformed, expected_area)
+    assert not np.allclose(transformed, cubic)
+
+
+def _png_with_color_key(key: Any) -> Image.Image:
+    image = Image.new("RGB", (2, 2), (255, 0, 0))
+    image.putpixel((1, 1), (0, 0, 255))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG", transparency=key)
+    return Image.open(BytesIO(buffer.getvalue()))
+
+
+def test_transform_image_composites_rgb_color_key_over_white() -> None:
+    loaded = _png_with_color_key((255, 0, 0))
+    assert loaded.mode == "RGB"
+    keyed = transform_image(loaded, (2, 2))
+    assert np.array_equal(keyed, transform_image(loaded.convert("RGBA"), (2, 2)))
+    assert not np.array_equal(keyed, transform_image(Image.new("RGB", (2, 2), (255, 0, 0)), (2, 2)))
+
+
+@pytest.mark.parametrize("key", ["text chunk", (65535, 0, 0)])  # a PNG text chunk, a 16-bit color key
+def test_transform_image_ignores_non_color_key_transparency(key: Any) -> None:
+    loaded = _png_with_color_key((255, 0, 0))
+    loaded.info["transparency"] = key
+    assert np.array_equal(transform_image(loaded, (2, 2)), transform_image(loaded.convert("RGB"), (2, 2)))
+
+
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+@pytest.mark.parametrize("source", ["model_construct_chunk", "file_uri"])
+def test_image_from_chunk_applies_exif_orientation(tmp_path: Path, orientation: int, source: str) -> None:
+    raw = encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(12, 8)), orientation=orientation)
+    expected = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+
+    if source == "model_construct_chunk":
+        chunk: ImageChunk | ImageURLChunk = ImageChunk.model_construct(image=Image.open(BytesIO(raw)))
+    else:
+        image_path = tmp_path / f"oriented_{orientation}.png"
+        image_path.write_bytes(raw)
+        chunk = ImageURLChunk(image_url=image_path.as_uri())
+
+    loaded = image_from_chunk(chunk=chunk)
+
+    assert loaded.size == expected.size
+    assert np.array_equal(np.asarray(loaded), np.asarray(expected))
+
+
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+def test_image_encoder_applies_exif_orientation_consistently(orientation: int) -> None:
+    # 48x32 -> 3x2 patches unrotated vs 2x3 patches after 90/270 degree rotation.
+    raw = encode_image_with_exif_orientation(image=asymmetric_rgb_image(size=(48, 32)), orientation=orientation)
+    upright = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+    encoder = _encoder(spatial_merge_size=1)
+    expected = encoder(ImageChunk(image=upright))
+
+    # Swapped dimensions (6 and 8) must produce 2x3 token grid (9 tokens) vs 3x2 (8 tokens).
+    expected_token_count = 9 if orientation in (6, 8) else 8
+    assert len(expected.tokens) == expected_token_count
+
+    encoded = base64.b64encode(raw).decode("ascii")
+    chunks: list[ImageChunk | ImageURLChunk] = [
+        ImageChunk(image=Image.open(BytesIO(raw))),
+        ImageURLChunk(image_url=f"data:image/png;base64,{encoded}"),
+    ]
+    for chunk in chunks:
+        result = encoder(chunk)
+        assert result.tokens == expected.tokens
+        np.testing.assert_array_equal(result.image, expected.image)
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "RGB_color_key", "P_transparency"])
+def test_image_encoder_exif_orientation_preserves_transparency(mode: str) -> None:
+    size = (32, 16)
+    half_box = (0, 0, size[0] // 2, size[1] // 2)
+    if mode == "RGBA":
+        image = Image.new("RGBA", size, (20, 40, 200, 0))
+        image.paste((220, 30, 30, 255), half_box)
+        raw = encode_image_with_exif_orientation(image=image, orientation=6)
+    elif mode == "RGB_color_key":
+        image = Image.new("RGB", size, (255, 0, 0))
+        image.paste((0, 0, 255), half_box)
+        raw = encode_image_with_exif_orientation(image=image, orientation=6, transparency=(255, 0, 0))
+    else:
+        image = Image.new("P", size, 0)
+        image.putpalette([255, 0, 0, 0, 0, 255] + [0] * (254 * 3))
+        image.paste(1, half_box)
+        raw = encode_image_with_exif_orientation(image=image, orientation=6, transparency=0)
+
+    upright = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+    encoder = _encoder(spatial_merge_size=1)
+    expected = encoder(ImageChunk(image=upright))
+
+    encoded = base64.b64encode(raw).decode("ascii")
+    result = encoder(ImageURLChunk(image_url=f"data:image/png;base64,{encoded}"))
+
+    assert result.tokens == expected.tokens
+    np.testing.assert_array_equal(result.image, expected.image)
+
+
+@pytest.mark.parametrize("size", [(0, 40), (40, 0), (0, 0), (0, 5000)])
+def test_image_encoder_rejects_zero_width_or_height(size: tuple[int, int]) -> None:
+    encoder = ImageEncoder(
+        ImageConfig(image_patch_size=16, max_image_size=1024), SpecialImageIDs(img=1, img_break=2, img_end=3)
+    )
+
+    with pytest.raises(ValueError, match=rf"Unsupported image dimensions \(width: {size[0]}, height: {size[1]}\)"):
+        encoder(ImageChunk(image=Image.new("RGB", size)))

@@ -42,8 +42,30 @@
     {%- if content is string -%}
         {{- content -}}
     {%- elif content -%}
+        {%- set _ns_img = namespace(blocks=content, img=none, texts=[], valid=true) -%}
+        {%- if support_images -%}
+            {#- When content has one trailing image preceded only by text blocks, put image first. #}
+            {%- for block in content -%}
+                {%- if block['type'] == 'text' -%}
+                    {%- if block['text'] -%}
+                        {%- if _ns_img.img is not none -%}
+                            {%- set _ns_img.valid = false -%}
+                        {%- else -%}
+                            {%- set _ns_img.texts = _ns_img.texts + [block] -%}
+                        {%- endif -%}
+                    {%- endif -%}
+                {%- elif block['type'] in ['image', 'image_url'] and _ns_img.img is none -%}
+                    {%- set _ns_img.img = block -%}
+                {%- else -%}
+                    {%- set _ns_img.valid = false -%}
+                {%- endif -%}
+            {%- endfor -%}
+            {%- if _ns_img.valid and _ns_img.img is not none and _ns_img.texts | length > 0 -%}
+                {%- set _ns_img.blocks = [_ns_img.img] + _ns_img.texts -%}
+            {%- endif -%}
+        {%- endif -%}
         {%- set _ns = namespace(prev_img=initial_prev_img) -%}
-        {%- for block in content -%}
+        {%- for block in _ns_img.blocks -%}
             {%- if _ns.prev_img and block['type'] == 'text' -%}
                 {{- ' ' -}}
             {%- endif -%}
@@ -137,21 +159,8 @@
         {%- if (ns.index == ns.max_idx_user) and has_tools %}
             {{- available_tools }}
         {%- endif %}
-        {%- if message['content'] is not string and message['content'] %}
-            {#- When content has exactly one image and one text block, put image first. #}
-            {%- if message['content'] | length == 2 and message['content'][0]['type'] == 'text' and message['content'][1]['type'] in ['image', 'image_url'] %}
-                {%- set blocks = [message['content'][1], message['content'][0]] %}
-            {%- else %}
-                {%- set blocks = message['content'] %}
-            {%- endif %}
-            {%- set user_content = blocks %}
-            {%- set inst_tag = '[INST]' %}
-        {%- else %}
-            {%- set user_content = message['content'] %}
-            {%- set inst_tag = '[INST]' ~ (' ' if message['content'] else '') %}
-        {%- endif %}
-        {{- inst_tag -}}
-        {{- render_content(content=user_content, context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=not added_sp) -}}
+        {{- '[INST]' ~ (' ' if message['content'] is string and message['content'] else '') -}}
+        {{- render_content(content=message['content'], context_name='user message content', supported_types_desc='text, image and image_url', support_images=true, initial_prev_img=not added_sp) -}}
         {{- '[/INST]' }}
         {%- if loop.index < loop.length %}
             {%- set ns.add_space=true %}
@@ -185,10 +194,10 @@
                 {%- if id is not defined or id|length != 9 %}
                     {{- raise_exception('Tool call must have an id of 9 characters or numbers.') }}
                 {%- endif %}
-                {%- if arguments is not string %}
-                    {%- set arguments = arguments|tojson|safe %}
-                {%- elif arguments == '' %}
+                {%- if arguments is none or arguments == '' %}
                     {%- set arguments = '{}' %}
+                {%- elif arguments is not string %}
+                    {%- set arguments = arguments|tojson|safe %}
                 {%- endif %}
                 {{- '{"name": "' ~ name ~ '", "arguments": ' ~ arguments ~ ', "id": "' ~ id ~ '"}' }}
                 {%- if loop.length > 1 and loop.index < loop.length %}
@@ -217,7 +226,7 @@
         {%- else %}
             {{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}
         {%- endif %}
-        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT] ' ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
+        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT]' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
         {%- set ns.prev_tool=true %}
         {%- set ns.add_space=true %}
 
