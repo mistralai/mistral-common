@@ -545,6 +545,23 @@ def _generate_available_tools_definition(config: TemplateConfig) -> str:
             ]
         )
 
+    if config.version.supports_model_settings:
+        # Check before filling in the default reasoning effort.
+        conditions = ["has_tools"]
+        if has_reasoning_effort:
+            conditions.append("(reasoning_effort is defined and reasoning_effort is not none)")
+        if has_json_schema:
+            conditions.append("json_schema is not none")
+        lines.extend(
+            [
+                "{%- if ("
+                + " or ".join(conditions)
+                + ") and 'user' not in loop_messages|map(attribute='role')|list %}",
+                "    {{- raise_exception('Explicit model settings and tools require a user message') }}",
+                "{%- endif %}",
+            ]
+        )
+
     if has_reasoning_effort:
         assert config.reasoning_effort_default is not None
         assert config.reasoning_effort_values is not None

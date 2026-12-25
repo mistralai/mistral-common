@@ -684,6 +684,12 @@ class InstructRequestNormalizerV15(
         """
         messages = self._aggregate_messages(request.messages)
         settings = self.build_settings(request)
+        # Settings and tools are emitted at the first user turn. An implicit
+        # reasoning default must not invalidate plain system-only prompts.
+        explicit_effort = request.reasoning_effort is not None and settings.reasoning_effort is not None
+        if messages and (explicit_effort or settings.json_schema is not None or request.tools):
+            if not any(isinstance(message, self._user_message_class) for message in messages):
+                raise InvalidRequestException("Explicit model settings and tools require a user message")
         return self._build_instruct_request(
             messages=messages,
             system_prompt=None,

@@ -405,6 +405,11 @@ class MistralTokenizer(
         [`ValidationMode`][mistral_common.protocol.instruct.validator.ValidationMode]),
         and tokenizes it. This is the main entry point for chat tokenization.
 
+        V15 encodes tools and model settings at the first user turn. Include a
+        user message when supplying tools, an explicit reasoning effort, or a
+        response schema supported by the tokenizer. Plain system-only prompts
+        remain valid.
+
         Args:
             request: The chat completion request to encode.
             media_encoding_policy: Policy controlling whether media chunks are

@@ -46,7 +46,11 @@ from mistral_common.protocol.instruct.request import (
 )
 from mistral_common.protocol.instruct.tool_calls import Function, FunctionCall, Tool, ToolCall
 from mistral_common.tokens.tokenizers.base import TokenizerVersion
-from mistral_common.tokens.tokenizers.model_settings_builder import ModelSettingsBuilder, ReasoningEffortEnumBuilder
+from mistral_common.tokens.tokenizers.model_settings_builder import (
+    JSONSchemaBuilder,
+    ModelSettingsBuilder,
+    ReasoningEffortEnumBuilder,
+)
 from tests.integration.chat_recipes import PREFIXED_FINAL, build_function_tool, build_user_content_request
 
 REQUEST: ChatCompletionRequest = ChatCompletionRequest(
@@ -1265,6 +1269,29 @@ class TestV15Normalization:
     @pytest.fixture(autouse=True)
     def normalizer_v15(self) -> InstructRequestNormalizerV15:
         return InstructRequestNormalizerV15.normalizer(_V15_BUILDER)
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"reasoning_effort": "high"},
+            {"reasoning_effort": "none"},
+            {"response_format": {"type": "json_object"}},
+            {"tools": [{"type": "function", "function": {"name": "weather", "parameters": {}}}]},
+        ],
+    )
+    def test_system_only_explicit_options(self, options: dict[str, Any]) -> None:
+        builder = ModelSettingsBuilder(reasoning_effort=_V15_BUILDER.reasoning_effort, json_schema=JSONSchemaBuilder())
+        normalizer = InstructRequestNormalizerV15.normalizer(model_settings_builder=builder)
+        request: ChatCompletionRequest = ChatCompletionRequest.model_validate(
+            obj={"messages": [SystemMessage(content="Hello")], **options}
+        )
+        with pytest.raises(InvalidRequestException, match="require a user message"):
+            normalizer.from_chat_completion_request(request=request)
+
+    def test_system_only_default_is_allowed(self, normalizer_v15: InstructRequestNormalizerV15) -> None:
+        request = ChatCompletionRequest(messages=[SystemMessage(content="Hello")])
+        parsed = normalizer_v15.from_chat_completion_request(request=request)
+        assert parsed.messages == request.messages
 
     @pytest.mark.parametrize("reasoning_effort", [ReasoningEffort.none, ReasoningEffort.high])
     def test_assert_parsed_settings(
