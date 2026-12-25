@@ -45,6 +45,7 @@ class _AudioManifestEntry:
     dtype: str
     sampling_rate: int
     format: str
+    subtype: str | None
 
 
 @dataclass(frozen=True)
@@ -213,12 +214,19 @@ def _validate_audio_entry(*, value: Any, case_id: str, entry_index: int) -> _Aud
         field="format",
         non_empty=True,
     )
+    raw_subtype = _required_field(record=entry, field="subtype", context=context)
+    subtype = (
+        None
+        if raw_subtype is None
+        else _require_string(value=raw_subtype, context=context, field="subtype", non_empty=True)
+    )
     return _AudioManifestEntry(
         path=path,
         shape=shape,
         dtype=dtype,
         sampling_rate=sampling_rate,
         format=audio_format,
+        subtype=subtype,
     )
 
 
@@ -352,6 +360,7 @@ def load_expected_success(
             ),
             sampling_rate=audio_entry.sampling_rate,
             format=audio_entry.format,
+            subtype=audio_entry.subtype,
         )
         for index, audio_entry in enumerate(manifest.audios)
     ]

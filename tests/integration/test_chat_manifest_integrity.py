@@ -383,6 +383,47 @@ def test_npz_archive_renamed_as_npy_is_rejected(manifest_dir: Path) -> None:
             r"audio entry 0.*field 'dtype'.*must be a non-empty string",
             id="dtype-audio-empty",
         ),
+        pytest.param(
+            {
+                "audios": [
+                    {"path": "audios/0.npy", "shape": [4], "dtype": "float32", "sampling_rate": 16000, "format": "wav"}
+                ]
+            },
+            r"audio entry 0.*missing required field 'subtype'",
+            id="entry-missing-audio-subtype",
+        ),
+        pytest.param(
+            {
+                "audios": [
+                    {
+                        "path": "audios/0.npy",
+                        "shape": [4],
+                        "dtype": "float32",
+                        "sampling_rate": 16000,
+                        "format": "wav",
+                        "subtype": 7,
+                    }
+                ]
+            },
+            r"audio entry 0.*field 'subtype'.*must be a non-empty string",
+            id="entry-type-audio-subtype",
+        ),
+        pytest.param(
+            {
+                "audios": [
+                    {
+                        "path": "audios/0.npy",
+                        "shape": [4],
+                        "dtype": "float32",
+                        "sampling_rate": 16000,
+                        "format": "wav",
+                        "subtype": "",
+                    }
+                ]
+            },
+            r"audio entry 0.*field 'subtype'.*must be a non-empty string",
+            id="entry-empty-audio-subtype",
+        ),
     ],
 )
 def test_manifest_rejects_invalid_payload(manifest_dir: Path, payload: dict[str, Any], message: str) -> None:

@@ -451,7 +451,7 @@ class AudioChunk(BaseContentChunk):
         Returns:
             An AudioChunk instance initialized with the audio data.
         """
-        return cls(input_audio=audio.to_base64(audio.format, False))
+        return cls(input_audio=audio.to_base64(format=audio.format, prefix=False, subtype=audio.subtype))
 
     def to_openai(self) -> dict[str, Any]:
         r"""Convert the chunk to the OpenAI format.

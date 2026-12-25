@@ -80,7 +80,7 @@ def test_public_multichannel_matches_mono_transcription(
     assert isinstance(request.audio, bytes)
     stereo, sample_rate = sf.read(io.BytesIO(request.audio), dtype="float32", always_2d=True)
     mono = io.BytesIO()
-    sf.write(file=mono, data=stereo.mean(axis=1), samplerate=sample_rate, format="WAV", subtype="FLOAT")
+    sf.write(file=mono, data=stereo.mean(axis=1), samplerate=sample_rate, format="WAV", subtype="PCM_16")
     tokenizer = public_tokenizer(configuration)
     actual = tokenizer.encode_transcription(request)
     expected = tokenizer.encode_transcription(request.model_copy(update={"audio": mono.getvalue()}))

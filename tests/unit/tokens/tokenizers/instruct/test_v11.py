@@ -389,7 +389,9 @@ _BLUE_4X4_IMAGE = np.broadcast_to(
     )[:, None, None],
     shape=(3, 4, 4),
 )
-_SILENT_AUDIO = Audio(audio_array=np.zeros(shape=2400, dtype=np.float32), sampling_rate=24_000, format="wav")
+_SILENT_AUDIO = Audio(
+    audio_array=np.zeros(shape=2400, dtype=np.float32), sampling_rate=24_000, format="wav", subtype="PCM_16"
+)
 
 _IMAGE_USER_TOKENS = [1, 3, 10, 10, 12, 10, 10, 13, 197, 4]
 _AUDIO_USER_TOKENS = [1, 3, 25, 24, 24, 4]

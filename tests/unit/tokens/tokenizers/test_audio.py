@@ -310,6 +310,8 @@ def test_streaming_delay_accepts_zero_and_none() -> None:
     assert encoder.encode_streaming_tokens(transcription_delay_ms=0) == [39] * 16
     assert encoder.encode_streaming_tokens(transcription_delay_ms=None) == [39] * 22
     left_zero, right_zero = encoder.get_padding_audio(transcription_delay_ms=0)
+    assert left_zero.subtype is None
+    assert right_zero.subtype is None
     assert left_zero.audio_array.shape[0] == 16 * config.raw_audio_length_per_tok
     assert (
         right_zero.audio_array.shape[0]
@@ -723,3 +725,89 @@ def test_from_base64_rejects_malformed_data_url() -> None:
     r"""Reject a malformed data URL before attempting to decode."""
     with pytest.raises(ValueError, match="Invalid base64 data URL"):
         Audio.from_base64("data:text/plain,hello")
+
+
+@pytest.mark.parametrize(
+    ("target_format", "expected_subtype"),
+    [
+        ("wav", "PCM_16"),
+        ("mp3", "MPEG_LAYER_III"),
+    ],
+)
+def test_audio_to_base64_default_subtype_uses_format_default(target_format: str, expected_subtype: str) -> None:
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    source = io.BytesIO()
+    sf.write(file=source, data=signal, samplerate=16_000, format="WAV", subtype="PCM_24")
+
+    audio = Audio.from_bytes(audio_bytes=source.getvalue(), strict=True)
+    assert audio.subtype == "PCM_24"
+
+    # Default subtype=None uses the target format's default regardless of audio.subtype.
+    encoded = base64.b64decode(audio.to_base64(format=target_format))
+    with sf.SoundFile(io.BytesIO(encoded)) as encoded_file:
+        assert encoded_file.format == target_format.upper()
+        assert encoded_file.subtype == expected_subtype
+
+
+@pytest.mark.parametrize(
+    ("target_format", "requested_subtype", "expected_subtype"),
+    [
+        ("wav", "pcm_24", "PCM_24"),
+        ("wav", "FLOAT", "FLOAT"),
+        ("flac", "PCM_24", "PCM_24"),
+    ],
+)
+def test_audio_to_base64_applies_explicit_subtype(
+    target_format: str, requested_subtype: str, expected_subtype: str
+) -> None:
+    signal = np.array([2**-20, -(2**-20), 2**-19], dtype=np.float32)
+    audio = Audio(audio_array=signal, sampling_rate=16_000, format="wav")
+
+    reencoded = base64.b64decode(audio.to_base64(format=target_format, subtype=requested_subtype))
+    with sf.SoundFile(io.BytesIO(reencoded)) as encoded_file:
+        assert encoded_file.format == target_format.upper()
+        assert encoded_file.subtype == expected_subtype
+        np.testing.assert_array_equal(encoded_file.read(dtype="float32"), signal)
+
+
+def test_audio_init_and_from_bytes_preserve_subtype() -> None:
+    mock_file = MagicMock()
+    mock_file.__enter__.return_value = mock_file
+    mock_file.__exit__.return_value = None
+    mock_file.read.return_value = np.zeros(16, dtype=np.float32)
+    mock_file.samplerate = 16_000
+    mock_file.format = "MP3"
+    mock_file.subtype = "MPEG_LAYER_II"
+
+    constructed = Audio(
+        audio_array=np.zeros(16, dtype=np.float32),
+        sampling_rate=16_000,
+        format="wav",
+        subtype="not_a_subtype",
+    )
+    assert constructed.subtype == "NOT_A_SUBTYPE"
+
+    with patch("mistral_common.tokens.tokenizers.audio.sf.SoundFile", return_value=mock_file):
+        decoded = Audio.from_bytes(audio_bytes=b"dummy", strict=True)
+
+    assert decoded.format == "mp3"
+    assert decoded.subtype == "MPEG_LAYER_II"
+
+
+@pytest.mark.parametrize(
+    ("format", "subtype"),
+    [
+        ("wav", "NOT_A_SUBTYPE"),
+        ("wav", "MPEG_LAYER_III"),
+        ("mp3", "MPEG_LAYER_II"),
+    ],
+)
+def test_audio_to_base64_raises_on_unwritable_subtype(format: str, subtype: str) -> None:
+    audio = Audio(audio_array=np.zeros(16, dtype=np.float32), sampling_rate=16_000, format=format)
+    with pytest.raises((ValueError, sf.SoundFileError)):
+        audio.to_base64(format=format, subtype=subtype)
+
+
+def test_audio_init_defaults_subtype_to_none() -> None:
+    audio = Audio(audio_array=np.zeros(16, dtype=np.float32), sampling_rate=16_000, format="wav")
+    assert audio.subtype is None

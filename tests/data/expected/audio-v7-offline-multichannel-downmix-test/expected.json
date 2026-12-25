@@ -36,7 +36,8 @@
       ],
       "dtype": "float32",
       "sampling_rate": 24000,
-      "format": "wav"
+      "format": "wav",
+      "subtype": "PCM_16"
     }
   ]
 }

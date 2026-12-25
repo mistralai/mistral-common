@@ -3,13 +3,10 @@ from typing import Any
 
 from pydantic import model_validator
 
-from mistral_common.imports import assert_soundfile_installed, is_soundfile_installed
+from mistral_common.imports import assert_soundfile_installed
 from mistral_common.protocol.base import BaseCompletionRequest
 from mistral_common.protocol.instruct.chunk import SerializableAudio, _detect_audio_format
 from mistral_common.tokens.tokenizers.audio import Audio
-
-if is_soundfile_installed():
-    import soundfile as sf
 
 
 class SpeechRequest(BaseCompletionRequest):
@@ -77,10 +74,7 @@ class SpeechRequest(BaseCompletionRequest):
             else:
                 audio = Audio.from_base64(self.ref_audio)
                 fmt = audio.format.lower()
-
-                buffer = io.BytesIO()
-                sf.write(buffer, audio.audio_array, audio.sampling_rate, format=audio.format)
-                buffer.seek(0)
+                buffer = audio._to_bytes_io(format=fmt, subtype=audio.subtype)
 
             # OpenAI's client uses the filename extension from .name to set the Content-Type.
             buffer.name = f"audio.{fmt}"
@@ -138,7 +132,7 @@ class SpeechRequest(BaseCompletionRequest):
             if isinstance(audio_bytes, bytes):
                 audio = Audio.from_bytes(audio_bytes, strict=strict)
                 assert audio.format is not None, f"Audio format must be set, got {audio.format=}"
-                converted_dict["ref_audio"] = audio.to_base64(audio.format)
+                converted_dict["ref_audio"] = audio.to_base64(format=audio.format, subtype=audio.subtype)
             else:
                 converted_dict["ref_audio"] = audio_bytes
 

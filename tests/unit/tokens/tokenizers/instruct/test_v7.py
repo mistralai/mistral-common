@@ -512,7 +512,9 @@ _NO_AUDIO_SYSTEM_MESSAGE_PREFIXED_FINAL_EXPECTED = Tokenized(
 _NO_AUDIO_SYSTEM_MESSAGE_TOOLS_MULTITURN_EXPECTED = Tokenized(
     tokens=_NO_AUDIO_SYSTEM_MESSAGE_TOOLS_MULTITURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
-_SILENT_AUDIO = Audio(audio_array=np.zeros(shape=2400, dtype=np.float32), sampling_rate=24_000, format="wav")
+_SILENT_AUDIO = Audio(
+    audio_array=np.zeros(shape=2400, dtype=np.float32), sampling_rate=24_000, format="wav", subtype="PCM_16"
+)
 _SPM_PATCH2_IMAGE_USER_EXPECTED = Tokenized(
     tokens=_SPM_PATCH2_IMAGE_USER_TOKENS, images=[_RED_4X4_IMAGE], media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )

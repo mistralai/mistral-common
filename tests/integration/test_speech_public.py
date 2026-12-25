@@ -58,7 +58,7 @@ def test_public_multichannel_matches_mono_speech(
     assert isinstance(request.ref_audio, bytes)
     stereo, sample_rate = sf.read(io.BytesIO(request.ref_audio), dtype="float32", always_2d=True)
     mono = io.BytesIO()
-    sf.write(file=mono, data=np.mean(stereo, axis=1), samplerate=sample_rate, format="WAV", subtype="FLOAT")
+    sf.write(file=mono, data=np.mean(stereo, axis=1), samplerate=sample_rate, format="WAV", subtype="PCM_16")
     tokenizer = public_tokenizer(SYNTHETIC_V7_SPEECH_AUDIO_TEST)
     actual = tokenizer.encode_speech_request(request)
     expected = tokenizer.encode_speech_request(request.model_copy(update={"ref_audio": mono.getvalue()}))
