@@ -7,6 +7,7 @@ from mistral_common.experimental.utils import (
 )
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy, Tokenizer, TokenizerVersion
+from mistral_common.utils.json_utils import dumps_json
 
 
 class InvalidToolCallError(ValueError):
@@ -75,7 +76,7 @@ def _decode_tool_call_arguments(args_tokens: list[int], tokenizer: Tokenizer) ->
     if not isinstance(arguments, dict):
         raise InvalidArgsToolCallError("Invalid tool call arguments tokenization. Expected a dict.")
 
-    return json.dumps(arguments, ensure_ascii=False)
+    return dumps_json(value=arguments)
 
 
 def _decode_tool_calls_v2_up_to_v7(tool_call_tokens: list[int], tokenizer: Tokenizer) -> list[ToolCall]:

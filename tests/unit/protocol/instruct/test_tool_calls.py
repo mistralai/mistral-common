@@ -197,6 +197,11 @@ def test_function_call_validate_arguments_dict_preserves_utf8() -> None:
     assert function_call.arguments == '{"city": "München", "unit": "°C"}'
 
 
+def test_function_call_validate_arguments_dict_keeps_unpaired_surrogate_escaped() -> None:
+    function_call = FunctionCall.model_validate({"name": "echo", "arguments": {"text": "nice \ud83d café"}})
+    assert function_call.arguments == r'{"text": "nice \ud83d café"}'
+
+
 def test_function_call_validate_arguments_str_preserved_verbatim() -> None:
     raw = '{"city": "M\\u00fcnchen"}'
     function_call = FunctionCall(name="get_weather", arguments=raw)

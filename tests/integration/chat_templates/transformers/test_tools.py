@@ -242,6 +242,50 @@ class TestV2V3ToolResultParity:
             )
 
 
+class TestUnpairedSurrogateToolCallParity:
+    @pytest.mark.parametrize("config", _V2_V3_CONFIGS, ids=[format_config_id(c) for c in _V2_V3_CONFIGS])
+    def test_unpaired_surrogate_in_tool_call_arguments_renders_like_tokenizer(
+        self, config: TestConfig, tmp_path: Path
+    ) -> None:
+        # A string cut in the middle of an emoji arrives as a JSON escape such as
+        # `\ud83d`. The template keeps that escape; the tokenizer must too,
+        # instead of writing a raw surrogate that UTF-8 cannot hold.
+        if config.spm:
+            tokenizer_path = build_spm_path(config=config, output_dir=tmp_path)
+        else:
+            tokenizer_path = build_tekken_json(config=config, output_dir=tmp_path)
+            mistral_tokenizer = MistralTokenizer.from_file(tokenizer_filename=str(tokenizer_path), mode=ValidationMode.test)
+            chat_template = build_chat_template(config=build_template_config(config=config))
+            openai_conv: dict[str, Any] = {
+                "messages": [
+                    {"role": "user", "content": "Check status"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "abc123def",
+                                "type": "function",
+                                "function": {"name": "check", "arguments": r'{"text": "nice \ud83d"}'},
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "abc123def", "name": "check", "content": "ok"},
+                ],
+                "tools": [{"type": "function", "function": {"name": "check", "parameters": {"type": "object"}}}],
+            }
+            request = ChatCompletionRequest.from_openai(**copy.deepcopy(openai_conv))
+            rendered = encode_transformers_from_openai(
+                chat_template=chat_template,
+                openai_request=copy.deepcopy(openai_conv),
+            )
+            assert rendered == encode_mistral_common(
+                mistral_tokenizer=mistral_tokenizer,
+                chat_request=request,
+                spm=config.spm,
+            ), f"Mismatch for {format_config_id(config)} with unpaired surrogate tool call arguments"
+
+
 class TestToolCallArgumentsParity:
     @pytest.mark.parametrize("config", _TOOLS_CONFIGS, ids=[format_config_id(c) for c in _TOOLS_CONFIGS])
     def test_null_and_empty_tool_call_arguments_render_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:

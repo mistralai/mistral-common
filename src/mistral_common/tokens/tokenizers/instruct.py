@@ -45,6 +45,7 @@ from mistral_common.tokens.tokenizers.base import (
 )
 from mistral_common.tokens.tokenizers.image import ImageEncoder
 from mistral_common.tokens.tokenizers.tekken import Tekkenizer
+from mistral_common.utils.json_utils import dumps_json
 
 
 class InstructTokenizerBase(InstructTokenizer, Generic[InstructRequestType, FIMRequestType, TokenizedType]):
@@ -571,7 +572,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
 
         if do_encode_tools_settings and available_tools:
             tools = [tool.model_dump(exclude={"function": {"strict": True}}) for tool in available_tools]
-            tools_json_tokens = self.tokenizer.encode(json.dumps(tools, ensure_ascii=False), bos=False, eos=False)
+            tools_json_tokens = self.tokenizer.encode(dumps_json(value=tools), bos=False, eos=False)
             tools_settings_tokens.extend(
                 [
                     self.BEGIN_AVAILABLE_TOOLS,
@@ -645,7 +646,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             return [], [], []
 
         # Currently only supports single tool results
-        tool_result_str = json.dumps([self._prepare_tool_result(message)], ensure_ascii=False)
+        tool_result_str = dumps_json(value=[self._prepare_tool_result(message)])
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,
             *self.tokenizer.encode(tool_result_str, bos=False, eos=False),
@@ -672,7 +673,7 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
         prepared_tool_calls = []
         for tool_call in message.tool_calls:
             prepared_tool_calls.append(self._prepare_function_call(tool_call))
-        tool_call_str = json.dumps(prepared_tool_calls, ensure_ascii=False)
+        tool_call_str = dumps_json(value=prepared_tool_calls)
         curr_tokens = [
             self.TOOL_CALLS,
             *self.tokenizer.encode(tool_call_str, bos=False, eos=False),
@@ -817,7 +818,7 @@ class InstructTokenizerV3(InstructTokenizerV2, Generic[InstructRequestType, FIMR
         Returns:
             The encoded tokens, images, and audios.
         """
-        tool_result_str = json.dumps(self._prepare_tool_result(message), ensure_ascii=False)
+        tool_result_str = dumps_json(value=self._prepare_tool_result(message))
         curr_tokens = [
             self.BEGIN_TOOL_RESULTS,
             *self.tokenizer.encode(tool_result_str, bos=False, eos=False),
@@ -1448,7 +1449,7 @@ class InstructTokenizerV11(InstructTokenizerV7):
                 *self.tokenizer.encode(prepared["name"], bos=False, eos=False),
                 *ids,
                 self.ARGS,
-                *self.tokenizer.encode(json.dumps(prepared["arguments"], ensure_ascii=False), bos=False, eos=False),
+                *self.tokenizer.encode(dumps_json(value=prepared["arguments"]), bos=False, eos=False),
             ]
         return curr_tokens
 
@@ -1495,7 +1496,7 @@ class InstructTokenizerV13(InstructTokenizerV11):
                 self.TOOL_CALLS,
                 *self.tokenizer.encode(prepared["name"], bos=False, eos=False),
                 self.ARGS,
-                *self.tokenizer.encode(json.dumps(prepared["arguments"], ensure_ascii=False), bos=False, eos=False),
+                *self.tokenizer.encode(dumps_json(value=prepared["arguments"]), bos=False, eos=False),
             ]
         return curr_tokens
 
@@ -1602,7 +1603,7 @@ class InstructTokenizerV15(InstructTokenizerV13):
         # Sort only top-level setting names: a recursive sort would reorder the user's JSON schema,
         # whose property order conveys the intended generation order.
         ordered = {k: dumped[k] for k in sorted(dumped)}
-        dumped_settings = json.dumps(obj=ordered, ensure_ascii=False)
+        dumped_settings = dumps_json(value=ordered)
         setting_json_tokens = self.tokenizer.encode(dumped_settings, bos=False, eos=False)
         settings_tokens = [
             self.BEGIN_MODEL_SETTINGS,
