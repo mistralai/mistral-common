@@ -27,6 +27,7 @@ from mistral_common.protocol.instruct.request import ChatCompletionRequest, Inst
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
 from mistral_common.tokens.tokenizers.base import InstructRequestType, TokenizerVersion
 from mistral_common.tokens.tokenizers.model_settings_builder import ModelSettingsBuilder
+from mistral_common.utils.json_utils import json_dumps
 
 _DEFAULT_JOIN_STR = "\n\n"
 
@@ -227,7 +228,7 @@ class InstructRequestNormalizer(
 
         try:
             parsed_json = json.loads(content)
-            normalized_content = json.dumps(parsed_json, ensure_ascii=False)
+            normalized_content = json_dumps(obj=parsed_json)
         except (ValueError, RecursionError):  # JSONDecodeError, an integer over the int digit limit, or deep nesting
             normalized_content = content
         return normalized_content

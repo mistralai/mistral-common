@@ -1175,6 +1175,28 @@ def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
         )
 
 
+def test_convert_tool_calls_escapes_unpaired_surrogates_in_strict_schema() -> None:
+    tool = ToolProvider.make(
+        name="get_weather",
+        strict=True,
+        parameters={
+            "type": "object",
+            "properties": {"text": {"type": "string", "description": "nice \ud83d"}},
+        },
+    )
+
+    result = _convert_tool_calls(
+        tools=[tool],
+        mode=_GrammarMode.required,
+        parallel_tool_calls=False,
+        get_special_token_id=_stub_get_special_token_id,
+        force_tool_names=False,
+    )
+
+    assert r"\ud83d" in result
+    assert result.encode("utf-8").decode("utf-8") == result
+
+
 @pytest.mark.parametrize(
     ("kwargs", "expects_lark"),
     [

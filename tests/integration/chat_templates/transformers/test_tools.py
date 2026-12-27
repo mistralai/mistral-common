@@ -41,7 +41,13 @@ _V2_V3_PARITY_TOOL_CONTENTS = [
     "-inf",
     "hello",
 ]
-_PARITY_TOOL_CALL_ARGUMENTS: tuple[str | dict[str, object] | None, ...] = (None, "", "{}", {})
+_PARITY_TOOL_CALL_ARGUMENTS: tuple[str | dict[str, object] | None, ...] = (
+    None,
+    "",
+    "{}",
+    {},
+    '{"text": "nice \\ud83d"}',
+)
 
 
 class TestToolCallValidation:
@@ -244,7 +250,7 @@ class TestV2V3ToolResultParity:
 
 class TestToolCallArgumentsParity:
     @pytest.mark.parametrize("config", _TOOLS_CONFIGS, ids=[format_config_id(c) for c in _TOOLS_CONFIGS])
-    def test_null_and_empty_tool_call_arguments_render_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:
+    def test_tool_call_arguments_render_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:
         if config.spm:
             tokenizer_path = build_spm_path(config=config, output_dir=tmp_path)
         else:

@@ -1,6 +1,29 @@
+import json
+
 import pytest
 
-from mistral_common.utils.json_utils import validate_json_schema_by_draft7
+from mistral_common.utils.json_utils import json_dumps, validate_json_schema_by_draft7
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param({"text": "nice \ud83d"}, '{"text": "nice \\ud83d"}', id="high-surrogate"),
+        pytest.param({"text": "nice \udc00"}, '{"text": "nice \\udc00"}', id="low-surrogate"),
+        pytest.param({"\ud83d": "value"}, '{"\\ud83d": "value"}', id="surrogate-key"),
+        pytest.param(
+            {"city": "München", "note": "東京 😀"},
+            '{"city": "München", "note": "東京 😀"}',
+            id="non-ascii",
+        ),
+    ],
+)
+def test_json_dumps_escapes_lone_surrogates_and_keeps_non_ascii(value: dict[str, str], expected: str) -> None:
+    dumped = json_dumps(obj=value)
+
+    assert dumped == expected
+    assert dumped.encode("utf-8").decode("utf-8") == dumped
+    assert json.loads(dumped) == value
 
 
 def test_valid_schema_passes() -> None:
