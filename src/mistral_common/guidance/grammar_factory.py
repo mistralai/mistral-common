@@ -1,4 +1,3 @@
-import json
 from dataclasses import dataclass
 from enum import StrEnum, auto
 from functools import lru_cache
@@ -24,6 +23,7 @@ from mistral_common.protocol.instruct.tool_calls import NamedToolChoice, Tool, T
 from mistral_common.tokens.tokenizers.base import SpecialTokens, TokenizerVersion
 from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
 from mistral_common.tokens.tokenizers.tekken import is_tekkenizer
+from mistral_common.utils.json_utils import json_dumps
 
 if is_llguidance_installed():
     import llguidance as llg
@@ -271,9 +271,7 @@ def _convert_tool_calls(
             tool_name = "/.+/"
         tool_entries = [(tool_name, '{"type": "object"}')]
     else:
-        tool_entries = [
-            (f'"{tool.function.name}"', json.dumps(_get_tool_args_json(tool), ensure_ascii=False)) for tool in tools
-        ]
+        tool_entries = [(f'"{tool.function.name}"', json_dumps(obj=_get_tool_args_json(tool))) for tool in tools]
 
     grammar_parts = [
         _TOOL_CALL_GRAMMAR.format(
@@ -476,7 +474,7 @@ class GrammarFactory:
         if mode == _GrammarMode.required and not tools:
             raise ValueError(f"A forced tool call requires tools, please ensure to pass tools, got {tools=}.")
 
-        json_schema_str = json.dumps(json_schema, ensure_ascii=False) if json_schema is not None else None
+        json_schema_str = json_dumps(obj=json_schema) if json_schema is not None else None
         if json_schema_str is not None and tools and not json_only and mode == _GrammarMode.auto:
             # Free text before a tool call would also match the JSON answer and defeat the schema,
             # so the union with tools only allows JSON or tool calls.

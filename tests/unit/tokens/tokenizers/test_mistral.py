@@ -758,6 +758,73 @@ def test_encode_chat_completion_split_assistant_content_and_tool_calls(
         )
 
 
+def _build_surrogate_request() -> ChatCompletionRequest:
+    r"""Build a request with a lone surrogate escape in tool metadata, arguments and result."""
+    arguments = '{"text": "nice \\ud83d"}'
+    return ChatCompletionRequest.from_openai(
+        messages=[
+            {"role": "user", "content": "q"},
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "abcdefg01",
+                        "type": "function",
+                        "function": {"name": "f", "arguments": arguments},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "abcdefg01", "content": arguments},
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "f",
+                    "description": "nice \ud83d",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"text": {"type": "string", "description": "nice \ud83d"}},
+                    },
+                },
+            }
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "backend"),
+    [
+        pytest.param(TokenizerVersion.v2, None, id="v2"),
+        pytest.param(TokenizerVersion.v3, "spm", id="v3-spm"),
+        pytest.param(TokenizerVersion.v3, "tekken", id="v3-tekken"),
+        pytest.param(TokenizerVersion.v7, None, id="v7"),
+        pytest.param(TokenizerVersion.v11, None, id="v11"),
+        pytest.param(TokenizerVersion.v13, None, id="v13"),
+        pytest.param(TokenizerVersion.v15, None, id="v15"),
+    ],
+)
+def test_encode_chat_completion_escapes_unpaired_surrogates(
+    version: TokenizerVersion, backend: str | None, tmp_path: Path
+) -> None:
+    r"""Keep lone surrogate escapes in tool definitions, calls and JSON results."""
+    if version == TokenizerVersion.v2:
+        tokenizer = MistralTokenizer.v2()
+    elif version == TokenizerVersion.v3 and backend == "tekken":
+        tokenizer = MistralTokenizer.v3(is_tekken=True)
+    else:
+        tokenizer = _tokenizer_for_version(version=version, mode=ValidationMode.test, tmp_path=tmp_path)
+
+    tokenized = tokenizer.encode_chat_completion(
+        request=_build_surrogate_request(), media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+    )
+    decoded = tokenizer.decode(tokens=tokenized.tokens, special_token_policy=SpecialTokenPolicy.KEEP)
+
+    assert decoded.count(r"\ud83d") == 4
+    assert "\ufffd" not in decoded
+    assert decoded.encode("utf-8").decode("utf-8") == decoded
+
+
 @pytest.mark.parametrize(
     argnames="config, request_builder, expected, expected_text",
     argvalues=[

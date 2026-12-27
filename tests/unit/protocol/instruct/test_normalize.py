@@ -108,6 +108,29 @@ class TestUnloadableJsonPassthrough:
         assert tool.content == payload
 
 
+class TestSurrogateJsonNormalization:
+    @pytest.mark.parametrize(argnames="version", argvalues=list(TokenizerVersion), ids=lambda version: version.name)
+    def test_normalizes_json_without_leaving_raw_surrogates(self, version: TokenizerVersion) -> None:
+        r"""Preserve an unpaired surrogate escape when re-serializing tool JSON."""
+        payload = '{"text": "nice \\ud83d"}'
+        request = ChatCompletionRequest[ChatMessage](
+            messages=[
+                UserMessage(content="a"),
+                AssistantMessage(
+                    tool_calls=[ToolCall(id="123456789", function=FunctionCall(name="b", arguments=payload))]
+                ),
+                ToolMessage(content=payload, tool_call_id="123456789"),
+            ]
+        )
+
+        _, assistant, tool = _normalizer_for(version).from_chat_completion_request(request).messages
+
+        assert isinstance(assistant, AssistantMessage) and assistant.tool_calls is not None
+        assert assistant.tool_calls[0].function.arguments == payload
+        assert isinstance(tool, ToolMessage)
+        assert tool.content == payload
+
+
 def mock_chat_completion(messages: list[ChatMessage]) -> ChatCompletionRequest:
     return ChatCompletionRequest(
         model="test",
