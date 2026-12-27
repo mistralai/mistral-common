@@ -300,6 +300,20 @@ def test_streaming_delay_rejects_negative_and_non_finite_values(delay_ms: float)
         )
 
 
+@pytest.mark.parametrize(
+    ("delay_ms", "expected_samples", "expected_tokens"),
+    [(2009, 32_144, 25), (2010, 32_160, 26), (2011, 32_176, 26)],
+)
+def test_streaming_delay_at_hop_boundary(delay_ms: int, expected_samples: int, expected_tokens: int) -> None:
+    encoder = _streaming_audio_encoder()
+    config = encoder.audio_config
+
+    # At 16 kHz, 2010 ms is exactly 201 hops of 160 samples, starting the 26th token.
+    assert config.delay_len(transcription_delay_ms=delay_ms) == expected_samples
+    tokens = encoder.encode_streaming_tokens(transcription_delay_ms=delay_ms)
+    assert len(tokens) == config.n_left_pad_tokens + expected_tokens
+
+
 def test_streaming_delay_accepts_zero_and_none() -> None:
     encoder = _streaming_audio_encoder()
     config = encoder.audio_config
