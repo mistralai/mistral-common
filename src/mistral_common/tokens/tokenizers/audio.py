@@ -505,7 +505,8 @@ class AudioConfig:
             raise ValueError(
                 f"transcription_delay_ms must be a non-negative finite number, got {transcription_delay_ms}."
             )
-        return int(transcription_delay_ms / 1000.0 * self.sampling_rate)
+        # Dividing first can round an exact hop boundary down by one sample.
+        return int(transcription_delay_ms * self.sampling_rate / 1000.0)
 
     @property
     def frame_duration_ms(self) -> float:
