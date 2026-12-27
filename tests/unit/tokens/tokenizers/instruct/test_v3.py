@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from mistral_common.protocol.fim.request import FIMRequest
 from mistral_common.protocol.instruct.chunk import ContentChunk, ImageChunk, ImageURL, ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -1333,3 +1334,12 @@ def test_encode_instruct_image_placeholder_skips_encoder_and_preserves_ordering(
     assert decode_keep(tokenizer=tekken_mm_tokenizer, tokenized=tokenized) == (
         "<s>[INST][IMG]a[/INST]b</s>[INST][IMG]c[IMG][/INST]"
     )
+
+
+@pytest.mark.parametrize(argnames="suffix", argvalues=["ես", "ես test", ".append(x)", "(x, y):", "_helper(x)"])
+def test_encode_fim_preserves_tekken_suffix_tokens(tekken_tokenizer: InstructTokenizer, suffix: str) -> None:
+    r"""Preserve the exact Tekken suffix IDs even when a different split decodes to the same text."""
+    request = FIMRequest(prompt="", suffix=suffix)
+    suffix_ids = tekken_tokenizer.tokenizer.encode(s=suffix, bos=False, eos=False)
+
+    assert tekken_tokenizer.encode_fim(request=request).tokens == [1, 16, *suffix_ids, 14]
