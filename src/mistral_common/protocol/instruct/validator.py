@@ -38,7 +38,7 @@ from mistral_common.protocol.instruct.messages import (
     UserMessage,
     UserMessageType,
 )
-from mistral_common.protocol.instruct.request import InstructRequest
+from mistral_common.protocol.instruct.request import InstructRequest, ModelSettings
 from mistral_common.protocol.instruct.tool_calls import (
     Function,
     FunctionCall,
@@ -256,6 +256,8 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
         self._validate_tools(request.available_tools or [])
 
         self._validate_model_settings(request)
+
+        self._validate_tools_and_settings_have_user_message(request)
 
         return request
 
@@ -693,6 +695,34 @@ class MistralRequestValidator(Generic[UserMessageType, AssistantMessageType, Too
     def _validate_model_settings(self, request: InstructRequestType) -> None:
         if (reasoning_effort := request.settings.reasoning_effort) is not None:
             raise InvalidRequestException(f"{reasoning_effort=} is not supported for this model")
+
+    def _validate_tools_and_settings_have_user_message(self, request: InstructRequestType) -> None:
+        r"""Check that tools and model settings have a user message to encode with.
+
+        Available tools and model settings are encoded as part of a user
+        message, so a conversation without one (for example a system-only or
+        assistant-prefix continuation request on tokenizer versions that keep
+        system messages in-band) would silently drop them from the tokenized
+        request.
+
+        Args:
+            request: The normalized request to validate.
+
+        Raises:
+            InvalidRequestException: If `available_tools` is non-empty or
+                `settings` is non-default and no message has the user role.
+        """
+        features: list[str] = []
+        if request.available_tools:
+            features.append("available_tools")
+        if request.settings != ModelSettings.none():
+            features.append("model settings")
+        if features and not any(message.role == Roles.user for message in request.messages):
+            raise InvalidRequestException(
+                f"Request with {' and '.join(features)} must contain at least one user message: "
+                "tools and model settings are encoded with a user message and would otherwise "
+                "not appear in the tokenized request."
+            )
 
 
 class MistralRequestValidatorV3(MistralRequestValidator):
