@@ -264,7 +264,7 @@ def _convert_tool_calls(
     if not tools or not any_strict_true:
         if force_tool_names:
             assert tools
-            tool_name = " | ".join(f'"{tool.function.name}"' for tool in tools)
+            tool_name = " | ".join(json.dumps(tool.function.name, ensure_ascii=False) for tool in tools)
             if len(tools) > 1:
                 tool_name = f"({tool_name})"
         else:
@@ -272,7 +272,11 @@ def _convert_tool_calls(
         tool_entries = [(tool_name, '{"type": "object"}')]
     else:
         tool_entries = [
-            (f'"{tool.function.name}"', json.dumps(_get_tool_args_json(tool), ensure_ascii=False)) for tool in tools
+            (
+                json.dumps(tool.function.name, ensure_ascii=False),
+                json.dumps(_get_tool_args_json(tool), ensure_ascii=False),
+            )
+            for tool in tools
         ]
 
     grammar_parts = [

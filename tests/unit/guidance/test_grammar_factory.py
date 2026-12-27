@@ -1175,6 +1175,51 @@ def test_convert_tool_calls_force_tool_names_requires_tools() -> None:
         )
 
 
+_HOSTILE_TOOL_NAMES = [
+    pytest.param('a" | /.*/ | "b', r'"a\" | /.*/ | \"b"', id="grammar_injection"),
+    pytest.param('a"b', r'"a\"b"', id="quote"),
+    pytest.param("a\\b", r'"a\\b"', id="backslash"),
+    pytest.param("a\nb", r'"a\nb"', id="newline"),
+    pytest.param("a\tb", r'"a\tb"', id="tab"),
+    pytest.param("café", '"café"', id="non_ascii"),
+    pytest.param("", '""', id="empty"),
+]
+
+
+@pytest.mark.parametrize(("name", "expected_literal"), _HOSTILE_TOOL_NAMES)
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "forced_non_strict"])
+def test_convert_tool_calls_escapes_tool_name(name: str, expected_literal: str, strict: bool) -> None:
+    result = _convert_tool_calls(
+        tools=[ToolProvider.make(name=name, strict=strict)],
+        mode=_GrammarMode.required,
+        parallel_tool_calls=False,
+        get_special_token_id=_stub_get_special_token_id,
+        force_tool_names=not strict,
+    )
+    schema = '{"type": "object", "properties": {}, "additionalProperties": false}' if strict else '{"type": "object"}'
+    assert result == _expected_fcall(name=expected_literal, schema=schema)
+
+
+@pytest.mark.parametrize(("name", "expected_literal"), _HOSTILE_TOOL_NAMES)
+@pytest.mark.parametrize("strict", [True, False], ids=["strict_required", "named_non_strict"])
+def test_hostile_tool_name_matches_exactly_under_required(name: str, expected_literal: str, strict: bool) -> None:
+    tokenizer = _ALL_TOKENIZERS[TokenizerVersion.v13]
+    factory = _factory_for(version=TokenizerVersion.v13)
+    tool_choice: ToolChoice = ToolChoiceEnum.required if strict else NamedToolChoice(function=FunctionName(name=name))
+    grammar = _chat_grammar(
+        factory=factory,
+        tool_choice=tool_choice,
+        tools=[ToolProvider.make(name=name, strict=strict)],
+        response_format=ResponseFormat(),
+        parallel_tool_calls=False,
+    )
+    assert expected_literal in grammar
+    assert _grammar_accepts(
+        tokenizer=tokenizer, factory=factory, grammar=grammar, content=[_tool_call(name=name, arguments="{}")]
+    )
+    assert not _grammar_accepts(tokenizer=tokenizer, factory=factory, grammar=grammar, content="free text no tool")
+
+
 @pytest.mark.parametrize(
     ("kwargs", "expects_lark"),
     [
