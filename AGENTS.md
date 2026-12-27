@@ -91,7 +91,7 @@ mistral-common/
 - `src/mistral_common/utils/`: Shared utilities
   - `data_url.py`: Base64 data URL prefix stripping (`maybe_strip_base64_data_url_prefix`)
   - `download.py`: Download timeout validation and `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` resolution
-  - `json_utils.py`: Draft 7 JSON Schema validation (`validate_json_schema_by_draft7`)
+  - `json_utils.py`: JSON serialization keeping unpaired surrogates escaped (`dumps_json`) and Draft 7 JSON Schema validation (`validate_json_schema_by_draft7`)
 
 ### Scripts
 - `scripts/generate_chat_template.py`: CLI for generating and saving chat templates

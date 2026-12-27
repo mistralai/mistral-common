@@ -1,10 +1,10 @@
-import json
 from enum import StrEnum, auto
 from typing import Any, TypeAlias, TypeVar
 
 from pydantic import field_validator
 
 from mistral_common.base import MistralBase
+from mistral_common.utils.json_utils import dumps_json
 
 
 class FunctionName(MistralBase):
@@ -246,7 +246,7 @@ class FunctionCall(MistralBase):
             The arguments as a JSON string.
         """
         if isinstance(v, dict):
-            return json.dumps(v, ensure_ascii=False)
+            return dumps_json(value=v)
         elif v is None:
             return "{}"
         return v
