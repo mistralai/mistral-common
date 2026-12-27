@@ -1471,6 +1471,119 @@ class TestValidateTools:
             validator._validate_tools(tools=[Tool(function=Function(name="function_name", parameters={"type": 32}))])
 
 
+_TOOLS_WITHOUT_USER_CASES: list[tuple[ValidationMode, _Messages]] = [
+    (ValidationMode.serving, [SystemMessage(content="sys")]),
+    (ValidationMode.serving, [SystemMessage(content="sys"), AssistantMessage(content="partial", prefix=True)]),
+    (ValidationMode.test, [SystemMessage(content="sys")]),
+    (ValidationMode.test, [SystemMessage(content="sys"), AssistantMessage(content="partial", prefix=True)]),
+    (ValidationMode.agnostic, [SystemMessage(content="sys")]),
+    (ValidationMode.agnostic, [SystemMessage(content="sys"), AssistantMessage(content="answer")]),
+    (ValidationMode.finetuning, [SystemMessage(content="sys"), AssistantMessage(content="answer")]),
+]
+
+
+class TestToolsAndSettingsRequireUserMessage:
+    r"""Tools and model settings encode with a user message, so they must not be dropped without one."""
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+    @pytest.mark.parametrize(
+        ("mode", "messages"),
+        _TOOLS_WITHOUT_USER_CASES,
+        ids=[f"{mode.value}-{len(messages)}msg" for mode, messages in _TOOLS_WITHOUT_USER_CASES],
+    )
+    def test_tools_without_user_message_rejected(
+        self, version: TokenizerVersion, mode: ValidationMode, messages: _Messages
+    ) -> None:
+        request = InstructRequest[ChatMessage, Tool](
+            messages=messages,
+            available_tools=[Tool(function=Function(name="get_weather", parameters={"type": "object"}))],
+        )
+        with pytest.raises(
+            InvalidRequestException, match=r"Request with available_tools must contain at least one user message"
+        ):
+            _make_validator(version, mode).validate_request(request)
+
+    @pytest.mark.parametrize("mode", list(ValidationMode))
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            ModelSettings(reasoning_effort=ReasoningEffort.high),
+            ModelSettings(json_schema={"type": "object"}),
+        ],
+        ids=["reasoning_effort", "json_schema"],
+    )
+    def test_v15_settings_without_user_message_rejected(self, mode: ValidationMode, settings: ModelSettings) -> None:
+        messages: _Messages = (
+            [SystemMessage(content="sys"), AssistantMessage(content="answer")]
+            if mode == ValidationMode.finetuning
+            else [SystemMessage(content="sys")]
+        )
+        request = InstructRequest[ChatMessage, Tool](messages=messages, settings=settings)
+        with pytest.raises(
+            InvalidRequestException, match=r"Request with model settings must contain at least one user message"
+        ):
+            _make_validator(TokenizerVersion.v15, mode).validate_request(request)
+
+    def test_tools_and_settings_without_user_message_rejected(self) -> None:
+        request = InstructRequest[ChatMessage, Tool](
+            messages=[SystemMessage(content="sys")],
+            available_tools=[Tool(function=Function(name="get_weather", parameters={"type": "object"}))],
+            settings=ModelSettings(reasoning_effort=ReasoningEffort.high),
+        )
+        with pytest.raises(
+            InvalidRequestException,
+            match=r"Request with available_tools and model settings must contain at least one user message",
+        ):
+            _make_validator(TokenizerVersion.v15, ValidationMode.serving).validate_request(request)
+
+    @pytest.mark.parametrize("version", _ALL_VERSIONS, ids=lambda v: v.value)
+    @pytest.mark.parametrize("mode", list(ValidationMode))
+    def test_tools_with_user_message_accepted(self, version: TokenizerVersion, mode: ValidationMode) -> None:
+        messages: _Messages = [UserMessage(content="hi")]
+        if mode == ValidationMode.finetuning:
+            messages.append(AssistantMessage(content="answer"))
+        request = InstructRequest[ChatMessage, Tool](
+            messages=messages,
+            available_tools=[Tool(function=Function(name="get_weather", parameters={"type": "object"}))],
+        )
+        _make_validator(version, mode).validate_request(request)
+
+    @pytest.mark.parametrize("available_tools", [None, []], ids=["none", "empty"])
+    def test_no_tools_without_user_message_accepted(self, available_tools: list[Tool] | None) -> None:
+        request = InstructRequest[ChatMessage, Tool](
+            messages=[SystemMessage(content="sys")], available_tools=available_tools
+        )
+        _make_validator(TokenizerVersion.v7, ValidationMode.serving).validate_request(request)
+
+    @pytest.mark.parametrize("version", _V7_AND_LATER_VERSIONS, ids=lambda v: v.value)
+    def test_encode_system_only_with_tools_rejected(self, version: TokenizerVersion) -> None:
+        tekkenizer = Tekkenizer(
+            quick_vocab(),
+            get_special_tokens(version),
+            pattern=r".+",
+            vocab_size=256 + 100,
+            num_special_tokens=100,
+            version=version,
+            model_settings_builder=ModelSettingsBuilder.none() if version == TokenizerVersion.v15 else None,
+        )
+        mistral_tokenizer = MistralTokenizer(
+            _INSTRUCT_TOKENIZERS[version](tekkenizer),
+            validator=_make_validator(version, ValidationMode.serving),
+            request_normalizer=get_normalizer(version, tekkenizer.model_settings_builder),
+        )
+        with pytest.raises(
+            InvalidRequestException, match=r"Request with available_tools must contain at least one user message"
+        ):
+            mistral_tokenizer.encode_chat_completion(
+                request=ChatCompletionRequest[ChatMessage](
+                    messages=[SystemMessage(content="sys")],
+                    tools=[Tool(function=Function(name="get_weather", parameters={"type": "object"}))],
+                    model="test",
+                ),
+                media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+            )
+
+
 @pytest.mark.parametrize(
     "version,expected_class",
     [
