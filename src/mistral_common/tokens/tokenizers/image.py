@@ -15,6 +15,7 @@ from mistral_common.image import (
     SerializableImage,
     download_image,
     maybe_apply_exif_orientation,
+    maybe_load_image_from_str_or_bytes,
 )
 from mistral_common.imports import assert_opencv_installed, is_opencv_installed
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
@@ -66,8 +67,8 @@ class SpecialImageIDs:
 def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
     r"""Load a serializable image from a chunk.
 
-    Resolves the image from the chunk's data, accepting base64 data URLs,
-    file URIs, and http(s) URLs.
+    Resolves the image from the chunk's data, accepting base64 strings with or
+    without a data: prefix, file URIs, and http(s) URLs.
 
     Args:
         chunk: The chunk to get the image from.
@@ -77,8 +78,8 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
 
     Raises:
         ValueError: If the URL scheme is unsupported, a file URI points to a non-local host or to a file
-            that cannot be read or is not a decodable image, or a data URL is malformed, its payload is not
-            valid base64, or its payload is not a decodable image.
+            that cannot be read or is not a decodable image, a data URL is malformed or its payload is not
+            valid base64, or base64 data is not a decodable image.
         ImageDecodeException: If downloading or decoding the image from an HTTP(S) URL fails.
     """
     if isinstance(chunk, ImageChunk):
@@ -113,7 +114,13 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
     if url[:8].lower().startswith(("https://", "http://")):
         return download_image(url=url, timeout=None)
 
-    raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.")
+    try:
+        # Strict, so that file names and other URL schemes are not taken for base64. Line breaks are
+        # fine, as they are in data URLs.
+        image_data = base64.b64decode("".join(url.split()), validate=True)
+    except ValueError:
+        raise ValueError("Unsupported image URL scheme: expected data:, file://, http://, or https://.") from None
+    return maybe_load_image_from_str_or_bytes(x=image_data)
 
 
 DATASET_MEAN = (0.48145466, 0.4578275, 0.40821073)  # RGB
