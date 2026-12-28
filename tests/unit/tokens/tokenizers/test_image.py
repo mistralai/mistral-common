@@ -1,5 +1,6 @@
 import base64
 import traceback
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -194,6 +195,29 @@ def test_image_from_chunk_http_and_https_download_image(url: str) -> None:
 
     assert image is expected
     mock_download.assert_called_once_with(url=url, timeout=None)
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [
+        pytest.param(base64.b64encode, id="single-line"),
+        pytest.param(base64.encodebytes, id="wrapped-lines"),
+    ],
+)
+def test_image_from_chunk_base64_without_prefix(encode: Callable[[bytes], bytes]) -> None:
+    expected = asymmetric_rgb_image()
+    payload = encode(_png_bytes(image=expected)).decode("ascii")
+
+    image = image_from_chunk(chunk=ImageURLChunk(image_url=payload))
+
+    np.testing.assert_array_equal(np.asarray(image), np.asarray(expected))
+
+
+def test_image_from_chunk_base64_without_prefix_not_an_image_raises_value_error() -> None:
+    payload = base64.b64encode(b"not an image").decode("ascii")
+
+    with pytest.raises(ValueError, match=r"^Encountered an error when loading image from bytes\.$"):
+        image_from_chunk(chunk=ImageURLChunk(image_url=payload))
 
 
 @pytest.mark.parametrize("spatial_merge_size", [1, 2])

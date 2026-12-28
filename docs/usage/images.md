@@ -8,7 +8,7 @@ Most of the recently released [Mistral models](https://huggingface.co/mistralai/
 ## Supported image formats
 
 Mistral Image encoders use Pillow to decode images and OpenCV to encode. Hence, the supported formats are the same as Pillow's. The images can be provided as:
-- an [ImageURLChunk][mistral_common.protocol.instruct.chunk.ImageURLChunk]: a pydantic model containing an image URL from which the image will be downloaded.
+- an [ImageURLChunk][mistral_common.protocol.instruct.chunk.ImageURLChunk]: a pydantic model containing an image URL from which the image will be downloaded, a `file://` URI, or a base64 string with or without a `data:` prefix.
 - an [ImageChunk][mistral_common.protocol.instruct.chunk.ImageChunk]: a pydantic model containing a serialized image that can be either a base64 string or a pillow image.
 
 ## Use an Image encoder with our tokenizer
