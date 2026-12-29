@@ -26,6 +26,7 @@ from tests.unit.tokens.tokenizers.instruct.request_builders import (
     build_tool_message_request,
     build_tools_multiturn_request,
     build_tools_singleturn_request,
+    build_trailing_spaces_assistant_request,
 )
 from tests.utils.tokenized import assert_tokenized_equal, decode_keep
 
@@ -44,6 +45,8 @@ _PREFIXED_FINAL_MESSAGE_TOKENS = [
     28748, 16289, 28793, 281
 ]
 _TOOLS_SINGLETURN_TOKENS = [1, 733, 16289, 28793, 264, 733, 28748, 16289, 28793]
+_TRAILING_SPACES_KEPT_TOKENS = [1, 733, 16289, 28793, 264, 733, 28748, 16289, 28793, 287, 259, 2]
+_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS = [1, 733, 16289, 28793, 264, 733, 28748, 16289, 28793, 287]
 # fmt: on
 
 _NORMAL_EXPECTED = Tokenized(tokens=_NORMAL_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
@@ -59,12 +62,22 @@ _PREFIXED_FINAL_MESSAGE_EXPECTED = Tokenized(
 _TOOLS_SINGLETURN_EXPECTED = Tokenized(
     tokens=_TOOLS_SINGLETURN_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
 )
+_TRAILING_SPACES_KEPT_EXPECTED = Tokenized(
+    tokens=_TRAILING_SPACES_KEPT_TOKENS, media_encoding_policy=MediaEncodingPolicy.TOKENIZED
+)
+_PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED = Tokenized(
+    tokens=_PREFIX_TRAILING_SPACES_STRIPPED_TOKENS,
+    prefix_ids=[287],
+    media_encoding_policy=MediaEncodingPolicy.TOKENIZED,
+)
 
 _NORMAL_TEXT = "<s>▁[INST]▁a▁[/INST]▁b</s>▁[INST]▁c▁[/INST]▁d</s>"
 _SYSTEM_SINGLETURN_TEXT = "<s>▁[INST]▁SYSTEM<0x0A><0x0A>a▁[/INST]"
 _SYSTEM_MULTITURN_TEXT = "<s>▁[INST]▁SYSTEM<0x0A><0x0A>a▁[/INST]▁b</s>▁[INST]▁c▁[/INST]▁d</s>"
 _PREFIXED_FINAL_MESSAGE_TEXT = "<s>▁[INST]▁SYSTEM<0x0A><0x0A>a▁[/INST]▁b</s>▁[INST]▁c▁[/INST]▁d"
 _TOOLS_SINGLETURN_TEXT = "<s>▁[INST]▁a▁[/INST]"
+_TRAILING_SPACES_KEPT_TEXT = "<s>▁[INST]▁a▁[/INST]▁b▁▁</s>"
+_PREFIX_TRAILING_SPACES_STRIPPED_TEXT = "<s>▁[INST]▁a▁[/INST]▁b"
 
 _TOOLS_NOT_IMPLEMENTED_MESSAGE = r"^Tools not implemented for tokenizer V1$"
 _SYSTEM_MESSAGE_NOT_IMPLEMENTED_MESSAGE = r"^System message encoding not implemented for InstructTokenizerV1$"
@@ -115,6 +128,18 @@ def tokenizer() -> InstructTokenizer:
             _SYSTEM_MULTITURN_EXPECTED,
             _SYSTEM_MULTITURN_TEXT,
             id="shared-system-tools-multiturn",
+        ),
+        pytest.param(
+            partial(build_trailing_spaces_assistant_request, prefix=False, settings=None),
+            _TRAILING_SPACES_KEPT_EXPECTED,
+            _TRAILING_SPACES_KEPT_TEXT,
+            id="shared-trailing-spaces-kept",
+        ),
+        pytest.param(
+            partial(build_trailing_spaces_assistant_request, prefix=True, settings=None),
+            _PREFIX_TRAILING_SPACES_STRIPPED_EXPECTED,
+            _PREFIX_TRAILING_SPACES_STRIPPED_TEXT,
+            id="shared-prefix-trailing-spaces-stripped",
         ),
     ],
 )

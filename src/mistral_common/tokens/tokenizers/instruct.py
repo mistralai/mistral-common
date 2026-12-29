@@ -403,12 +403,17 @@ class InstructTokenizerV1(InstructTokenizerBase, Generic[InstructRequestType, FI
         assert isinstance(message, AssistantMessage), f"Expected AssistantMessage, got {type(message).__name__}."
         if message.tool_calls is not None and len(message.tool_calls) > 0:
             raise TokenizerException("Tools not implemented for tokenizer V1")
-        assert message.content, "Invalid assistant message: must have non-empty content."
-        assert isinstance(message.content, str), "Message content must be a string for tokenizer < V13"
-        curr_tokens = self.tokenizer.encode(message.content, bos=False, eos=False)
+        curr_tokens = self._encode_normal_content_assistant_message(message)
         if not message.prefix:
             curr_tokens.append(self.tokenizer.eos_id)
         return curr_tokens
+
+    def _encode_normal_content_assistant_message(self, message: AssistantMessage) -> list[int]:
+        assert message.content, "Assistant message must have non-empty content."
+        assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
+        # Only a prefix is continued by the model, so only its trailing spaces are stripped.
+        content = message.content.rstrip(" ") if message.prefix else message.content
+        return self.tokenizer.encode(content, bos=False, eos=False)
 
     def encode_think(self, chunk: ThinkChunk) -> list[int]:
         r"""Encode a think chunk.
@@ -659,13 +664,6 @@ class InstructTokenizerV2(InstructTokenizerV1, Generic[InstructRequestType, FIMR
             "name": tool_call.function.name,
             "arguments": self._parse_json_content(tool_call.function.arguments),
         }
-
-    def _encode_normal_content_assistant_message(self, message: AssistantMessage) -> list[int]:
-        assert message.content, "Assistant message must have non-empty content."
-        assert isinstance(message.content, str), "Message content must be a string for tokenizer < V7"
-        # Only a prefix is continued by the model, so only its trailing spaces are stripped.
-        content = message.content.rstrip(" ") if message.prefix else message.content
-        return self.tokenizer.encode(content, bos=False, eos=False)
 
     def _encode_tool_calls_in_assistant_message(self, message: AssistantMessage) -> list[int]:
         assert message.tool_calls, "Assistant message must have non-empty tool_calls."
