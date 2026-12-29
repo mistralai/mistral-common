@@ -242,13 +242,18 @@ def test_audio_config_delay(rate: float, delay: int, num_delay_tokens: int) -> N
         assert audio_config_fn().get_num_delay_tokens() == num_delay_tokens
 
 
-def _streaming_audio_encoder() -> AudioEncoder:
-    spectrogram_config = AudioSpectrogramConfig(num_mel_bins=128, hop_length=160, window_size=400)
+def _streaming_audio_encoder(
+    sampling_rate: int = 16_000,
+    frame_rate: float = 12.5,
+    hop_length: int = 160,
+    transcription_delay_ms: float = 480.0,
+) -> AudioEncoder:
+    spectrogram_config = AudioSpectrogramConfig(num_mel_bins=128, hop_length=hop_length, window_size=400)
     config = AudioConfig(
-        sampling_rate=16_000,
-        frame_rate=12.5,
+        sampling_rate=sampling_rate,
+        frame_rate=frame_rate,
         encoding_config=spectrogram_config,
-        transcription_delay_ms=480.0,
+        transcription_delay_ms=transcription_delay_ms,
         transcription_format=TranscriptionFormat.STREAMING,
         streaming_look_ahead_ms=2.5,
         streaming_look_back_ms=52.5,
@@ -264,6 +269,54 @@ def _streaming_audio_encoder() -> AudioEncoder:
             audio_to_text=None,
         ),
     )
+
+
+@pytest.mark.parametrize(
+    (
+        "sampling_rate",
+        "frame_rate",
+        "hop_length",
+        "transcription_delay_ms",
+        "delay_override_ms",
+        "expected_delay_tokens",
+        "expected_added_right_pad_samples",
+    ),
+    [
+        pytest.param(24_000, 30.0, 160, 200.0, None, 6, 4_800, id="24khz-30fps-hop160-delay200"),
+        pytest.param(24_000, 40.0, 160, 200.0, None, 8, 4_800, id="24khz-40fps-hop160-delay200"),
+        pytest.param(24_000, 40.0, 160, 200.0, 0.0, 0, 0, id="24khz-40fps-hop160-override0"),
+        pytest.param(24_000, 40.0, 160, 200.0, 25.0, 1, 600, id="24khz-40fps-hop160-override25"),
+        pytest.param(24_000, 40.0, 160, 200.0, 100.0, 4, 2_400, id="24khz-40fps-hop160-override100"),
+        pytest.param(24_000, 25.0, 160, 200.0, None, 5, 4_800, id="24khz-25fps-hop160-delay200"),
+        pytest.param(24_000, 40.0, 120, 200.0, None, 8, 4_800, id="24khz-40fps-hop120-delay200"),
+        pytest.param(24_000, 50.0, 160, 200.0, None, 10, 4_800, id="24khz-50fps-hop160-delay200"),
+        pytest.param(
+            16_000, 30.0, 160, 1000.0, None, 34, 34 * 533, id="16khz-30fps-hop160-non-integer-samples-per-frame"
+        ),
+    ],
+)
+def test_streaming_delay_tokens_and_right_padding(
+    sampling_rate: int,
+    frame_rate: float,
+    hop_length: int,
+    transcription_delay_ms: float,
+    delay_override_ms: float | None,
+    expected_delay_tokens: int,
+    expected_added_right_pad_samples: int,
+) -> None:
+    encoder = _streaming_audio_encoder(
+        sampling_rate=sampling_rate,
+        frame_rate=frame_rate,
+        hop_length=hop_length,
+        transcription_delay_ms=transcription_delay_ms,
+    )
+    config = encoder.audio_config
+
+    assert config.get_num_delay_tokens(transcription_delay_ms=delay_override_ms) == expected_delay_tokens
+    _, right_pad_at_delay = encoder.get_padding_audio(transcription_delay_ms=delay_override_ms)
+    _, right_pad_at_zero = encoder.get_padding_audio(transcription_delay_ms=0)
+    added_right_pad_samples = right_pad_at_delay.audio_array.shape[0] - right_pad_at_zero.audio_array.shape[0]
+    assert added_right_pad_samples == expected_added_right_pad_samples
 
 
 @pytest.mark.parametrize(
