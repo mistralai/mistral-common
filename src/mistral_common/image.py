@@ -1,9 +1,10 @@
 import base64
+import contextlib
 import io
 from typing import Annotated
 
 import requests
-from PIL import Image
+from PIL import ExifTags, Image, ImageOps
 from pydantic import BeforeValidator, PlainSerializer, SerializationInfo
 
 from mistral_common import __version__
@@ -12,8 +13,36 @@ from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
 from mistral_common.utils.download import DOWNLOAD_TIMEOUT_ENV_KEY, DownloadTimeout, resolve_download_timeout
 
 
+def maybe_apply_exif_orientation(image: Image.Image) -> Image.Image:
+    r"""Normalize EXIF orientation so pixel data matches visual display.
+
+    Returns the input image unchanged without copying when no EXIF orientation
+    tag 2–8 applies (including untagged, orientation 1, or malformed EXIF).
+
+    Args:
+        image: The PIL image to orient.
+
+    Returns:
+        The upright PIL image with `format` preserved, or the original image
+        unchanged when no transposition is needed or EXIF transposition fails.
+    """
+    original_format = image.format
+    upright: Image.Image | None = None
+    # Match vLLM's normalize_image (`ImageOps.exif_transpose` with suppressed exceptions),
+    # skipping the copy when no EXIF orientation tag 2–8 applies.
+    with contextlib.suppress(Exception):
+        if image.getexif().get(ExifTags.Base.Orientation) in {2, 3, 4, 5, 6, 7, 8}:
+            upright = ImageOps.exif_transpose(image)
+    if upright is None:
+        return image
+    if upright.format is None and original_format is not None:
+        # Pillow's exif_transpose clears `format` on the returned copy, and types `Image.format` as a class attribute.
+        setattr(upright, "format", original_format)
+    return upright
+
+
 def download_image(url: str, timeout: DownloadTimeout | None) -> Image.Image:
-    r"""Download an image from a URL and return it as a PIL Image.
+    r"""Download an image from a URL and return it as an upright PIL Image.
 
     Args:
         url: The URL of the image to download.
@@ -22,7 +51,7 @@ def download_image(url: str, timeout: DownloadTimeout | None) -> Image.Image:
             variable.
 
     Returns:
-       The downloaded image as a PIL Image object.
+        The downloaded image as a PIL Image object with EXIF orientation applied.
     """
     timeout = resolve_download_timeout(timeout)
 
@@ -34,7 +63,7 @@ def download_image(url: str, timeout: DownloadTimeout | None) -> Image.Image:
 
         # Convert the image content to a PIL Image
         img = Image.open(io.BytesIO(response.content))
-        return img
+        return maybe_apply_exif_orientation(image=img)
 
     except requests.exceptions.Timeout as e:
         raise requests.exceptions.Timeout(
@@ -51,9 +80,7 @@ def download_image(url: str, timeout: DownloadTimeout | None) -> Image.Image:
 
 
 def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Image:
-    r"""Load an image from a string or bytes.
-
-    If the input is already a PIL Image, return it as is.
+    r"""Load an image from a PIL Image, base64 string, or raw bytes, applying EXIF orientation.
 
     Args:
         x: The input to load the image from. Can be a PIL Image, a string, or
@@ -62,24 +89,25 @@ def maybe_load_image_from_str_or_bytes(x: Image.Image | str | bytes) -> Image.Im
             bytes, raw encoded image data (e.g., PNG).
 
     Returns:
-       The loaded image as a PIL Image object.
+        The loaded image as a PIL Image object with EXIF orientation applied.
 
     Raises:
         ValueError: If the input is a malformed data URL.
         RuntimeError: If the input cannot be decoded into an image.
     """
     if isinstance(x, Image.Image):
-        return x
+        return maybe_apply_exif_orientation(image=x)
     if isinstance(x, bytes):
         try:
-            return Image.open(io.BytesIO(x))
+            image = Image.open(io.BytesIO(x))
+            return maybe_apply_exif_orientation(image=image)
         except Exception:
             raise RuntimeError("Encountered an error when loading image from bytes.")
 
     x = maybe_strip_base64_data_url_prefix(x)
     try:
         image = Image.open(io.BytesIO(base64.b64decode(x.encode("ascii"))))
-        return image
+        return maybe_apply_exif_orientation(image=image)
     except Exception as e:
         raise RuntimeError(
             f"Encountered an error when loading image from bytes starting "
