@@ -10,6 +10,7 @@ from PIL import Image
 from mistral_common.image import (
     SerializableImage,
     download_image,
+    maybe_apply_exif_orientation,
 )
 from mistral_common.imports import assert_opencv_installed, is_opencv_installed
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
@@ -75,7 +76,7 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
             its payload is not valid base64, or its payload is not a decodable image.
     """
     if isinstance(chunk, ImageChunk):
-        return chunk.image
+        return maybe_apply_exif_orientation(image=chunk.image)
     url = chunk.get_url()
     if url.startswith("data:"):
         data = maybe_strip_base64_data_url_prefix(url)
@@ -84,14 +85,15 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         except ValueError as e:
             raise ValueError(f"Invalid image data URL {url[:64]}: payload is not valid base64.") from e
         try:
-            return Image.open(BytesIO(image_data))
+            image = Image.open(BytesIO(image_data))
+            return maybe_apply_exif_orientation(image=image)
         except Exception as e:
             raise ValueError(f"Invalid image data URL {url[:64]}: payload is not a decodable image.") from e
     if url.startswith("file://"):
         with open(url.removeprefix("file://"), "rb") as file:
             image = Image.open(file)
             image.load()
-        return image
+        return maybe_apply_exif_orientation(image=image)
     if url.startswith("http"):
         return download_image(url=url, timeout=None)
 
