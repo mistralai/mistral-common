@@ -435,9 +435,11 @@ class AudioConfig:
             frame_duration_ms = 1000.0 / self.frame_rate
 
             assert self.transcription_delay_ms > 0, "{self.transcription_delay_ms=} must be > 0"
-            assert self.transcription_delay_ms % frame_duration_ms == 0, (
-                f"{self.transcription_delay_ms=} must be a multiple of {frame_duration_ms=}"
-            )
+            num_delay_frames = self.transcription_delay_ms * self.frame_rate / 1000.0
+            # Avoid float modulo error when 1000 / frame_rate is non-terminating (e.g. 30 fps).
+            assert math.isfinite(num_delay_frames) and math.isclose(
+                num_delay_frames, round(num_delay_frames), rel_tol=0.0, abs_tol=1e-9
+            ), f"{self.transcription_delay_ms=} must be a multiple of {frame_duration_ms=}"
             assert self.chunk_length_s is None, f"{self.chunk_length_s=} cannot be set in streaming."
 
     @property
@@ -486,7 +488,11 @@ class AudioConfig:
             transcription_delay_ms = self.transcription_delay_ms
         # streaming pad tokens
         assert transcription_delay_ms is not None, f"Can't call get_num_delay_tokens if {transcription_delay_ms=}."
-        return self.num_audio_tokens(self.delay_len(transcription_delay_ms))
+        delay_samples = self.delay_len(transcription_delay_ms=transcription_delay_ms)
+        if self.sampling_rate / self.frame_rate == self.raw_audio_length_per_tok:
+            # Count delay tokens on the same sample clock as streaming padding when a frame is an exact sample count.
+            return math.ceil(delay_samples / self.raw_audio_length_per_tok)
+        return self.num_audio_tokens(audio_len=delay_samples)
 
     def delay_len(self, transcription_delay_ms: float) -> int:
         r"""Convert a transcription delay into an audio length in samples.
