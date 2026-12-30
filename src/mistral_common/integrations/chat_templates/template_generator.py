@@ -740,8 +740,47 @@ def _generate_macros(config: TemplateConfig) -> str:
     return "\n".join(lines)
 
 
+def _emit_tool_text_flattening(indent: str) -> list[str]:
+    r"""Generate the Jinja2 block that sets `tool_text` from a pre-v15 tool message's content.
+
+    Pre-v15 tokenizers only accept text chunks in tool results: they skip empty text chunks
+    and join the others with two newlines. List content is flattened the same way instead
+    of being printed as a Python list. Any other content is kept as is, so it still renders
+    as before.
+
+    Args:
+        indent: Whitespace prefix for each emitted line.
+
+    Returns:
+        Lines of Jinja2 template code that set `tool_text`.
+    """
+    # minijinja treats none as iterable, hence the explicit check that preserves rendering of non-list values.
+    error = "{{- raise_exception('Only text chunks are supported in tool message content.') }}"
+    lines = [
+        "{%- set tool_text = message['content'] %}",
+        "{%- if tool_text is defined and tool_text is not none and tool_text is not string"
+        " and tool_text is not mapping and tool_text is sequence %}",
+        "    {%- for block in tool_text %}",
+        "        {%- if block is not mapping %}",
+        "            " + error,
+        "        {%- elif block['type'] is not defined or block['type'] != 'text' %}",
+        "            " + error,
+        "        {%- elif block['text'] is not string %}",
+        "            " + error,
+        "        {%- endif %}",
+        "    {%- endfor %}",
+        # All chunks are validated text above; filter in one pass to keep this linear.
+        "    {%- set tool_text = tool_text | selectattr('text') | map(attribute='text')"
+        r" | join('\n\n') %}",
+        "{%- endif %}",
+    ]
+    return [indent + line for line in lines]
+
+
 def _emit_int_float_parsing(indent: str) -> list[str]:
-    r"""Generate the Jinja2 block for parsing v2/v3 tool `message['content']` JSON literals.
+    r"""Generate the Jinja2 block for parsing v2/v3 tool `tool_text` JSON literals.
+
+    Expects `tool_text` to be set by `_emit_tool_text_flattening`.
 
     Mirrors `InstructRequestNormalizer._normalize_json_content` for the JSON literals
     that pure Jinja can represent safely across Jinja2, Transformers, and
@@ -759,25 +798,25 @@ def _emit_int_float_parsing(indent: str) -> list[str]:
     """
     return [
         f"{indent}{{#- Try to parse 'content' as a JSON literal (empty, bool, null, int, or finite float) #}}",
-        f"{indent}{{%- set tool_content = message['content']|string %}}",
-        f"{indent}{{%- if message['content'] is string %}}",
-        f"{indent}    {{%- if message['content'] == '' %}}",
+        f"{indent}{{%- set tool_content = tool_text|string %}}",
+        f"{indent}{{%- if tool_text is string %}}",
+        f"{indent}    {{%- if tool_text == '' %}}",
         f"{indent}        {{%- set tool_content = {{}} %}}",
-        f"{indent}    {{%- elif message['content'] == 'true' %}}",
+        f"{indent}    {{%- elif tool_text == 'true' %}}",
         f"{indent}        {{%- set tool_content = true %}}",
-        f"{indent}    {{%- elif message['content'] == 'false' %}}",
+        f"{indent}    {{%- elif tool_text == 'false' %}}",
         f"{indent}        {{%- set tool_content = false %}}",
-        f"{indent}    {{%- elif message['content'] == 'null' %}}",
+        f"{indent}    {{%- elif tool_text == 'null' %}}",
         f"{indent}        {{%- set tool_content = none %}}",
         f"{indent}    {{%- else %}}",
         f"{indent}        {{#- Try to parse as int #}}",
-        f"{indent}        {{%- set parsed_int = message['content']|int(0) %}}",
-        f"{indent}        {{%- if parsed_int|string == message['content'] %}}",
+        f"{indent}        {{%- set parsed_int = tool_text|int(0) %}}",
+        f"{indent}        {{%- if parsed_int|string == tool_text %}}",
         f"{indent}            {{%- set tool_content = parsed_int %}}",
         f"{indent}        {{#- If int fails, try to parse as finite float #}}",
-        f"{indent}        {{%- elif message['content'] not in ['nan', 'NaN', 'inf', '-inf'] %}}",
-        f"{indent}            {{%- set parsed_float = message['content']|float(0.0) %}}",
-        f"{indent}            {{%- if parsed_float|string == message['content'] %}}",
+        f"{indent}        {{%- elif tool_text not in ['nan', 'NaN', 'inf', '-inf'] %}}",
+        f"{indent}            {{%- set parsed_float = tool_text|float(0.0) %}}",
+        f"{indent}            {{%- if parsed_float|string == tool_text %}}",
         f"{indent}                {{%- set tool_content = parsed_float %}}",
         f"{indent}            {{%- endif %}}",
         f"{indent}        {{%- endif %}}",
@@ -1793,6 +1832,9 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
         lines.append("            {%- set ns.add_space=false %}")
         lines.append("        {%- endif %}")
 
+    if config.version < TokenizerVersion.v15:
+        lines.extend(_emit_tool_text_flattening(indent="        "))
+
     if config.version == TokenizerVersion.v2:
         lines.append("        {%- if loop.index0 > 0 and loop_messages[loop.index0 - 1]['role'] == 'tool' %}")
         lines.append(
@@ -1833,7 +1875,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 + _BEGIN_TOOL_RESULTS
                 + " ' ~ tool_id ~ '"
                 + _BEGIN_TOOL_CONTENT
-                + "' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '"
+                + "' ~ (' ' if tool_text != '' else '') ~ tool_text|string ~ '"
                 + _END_TOOL_RESULTS
                 + "' }}"  # noqa: E501
             )
@@ -1843,7 +1885,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
                 + _BEGIN_TOOL_RESULTS
                 + "' ~ tool_id ~ '"
                 + _BEGIN_TOOL_CONTENT
-                + "' ~ message['content']|string ~ '"
+                + "' ~ tool_text|string ~ '"
                 + _END_TOOL_RESULTS
                 + "' }}"  # noqa: E501
             )
@@ -1873,7 +1915,7 @@ def _generate_tool_message_handling(config: TemplateConfig) -> str:
             lines.append("        {{- '" + _END_TOOL_RESULTS + "' }}")
         else:
             lines.append(
-                "        {{- '" + _BEGIN_TOOL_RESULTS + "' ~ message['content']|string ~ '" + _END_TOOL_RESULTS + "' }}"
+                "        {{- '" + _BEGIN_TOOL_RESULTS + "' ~ tool_text|string ~ '" + _END_TOOL_RESULTS + "' }}"
             )  # noqa: E501
     else:
         # v3 non-spm style

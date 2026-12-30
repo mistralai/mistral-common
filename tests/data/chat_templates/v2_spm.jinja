@@ -247,29 +247,42 @@
             {%- endif %}
             {%- set ns.add_space=false %}
         {%- endif %}
+        {%- set tool_text = message['content'] %}
+        {%- if tool_text is defined and tool_text is not none and tool_text is not string and tool_text is not mapping and tool_text is sequence %}
+            {%- for block in tool_text %}
+                {%- if block is not mapping %}
+                    {{- raise_exception('Only text chunks are supported in tool message content.') }}
+                {%- elif block['type'] is not defined or block['type'] != 'text' %}
+                    {{- raise_exception('Only text chunks are supported in tool message content.') }}
+                {%- elif block['text'] is not string %}
+                    {{- raise_exception('Only text chunks are supported in tool message content.') }}
+                {%- endif %}
+            {%- endfor %}
+            {%- set tool_text = tool_text | selectattr('text') | map(attribute='text') | join('\n\n') %}
+        {%- endif %}
         {%- if loop.index0 > 0 and loop_messages[loop.index0 - 1]['role'] == 'tool' %}
             {{- raise_exception('Tokenizer v2 does not support multiple tool results for one assistant turn.') }}
         {%- endif %}
         {#- Try to parse 'content' as a JSON literal (empty, bool, null, int, or finite float) #}
-        {%- set tool_content = message['content']|string %}
-        {%- if message['content'] is string %}
-            {%- if message['content'] == '' %}
+        {%- set tool_content = tool_text|string %}
+        {%- if tool_text is string %}
+            {%- if tool_text == '' %}
                 {%- set tool_content = {} %}
-            {%- elif message['content'] == 'true' %}
+            {%- elif tool_text == 'true' %}
                 {%- set tool_content = true %}
-            {%- elif message['content'] == 'false' %}
+            {%- elif tool_text == 'false' %}
                 {%- set tool_content = false %}
-            {%- elif message['content'] == 'null' %}
+            {%- elif tool_text == 'null' %}
                 {%- set tool_content = none %}
             {%- else %}
                 {#- Try to parse as int #}
-                {%- set parsed_int = message['content']|int(0) %}
-                {%- if parsed_int|string == message['content'] %}
+                {%- set parsed_int = tool_text|int(0) %}
+                {%- if parsed_int|string == tool_text %}
                     {%- set tool_content = parsed_int %}
                 {#- If int fails, try to parse as finite float #}
-                {%- elif message['content'] not in ['nan', 'NaN', 'inf', '-inf'] %}
-                    {%- set parsed_float = message['content']|float(0.0) %}
-                    {%- if parsed_float|string == message['content'] %}
+                {%- elif tool_text not in ['nan', 'NaN', 'inf', '-inf'] %}
+                    {%- set parsed_float = tool_text|float(0.0) %}
+                    {%- if parsed_float|string == tool_text %}
                         {%- set tool_content = parsed_float %}
                     {%- endif %}
                 {%- endif %}

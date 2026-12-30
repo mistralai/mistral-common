@@ -189,6 +189,19 @@
             {%- endif %}
             {%- set ns.add_space=false %}
         {%- endif %}
+        {%- set tool_text = message['content'] %}
+        {%- if tool_text is defined and tool_text is not none and tool_text is not string and tool_text is not mapping and tool_text is sequence %}
+            {%- for block in tool_text %}
+                {%- if block is not mapping %}
+                    {{- raise_exception('Only text chunks are supported in tool message content.') }}
+                {%- elif block['type'] is not defined or block['type'] != 'text' %}
+                    {{- raise_exception('Only text chunks are supported in tool message content.') }}
+                {%- elif block['text'] is not string %}
+                    {{- raise_exception('Only text chunks are supported in tool message content.') }}
+                {%- endif %}
+            {%- endfor %}
+            {%- set tool_text = tool_text | selectattr('text') | map(attribute='text') | join('\n\n') %}
+        {%- endif %}
         {%- if message['call_id'] is not undefined and message['call_id']|length == 9 %}
             {%- set tool_id = message['call_id'] %}
         {%- elif message['tool_call_id'] is not undefined and message['tool_call_id']|length == 9  %}
@@ -196,7 +209,7 @@
         {%- else %}
             {{- raise_exception('Tool message must have a call_id or tool_call_id of 9 characters or numbers.') }}
         {%- endif %}
-        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT]' ~ (' ' if message['content'] != '' else '') ~ message['content']|string ~ '[/TOOL_RESULTS]' }}
+        {{- '[TOOL_RESULTS] ' ~ tool_id ~ '[TOOL_CONTENT]' ~ (' ' if tool_text != '' else '') ~ tool_text|string ~ '[/TOOL_RESULTS]' }}
         {%- set ns.prev_tool=true %}
         {%- set ns.add_space=true %}
 

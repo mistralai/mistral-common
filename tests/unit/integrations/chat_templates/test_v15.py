@@ -705,7 +705,6 @@ class TestV15MultimodalContent:
             terminal_content="Done",
             tools=[build_function_tool(name="fn", description="test", parameters={})],
         )
-        # Pre-V15 uses message['content']|string which coerces list to string representation
-        # rather than rendering through render_content — no [IMG] token produced
-        output = render_template(template, **build_render_args(request))
-        assert "[IMG]" not in output
+        # Pre-V15 tokenizers only accept text chunks in tool results.
+        with pytest.raises(ValueError, match=r"Only text chunks are supported in tool message content\."):
+            render_template(template, **build_render_args(request))
