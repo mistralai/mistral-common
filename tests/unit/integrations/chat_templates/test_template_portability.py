@@ -305,3 +305,67 @@ def test_v15_tool_message_image_first_under_minijinja() -> None:
         add_generation_prompt=False,
     )
     assert "[TOOL_RESULTS][IMG]part1part2[/TOOL_RESULTS]" in rendered
+
+
+@pytest.mark.parametrize(
+    ("version", "spm"),
+    [
+        (TokenizerVersion.v2, False),
+        (TokenizerVersion.v2, True),
+        (TokenizerVersion.v3, False),
+        (TokenizerVersion.v3, True),
+        (TokenizerVersion.v7, False),
+        (TokenizerVersion.v7, True),
+        (TokenizerVersion.v11, False),
+        (TokenizerVersion.v13, False),
+    ],
+)
+def test_pre_v15_tool_text_chunks_under_minijinja(version: TokenizerVersion, spm: bool) -> None:
+    env = _minijinja_env()
+    template = _rewrite_generation_blocks(build_chat_template(config=TemplateConfig(version=version, spm=spm)))
+
+    def render(tool: dict[str, Any]) -> str:
+        messages = [
+            {"role": "user", "content": "Check status"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "abc123def", "type": "function", "function": {"name": "check", "arguments": "{}"}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "abc123def", "name": "check", **tool},
+        ]
+        return str(env.render_str(template, messages=messages, bos_token="<s>", eos_token="</s>"))
+
+    pairs: list[tuple[list[dict[str, str]], str]] = [
+        (
+            [{"type": "text", "text": "Sunny"}, {"type": "text", "text": ""}, {"type": "text", "text": "22C"}],
+            "Sunny\n\n22C",
+        ),
+        ([], ""),
+        ([{"type": "text", "text": ""}], ""),
+        ([{"type": "text", "text": "4"}], "4"),
+    ]
+    for chunks, flattened in pairs:
+        rendered = render(tool={"content": chunks})
+        assert rendered == render(tool={"content": flattened})
+
+    # Non-list values retain their previous rendering, including under minijinja.
+    for content, expected in [(None, "none"), (7, "7"), (True, "true"), ({"key": "value"}, "key")]:
+        rendered = render(tool={"content": content})
+        result = rendered.split("[TOOL_RESULTS]", 1)[1].split("[/TOOL_RESULTS]", 1)[0]
+        assert expected in result.lower(), (content, result)
+    assert "[TOOL_RESULTS]" in render(tool={})
+
+    invalid: list[Any] = [
+        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+        {"type": "text"},
+        {"type": "text", "text": 3},
+        {"text": "missing type"},
+        "plain string",
+        None,
+    ]
+    for chunk in invalid:
+        with pytest.raises(minijinja.TemplateError, match="Only text chunks are supported in tool message content"):
+            render(tool={"content": [chunk]})
