@@ -5,8 +5,6 @@ import os
 from dataclasses import dataclass
 from enum import StrEnum, auto
 from io import BytesIO
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import numpy as np
 from PIL import Image, UnidentifiedImageError
@@ -19,6 +17,7 @@ from mistral_common.image import (
 from mistral_common.imports import assert_opencv_installed, is_opencv_installed
 from mistral_common.protocol.instruct.chunk import ImageChunk, ImageURLChunk
 from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
+from mistral_common.utils.file_uri import file_uri_to_path
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +95,8 @@ def image_from_chunk(chunk: ImageURLChunk | ImageChunk) -> SerializableImage:
         except Exception as e:
             raise ValueError("Invalid image data URL: payload is not a decodable image.") from e
     if url[:7].lower() == "file://":
-        parsed = urlparse(url)
-        if parsed.netloc not in ("", "localhost"):
-            raise ValueError("Unsupported file URI host: only local files are supported.")
         try:
-            with open(url2pathname(parsed.path), "rb") as file:
+            with open(file_uri_to_path(uri=url), "rb") as file:
                 image = Image.open(file)
                 image.load()
         except UnidentifiedImageError:

@@ -91,6 +91,7 @@ mistral-common/
 - `src/mistral_common/utils/`: Shared utilities
   - `data_url.py`: Base64 data URL prefix stripping (`maybe_strip_base64_data_url_prefix`)
   - `download.py`: Download timeout validation and `MISTRAL_COMMON_DOWNLOAD_TIMEOUT` resolution
+  - `file_uri.py`: Local path resolution of `file://` URIs (`file_uri_to_path`)
   - `json_utils.py`: Draft 7 JSON Schema validation (`validate_json_schema_by_draft7`)
 
 ### Scripts
