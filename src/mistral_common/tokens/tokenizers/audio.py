@@ -5,8 +5,6 @@ import math
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import numpy as np
 import requests as _requests_lib
@@ -26,6 +24,7 @@ from mistral_common.protocol.instruct.chunk import AudioChunk, AudioURLChunk, Au
 from mistral_common.types import TimeoutType
 from mistral_common.utils.data_url import maybe_strip_base64_data_url_prefix
 from mistral_common.utils.download import resolve_download_timeout
+from mistral_common.utils.file_uri import file_uri_to_path
 
 if is_soxr_installed():
     import soxr
@@ -191,13 +190,9 @@ class Audio:
         """
         assert_soundfile_installed()
 
-        if isinstance(file, str) and file[:7].lower() == "file://":
-            parsed = urlparse(file)
-            if parsed.netloc not in ("", "localhost"):
-                raise ValueError("Unsupported file URI host: only local files are supported.")
-            file = url2pathname(parsed.path)
-
         try:
+            if isinstance(file, str) and file[:7].lower() == "file://":
+                file = file_uri_to_path(uri=file)
             with open(file, "rb") as f:
                 audio_bytes = f.read()
         except OSError:
