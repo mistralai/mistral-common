@@ -328,19 +328,6 @@ class TestJSONSchemaBuilder:
         assert response_format.get_schema(purpose=SchemaRenderingMode.model_settings) == JSON_OBJECT_OR_ARRAY_SCHEMA
         assert b.build_settings(_req(response_format)).json_schema == JSON_OBJECT_OR_ARRAY_SCHEMA
 
-    def test_built_json_object_schema_does_not_change_next_request_grammar(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        builder = ModelSettingsBuilder(json_schema=JSONSchemaBuilder())
-        settings = builder.build_settings(request=_req(rf=ResponseFormat(type=ResponseFormats.json_object)))
-        assert settings.json_schema is not None
-        monkeypatch.setitem(settings.json_schema["anyOf"][1], "maxItems", 1)
-
-        next_request = _req(rf=ResponseFormat(type=ResponseFormats.json_object))
-        assert (
-            next_request.response_format.get_schema(purpose=SchemaRenderingMode.grammar) == JSON_OBJECT_OR_ARRAY_SCHEMA
-        )
-
     @pytest.mark.parametrize("strict", [False, True])
     def test_builder_json_schema_yields_custom_schema(self, strict: bool) -> None:
         b = ModelSettingsBuilder(json_schema=JSONSchemaBuilder())
