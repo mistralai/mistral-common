@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from jinja2.exceptions import TemplateError
 
+from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.integrations.chat_templates.chat_templates import generate_chat_template
 from mistral_common.integrations.chat_templates.template_generator import build_chat_template
 from mistral_common.protocol.instruct.request import ChatCompletionRequest
@@ -22,6 +23,8 @@ from tests.utils.chat_templates.helpers import (
 )
 
 _TOOLS_CONFIGS = [c for c in ALL_TRANSFORMERS_CONFIGS if c.version >= TokenizerVersion.v2]
+_PRE_V13_TOOLS_CONFIGS = [c for c in _TOOLS_CONFIGS if c.version < TokenizerVersion.v13]
+_PRE_V13_PLAIN_CONFIGS = [c for c in _PRE_V13_TOOLS_CONFIGS if not (c.image or c.audio or c.think)]
 _V2_V3_CONFIGS = [
     c for c in ALL_TRANSFORMERS_CONFIGS if c.version in (TokenizerVersion.v2, TokenizerVersion.v3) and not c.image
 ]
@@ -186,6 +189,80 @@ class TestToolCallValidation:
         chat_template = build_chat_template(config=build_template_config(TestConfig(version=version)))
         with pytest.raises(TemplateError, match="Not the same number of function calls and responses"):
             encode_transformers_from_openai(chat_template, {"messages": messages})
+
+
+class TestPreV13ToolCallCountParity:
+    @pytest.mark.parametrize(
+        "config", _PRE_V13_TOOLS_CONFIGS, ids=[format_config_id(c) for c in _PRE_V13_TOOLS_CONFIGS]
+    )
+    def test_balanced_tool_results_render_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:
+        tokenizer_path = (
+            build_spm_path(config=config, output_dir=tmp_path)
+            if config.spm
+            else build_tekken_json(config=config, output_dir=tmp_path)
+        )
+        mistral_tokenizer = MistralTokenizer.from_file(str(tokenizer_path), mode=ValidationMode.test)
+        openai_conv = {
+            "messages": [
+                {"role": "user", "content": "Add 2+2 and 3+3"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": call_id, "type": "function", "function": {"name": "add", "arguments": "{}"}}
+                        for call_id in ("call0001a", "call0002a")
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call0001a", "content": "4"},
+                {"role": "tool", "tool_call_id": "call0002a", "content": "6"},
+                {"role": "assistant", "content": "The answers are 4 and 6."},
+                {"role": "user", "content": "Thanks"},
+            ],
+            "tools": [{"type": "function", "function": {"name": "add", "parameters": {"type": "object"}}}],
+        }
+        request = ChatCompletionRequest.from_openai(**copy.deepcopy(openai_conv))
+        chat_template = build_chat_template(config=build_template_config(config))
+
+        rendered = encode_transformers_from_openai(chat_template, copy.deepcopy(openai_conv))
+
+        assert rendered == encode_mistral_common(mistral_tokenizer, request, config.spm)
+
+    @pytest.mark.parametrize(
+        "config", _PRE_V13_PLAIN_CONFIGS, ids=[format_config_id(c) for c in _PRE_V13_PLAIN_CONFIGS]
+    )
+    def test_missing_tool_result_rejected_like_tokenizer(self, config: TestConfig, tmp_path: Path) -> None:
+        tokenizer_path = (
+            build_spm_path(config=config, output_dir=tmp_path)
+            if config.spm
+            else build_tekken_json(config=config, output_dir=tmp_path)
+        )
+        mistral_tokenizer = MistralTokenizer.from_file(str(tokenizer_path), mode=ValidationMode.test)
+        openai_conv = {
+            "messages": [
+                {"role": "user", "content": "Add 2+2 and 3+3"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": call_id, "type": "function", "function": {"name": "add", "arguments": "{}"}}
+                        for call_id in ("call0001a", "call0002a")
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call0001a", "content": "4"},
+                {"role": "assistant", "content": "Done"},
+                {"role": "user", "content": "Thanks"},
+            ],
+            "tools": [{"type": "function", "function": {"name": "add", "parameters": {"type": "object"}}}],
+        }
+        request = ChatCompletionRequest.from_openai(**copy.deepcopy(openai_conv))
+        chat_template = build_chat_template(config=build_template_config(config))
+
+        with pytest.raises(TemplateError, match="Not the same number of function calls and responses"):
+            encode_transformers_from_openai(chat_template, copy.deepcopy(openai_conv))
+        with pytest.raises(
+            InvalidMessageStructureException, match="Not the same number of function calls and responses"
+        ):
+            encode_mistral_common(mistral_tokenizer, request, config.spm)
 
 
 class TestToolDefinitionParity:
