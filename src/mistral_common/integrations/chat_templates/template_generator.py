@@ -913,9 +913,12 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
       joined with `"\\n\\n"`), but NOT merged across consecutive messages. Before v7
       they are dropped after the aggregation, since the system prompt holds their content,
       and an empty user message is added before a system-only or assistant-first conversation.
-    - **Tool messages**: passed through as-is. From v13, each run of tool messages is sorted
-      by the order of the preceding assistant message's tool calls, and a result with an
-      unexpected or duplicate ID raises an exception.
+    - **Tool messages**: passed through as-is. From v2, the number of tool results before
+      each assistant message must match the preceding assistant message's tool calls.
+      From v13, each run of tool messages is additionally sorted by the order of the
+      preceding assistant message's tool calls, and a result with an unexpected or
+      duplicate ID raises an exception. Calls left unanswered are rejected when the next
+      assistant message starts; trailing unanswered calls remain valid.
     - **Developer messages**: read as system messages with the same content, as
       `ChatCompletionRequest.from_openai` does.
 
@@ -939,6 +942,7 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
     """
     inline_order_validation = config.version >= TokenizerVersion.v7
     track_max_idx_user = TokenizerVersion.v7 <= config.version < TokenizerVersion.v13
+    validate_tool_call_counts = TokenizerVersion.v2 <= config.version < TokenizerVersion.v13
 
     # From v13, tool messages are grouped into runs that the flush logic sorts.
     tool_breaks_group = "" if config.version >= TokenizerVersion.v13 else " or message['role'] == 'tool'"
@@ -952,6 +956,8 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
         ns_agg_fields.append("max_idx_user=-1")
     if config.version >= TokenizerVersion.v13:
         ns_agg_fields.extend(["pending_calls=[]", "unanswered_calls=0"])
+    if validate_tool_call_counts:
+        ns_agg_fields.append("expected_tool_messages=0")
 
     lines = [
         "",
@@ -996,6 +1002,14 @@ def _generate_message_aggregation(config: TemplateConfig) -> str:
         lines.extend(
             [
                 "            {%- if message['role'] == 'assistant' and ns_agg.unanswered_calls != 0 %}",
+                "                {{- raise_exception('Not the same number of function calls and responses') }}",
+                "            {%- endif %}",
+            ]
+        )
+    if validate_tool_call_counts:
+        lines.extend(
+            [
+                "            {%- if message['role'] == 'assistant' and ns_agg.expected_tool_messages != 0 %}",
                 "                {{- raise_exception('Not the same number of function calls and responses') }}",
                 "            {%- endif %}",
             ]
@@ -1048,11 +1062,13 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     The logic is role-agnostic for user, assistant, and system: system messages
     always form single-message groups (enforced by the grouping logic), so they
     are effectively coalesced individually. Tool messages pass through as-is to
-    preserve extra fields like `tool_call_id` and `name`. From v13, a run of tool
-    messages that follows an assistant message is first sorted by the order of its tool
-    calls, a result whose ID matches none of these calls or repeats the ID of another
-    result raises an exception, and `unanswered_calls` tracks calls still awaiting
-    responses so any subsequent assistant turn rejects missing results.
+    preserve extra fields like `tool_call_id` and `name`. From v2, the number of tool
+    results is checked against the preceding assistant message's tool calls. From v13,
+    a run of tool messages that follows an assistant message is also sorted by the order
+    of its tool calls, a result whose ID matches none of these calls or repeats the ID
+    of another result raises an exception, and `unanswered_calls` tracks calls still
+    awaiting responses so any subsequent assistant turn rejects missing results.
+    Trailing unanswered calls remain valid.
 
     Args:
         config: The template configuration.
@@ -1060,6 +1076,7 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
     Returns:
         Lines of Jinja2 template code for flushing the current aggregation group.
     """
+    validate_tool_call_counts = TokenizerVersion.v2 <= config.version < TokenizerVersion.v13
     if config.version >= TokenizerVersion.v13:
         # Tool results render no ID from v13. Read `tool_call_id`, the request model's field, then the
         # `call_id` alias; a null or empty field counts as absent.
@@ -1117,8 +1134,22 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "            {%- endif %}",
         ]
     else:
-        tool_flush_lines = ["            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}"]
+        if validate_tool_call_counts:
+            tool_flush_lines = [
+                "            {%- set ns_agg.expected_tool_messages = ns_agg.expected_tool_messages - (ns_agg.current_group | length) %}",  # noqa: E501
+                "            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}",
+            ]
+        else:
+            tool_flush_lines = ["            {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}"]
         pending_calls_lines = []
+    if validate_tool_call_counts:
+        expected_tool_messages_lines = [
+            "            {%- if ns_agg.current_role == 'assistant' %}",
+            "                {%- set ns_agg.expected_tool_messages = ns_c.tool_calls | length %}",
+            "            {%- endif %}",
+        ]
+    else:
+        expected_tool_messages_lines = []
 
     lines = [
         "        {%- if ns_agg.current_role == 'tool' %}",
@@ -1201,6 +1232,7 @@ def _generate_flush_logic(config: TemplateConfig) -> list[str]:
             "                {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}",  # noqa: E501
             "            {%- endif %}",
             *pending_calls_lines,
+            *expected_tool_messages_lines,
         ]
     )
     if TokenizerVersion.v7 <= config.version < TokenizerVersion.v13:

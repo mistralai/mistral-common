@@ -59,12 +59,13 @@
 {#- Aggregate consecutive user and assistant messages and validate message ordering. #}
 {#- A sentinel message is appended so the last group gets flushed inside the loop. #}
 {%- set allowed_next = {'system': ['user', 'assistant', 'system'], 'user': ['assistant', 'system', 'user'], 'assistant': ['assistant', 'user', 'tool'], 'tool': ['assistant', 'tool', 'user']} %}
-{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1) %}
+{%- set ns_agg = namespace(messages=[], current_group=[], current_role=none, max_idx_user=-1, expected_tool_messages=0) %}
 {%- for message in loop_messages + [{'role': '__sentinel__'}] %}
     {#- Read the developer role as system. #}
     {%- set message = {'role': 'system', 'content': message['content']} if message['role'] == 'developer' else message %}
     {%- if message['role'] != ns_agg.current_role or message['role'] == 'system' or message['role'] == 'tool' %}
         {%- if ns_agg.current_role == 'tool' %}
+            {%- set ns_agg.expected_tool_messages = ns_agg.expected_tool_messages - (ns_agg.current_group | length) %}
             {%- set ns_agg.messages = ns_agg.messages + ns_agg.current_group %}
         {%- elif ns_agg.current_role is not none %}
             {%- set ns_c = namespace(text_parts=[], chunks=[], has_non_text=false, tool_calls=[]) %}
@@ -126,6 +127,9 @@
             {%- else %}
                 {%- set ns_agg.messages = ns_agg.messages + [{'role': ns_agg.current_role, 'content': merged_content}] %}
             {%- endif %}
+            {%- if ns_agg.current_role == 'assistant' %}
+                {%- set ns_agg.expected_tool_messages = ns_c.tool_calls | length %}
+            {%- endif %}
             {%- if ns_agg.current_role == 'user' %}
                 {%- set ns_agg.max_idx_user = ns_agg.max_idx_user + 1 %}
             {%- endif %}
@@ -137,6 +141,9 @@
                 {%- endif %}
             {%- elif message['role'] not in allowed_next[ns_agg.current_role] %}
                 {{- raise_exception('Unexpected role \'' ~ message['role'] ~ '\' after role \'' ~ ns_agg.current_role ~ '\'') }}
+            {%- endif %}
+            {%- if message['role'] == 'assistant' and ns_agg.expected_tool_messages != 0 %}
+                {{- raise_exception('Not the same number of function calls and responses') }}
             {%- endif %}
             {%- set ns_agg.current_group = [message] %}
             {%- set ns_agg.current_role = message['role'] %}

@@ -659,6 +659,108 @@ class TestV11ToolCalls:
             render_template(build_test_template(TestConfig(version=TokenizerVersion.v11)), messages, tools=tools)
 
 
+class TestPreV13ToolCallCountValidation:
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v2, TokenizerVersion.v3, TokenizerVersion.v7, TokenizerVersion.v11]
+    )
+    @pytest.mark.parametrize("intervening_user", [False, True], ids=["next_assistant", "user_then_assistant"])
+    def test_missing_tool_result_raises_when_assistant_starts(
+        self, version: TokenizerVersion, intervening_user: bool
+    ) -> None:
+        messages = [
+            UserMessage(content="Add 2+2 and 3+3"),
+            AssistantMessage(
+                content=None,
+                tool_calls=[
+                    ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                    for call_id in ("call0001a", "call0002a")
+                ],
+            ),
+            ToolMessage(content="6", tool_call_id="call0002a"),
+        ]
+        if intervening_user:
+            messages.append(UserMessage(content="And the other one?"))
+        messages.append(AssistantMessage(content="The answer is 6."))
+        messages.append(UserMessage(content="Thanks"))
+        request = build_conversation_request(
+            messages=messages,
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        with pytest.raises(
+            InvalidMessageStructureException, match="Not the same number of function calls and responses"
+        ):
+            _get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        with pytest.raises(ValueError, match="Not the same number of function calls and responses"):
+            render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v2, TokenizerVersion.v3, TokenizerVersion.v7, TokenizerVersion.v11]
+    )
+    @pytest.mark.parametrize(
+        ("tool_call_count", "tool_result_count"),
+        [(1, 2), (0, 1)],
+        ids=["more_results_than_calls", "result_without_call"],
+    )
+    def test_extra_tool_result_raises_when_assistant_starts(
+        self, version: TokenizerVersion, tool_call_count: int, tool_result_count: int
+    ) -> None:
+        tool_call_ids = ("call0001a", "call0002a")[:tool_call_count]
+        tool_result_ids = ("call0001a", "call0002a")[:tool_result_count]
+        messages = [
+            UserMessage(content="Add 2+2"),
+            AssistantMessage(
+                content="I don't need a tool." if tool_call_count == 0 else None,
+                tool_calls=(
+                    [
+                        ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                        for call_id in tool_call_ids
+                    ]
+                    if tool_call_ids
+                    else None
+                ),
+            ),
+            *(ToolMessage(content="4", tool_call_id=call_id) for call_id in tool_result_ids),
+            AssistantMessage(content="Done"),
+            UserMessage(content="Thanks"),
+        ]
+        request = build_conversation_request(
+            messages=messages,
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        with pytest.raises(
+            InvalidMessageStructureException, match="Not the same number of function calls and responses"
+        ):
+            _get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        with pytest.raises(ValueError, match="Not the same number of function calls and responses"):
+            render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+
+    @pytest.mark.parametrize(
+        "version", [TokenizerVersion.v2, TokenizerVersion.v3, TokenizerVersion.v7, TokenizerVersion.v11]
+    )
+    def test_trailing_missing_tool_result_allowed(self, version: TokenizerVersion) -> None:
+        request = build_conversation_request(
+            messages=[
+                UserMessage(content="Add 2+2 and 3+3"),
+                AssistantMessage(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+                        for call_id in ("call0001a", "call0002a")
+                    ],
+                ),
+                ToolMessage(content="6", tool_call_id="call0002a"),
+            ],
+            tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
+        )
+
+        _get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
+        assert "[TOOL_RESULTS]" in output
+        assert "6" in output
+
+
 class TestV13PlusToolCalls:
     @pytest.mark.parametrize("version", [TokenizerVersion.v13, TokenizerVersion.v15])
     def test_v13_v15_accept_short_tool_call_id(self, version: TokenizerVersion) -> None:
