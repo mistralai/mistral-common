@@ -31,6 +31,7 @@ from mistral_common.protocol.instruct.request import (
     ReasoningEffort,
     ResponseFormat,
     ResponseFormats,
+    SchemaRenderingMode,
 )
 from mistral_common.protocol.instruct.tool_calls import (
     Function,
@@ -906,6 +907,18 @@ def test_request_to_openai_renames_custom_schema_to_schema() -> None:
 
     assert exported["response_format"]["json_schema"]["schema"] == schema
     assert "custom_schema" not in exported["response_format"]["json_schema"]
+
+
+def test_non_strict_grammar_fallback_is_local_to_each_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    params = {"type": "json_schema", "json_schema": {"name": "answer", "schema": {"type": "string"}, "strict": False}}
+    first = ResponseFormat.model_validate(params).get_schema(purpose=SchemaRenderingMode.grammar)
+    assert first is not None
+    monkeypatch.setitem(first["anyOf"][1], "maxItems", 1)
+
+    next_format = ResponseFormat.model_validate(params)
+    assert next_format.get_schema(purpose=SchemaRenderingMode.grammar) == {
+        "anyOf": [{"type": "object"}, {"type": "array"}]
+    }
 
 
 def test_request_from_openai_accepts_schema_key() -> None:
