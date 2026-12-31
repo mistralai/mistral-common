@@ -34,8 +34,6 @@ from mistral_common.utils.json_utils import validate_json_schema_by_draft7
 
 _CONTINUE_FINAL_MESSAGE_ERROR = "continue_final_message=True requires final message to be an assistant."
 
-_JSON_OBJECT_OR_ARRAY_SCHEMA: dict[str, Any] = {"anyOf": [{"type": "object"}, {"type": "array"}]}
-
 _REQUEST_SUBLEVEL_EXCEPTIONS: tuple[type[MistralCommonException], ...] = (
     InvalidAssistantMessageException,
     InvalidContentChunkException,
@@ -173,6 +171,11 @@ class SchemaRenderingMode(StrEnum):
     model_settings = auto()
 
 
+def _json_object_or_array_schema() -> dict[str, Any]:
+    r"""Build a fresh fallback schema so request-specific constraints stay local."""
+    return {"anyOf": [{"type": "object"}, {"type": "array"}]}
+
+
 class ResponseFormat(MistralBase):
     r"""Configuration for the response format.
 
@@ -204,15 +207,16 @@ class ResponseFormat(MistralBase):
                 model settings.
 
         Returns:
-            The schema selected for this purpose, or None for `text`.
+            The schema selected for this purpose, or None for `text`. The
+            generic object-or-array fallback is fresh on each call.
         """
         if self.type == ResponseFormats.json_schema:
             assert self.json_schema is not None
             if purpose == SchemaRenderingMode.grammar and not self.json_schema.strict:
-                return _JSON_OBJECT_OR_ARRAY_SCHEMA
+                return _json_object_or_array_schema()
             return self.json_schema.custom_schema
         if self.type == ResponseFormats.json_object:
-            return _JSON_OBJECT_OR_ARRAY_SCHEMA
+            return _json_object_or_array_schema()
         return None
 
 
