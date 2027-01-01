@@ -432,7 +432,7 @@ def test_detokenize_assistant_message_truncated_think_chunk(
     assert response.status_code == 200
     assert AssistantMessage.model_validate(response.json()) == message
 
-    
+
 @pytest.mark.parametrize("bad_id", [-1, 10**9])
 def test_detokenize_assistant_invalid_token_id_returns_400(tekken_app: FastAPI, bad_id: int) -> None:
     with TestClient(tekken_app, raise_server_exceptions=False) as client:
