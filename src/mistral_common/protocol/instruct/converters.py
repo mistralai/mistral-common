@@ -1,5 +1,6 @@
 from typing import Any
 
+from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
     ChatMessage,
@@ -27,7 +28,7 @@ def convert_openai_messages(
         The Mistral message instances, one per input dict.
 
     Raises:
-        ValueError: If a message has an unknown role.
+        InvalidMessageStructureException: If a message has an unknown role.
     """
     converted_messages: list[ChatMessage] = []
     for openai_message in messages:
@@ -42,7 +43,9 @@ def convert_openai_messages(
         elif message_role in ("system", "developer"):
             message = SystemMessage.from_openai({**openai_message, "role": "system"})
         else:
-            raise ValueError(f"Unknown message role: {message_role}")
+            raise InvalidMessageStructureException(
+                "Unknown message role. Expected one of: system, developer, user, assistant, tool."
+            )
         converted_messages.append(message)
     return converted_messages
 

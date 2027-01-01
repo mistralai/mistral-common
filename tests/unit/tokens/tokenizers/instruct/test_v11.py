@@ -6,7 +6,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from mistral_common.exceptions import InvalidMessageStructureException, TokenizerException
+from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.instruct.messages import ChatMessage
 from mistral_common.protocol.instruct.request import InstructRequest
 from mistral_common.protocol.instruct.tool_calls import Tool
@@ -887,28 +887,28 @@ def test_encode_instruct(
         pytest.param(
             "default",
             partial(build_none_content_no_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-none-content-no-calls",
         ),
         pytest.param(
             "default",
             partial(build_none_content_empty_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-none-content-empty-calls",
         ),
         pytest.param(
             "default",
             partial(build_empty_content_no_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-empty-content-no-calls",
         ),
         pytest.param(
             "default",
             partial(build_empty_content_empty_calls_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-empty-content-empty-calls",
         ),
@@ -922,28 +922,28 @@ def test_encode_instruct(
         pytest.param(
             "default",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="default-shared-empty-assistant",
         ),
         pytest.param(
             "audio",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="audio-shared-empty-assistant",
         ),
         pytest.param(
             "audio",
             partial(build_system_then_audio_user_request, settings=None),
-            InvalidMessageStructureException,
+            AssertionError,
             _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE,
             id="audio-shared-system-then-audio-user-rejected",
         ),
         pytest.param(
             "audio",
             partial(build_system_then_audio_url_user_request, settings=None),
-            InvalidMessageStructureException,
+            AssertionError,
             _SYSTEM_AUDIO_NOT_ALLOWED_MESSAGE,
             id="audio-shared-system-then-audio-url-user-rejected",
         ),

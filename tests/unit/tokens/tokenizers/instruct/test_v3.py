@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from mistral_common.exceptions import TokenizerException
 from mistral_common.protocol.instruct.chunk import ContentChunk, ImageChunk, ImageURL, ImageURLChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -1169,28 +1168,28 @@ def test_encodes_unloadable_json_as_string(request: pytest.FixtureRequest, backe
         pytest.param(
             "spm",
             _build_tool_call_and_content_request,
-            ValueError,
+            AssertionError,
             _TOOL_CALL_AND_CONTENT_MESSAGE,
             id="spm-tool-call-and-content",
         ),
         pytest.param(
             "spm",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="spm-empty-assistant",
         ),
         pytest.param(
             "tekken",
             _build_tool_call_and_content_request,
-            ValueError,
+            AssertionError,
             _TOOL_CALL_AND_CONTENT_MESSAGE,
             id="tekken-tool-call-and-content",
         ),
         pytest.param(
             "tekken",
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="tekken-empty-assistant",
         ),

@@ -130,7 +130,13 @@ def _build_tekken_mistral_tokenizer(
             raise ValueError(f"Unsupported version for programmatic Tekken build: {version}")
 
     normalizer = get_normalizer(version, tekkenizer.model_settings_builder)
-    validator = get_validator(version, mode=ValidationMode.test)
+    validator = get_validator(
+        version,
+        mode=ValidationMode.test,
+        image_config=None,
+        audio_config=None,
+        special_tokens=tekkenizer.special_tokens,
+    )
     return MistralTokenizer(instruct_tokenizer, validator=validator, request_normalizer=normalizer)
 
 

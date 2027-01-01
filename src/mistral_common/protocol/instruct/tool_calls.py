@@ -246,7 +246,7 @@ class FunctionCall(MistralBase):
             The arguments as a JSON string.
         """
         if isinstance(v, dict):
-            return json.dumps(v)
+            return json.dumps(v, ensure_ascii=False)
         elif v is None:
             return "{}"
         return v

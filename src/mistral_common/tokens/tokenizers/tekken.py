@@ -412,6 +412,16 @@ class Tekkenizer(Tokenizer):
         """
         return {token["rank"] for token in self._all_special_tokens}
 
+    @cached_property
+    def special_tokens(self) -> frozenset[SpecialTokens]:
+        r"""Known `SpecialTokens` members present as special tokens in this tokenizer.
+
+        Returns:
+            Frozenset of `SpecialTokens` enum members registered as special tokens
+            in this tokenizer.
+        """
+        return frozenset(token for token in SpecialTokens if token.value in self._special_tokens_reverse_vocab)
+
     @property
     def version(self) -> TokenizerVersion:
         r"""The version of this tokenizer.

@@ -35,7 +35,13 @@ TEKKENIZER = Tekkenizer(
 LLG_TOKENIZER = MistralLLGTokenizer(TEKKENIZER)
 MISTRAL_TOKENIZER = MistralTokenizer(
     InstructTokenizerV7(TEKKENIZER),
-    validator=get_validator(TEKKENIZER.version, mode=ValidationMode.test),
+    validator=get_validator(
+        TEKKENIZER.version,
+        mode=ValidationMode.test,
+        image_config=None,
+        audio_config=None,
+        special_tokens=TEKKENIZER.special_tokens,
+    ),
     request_normalizer=get_normalizer(TEKKENIZER.version, TEKKENIZER.model_settings_builder),
 )
 LL_TOKENIZER = from_mistral_tokenizer(MISTRAL_TOKENIZER)

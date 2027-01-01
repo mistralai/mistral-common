@@ -120,7 +120,6 @@ system_message = SystemMessage(
                 "as long as you want until you are confident to generate the response. Use the same language as the "
                 "input."
             ),
-            closed=True,
         ),
         TextChunk(text="Here, provide a self-contained response."),
     ],
@@ -168,7 +167,7 @@ response = requests.post(
     json=[12598, 1639, 3648, 2314, 1494, 1046, 34, 6958, 1584, 1032, 1051, 1576, 1114, 1039, 1294, 51567, 33681, 3082, 35, 19587, 1051, 19587, 2]
 )
 print(response.json())
-# {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Let me think about it.'}, {'type': 'thinking', 'thinking': "There are 3 'r' in strawberry ?", 'closed': True}, {'type': 'text', 'text': '$$3$$'}], 'tool_calls': None, 'prefix': False}
+# {'role': 'assistant', 'content': [{'type': 'text', 'text': 'Let me think about it.'}, {'type': 'thinking', 'thinking': "There are 3 'r' in strawberry ?"}, {'type': 'text', 'text': '$$3$$'}], 'tool_calls': None, 'prefix': False}
 
 # With tool calls
 response = requests.post(

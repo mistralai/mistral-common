@@ -19,6 +19,7 @@ from mistral_common.protocol.instruct.chunk import (
     AudioChunk,
     AudioURLChunk,
     ContentChunk,
+    ImageChunk,
     ImageURLChunk,
     TextChunk,
     ThinkChunk,
@@ -739,6 +740,27 @@ def _build_system_then_audio_user() -> ChatCompletionRequest[ChatMessage]:
 SYSTEM_THEN_AUDIO_USER = ChatRecipe(recipe_id="system-then-audio-user", build=_build_system_then_audio_user)
 
 
+def _build_user_image() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a user message carrying an image chunk."""
+    return build_user_content_request(
+        content=[TextChunk(text="Describe this image."), ImageChunk(image=build_red_image())]
+    )
+
+
+USER_IMAGE = ChatRecipe(recipe_id="released-user-image", build=_build_user_image)
+
+
+def _build_user_audio() -> ChatCompletionRequest[ChatMessage]:
+    r"""Build a user message carrying an audio chunk."""
+    return build_user_media_request(
+        prompt="Transcribe this audio.",
+        content_chunk=get_dummy_audio_chunk(),
+    )
+
+
+USER_AUDIO = ChatRecipe(recipe_id="released-user-audio", build=_build_user_audio)
+
+
 def _build_mid_conversation_system() -> ChatCompletionRequest[ChatMessage]:
     r"""Build a conversation with a system message after the first user message."""
     return ChatCompletionRequest[ChatMessage](
@@ -923,7 +945,6 @@ def build_thinking_assistant_request(
     user_content: str = "Hi",
     thinking: str | None = None,
     text: str | None = None,
-    closed: bool = True,
     tool_calls: list[ToolCall] | None = None,
     reasoning_effort: ReasoningEffort | None = None,
 ) -> ChatCompletionRequest[ChatMessage]:
@@ -933,7 +954,6 @@ def build_thinking_assistant_request(
         user_content: User message content.
         thinking: Thinking text; `None` omits the ThinkChunk.
         text: Assistant text content; `None` omits the TextChunk.
-        closed: Whether the ThinkChunk is closed.
         tool_calls: Optional tool calls on the assistant turn.
         reasoning_effort: Optional reasoning effort setting.
 
@@ -942,7 +962,7 @@ def build_thinking_assistant_request(
     """
     chunks: list[ContentChunk] = []
     if thinking is not None:
-        chunks.append(ThinkChunk(thinking=thinking, closed=closed))
+        chunks.append(ThinkChunk(thinking=thinking))
     if text is not None:
         chunks.append(TextChunk(text=text))
     content: str | list[ContentChunk] | None

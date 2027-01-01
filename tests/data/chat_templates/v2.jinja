@@ -207,10 +207,10 @@
             {%- for tool in message['tool_calls'] %}
                 {%- set name = tool['function']['name'] %}
                 {%- set arguments = tool['function']['arguments'] %}
-                {%- if arguments is not string %}
-                    {%- set arguments = arguments|tojson|safe %}
-                {%- elif arguments == '' %}
+                {%- if arguments is none or arguments == '' %}
                     {%- set arguments = '{}' %}
+                {%- elif arguments is not string %}
+                    {%- set arguments = arguments|tojson|safe %}
                 {%- endif %}
                 {{- '{"name": "' ~ name ~ '", "arguments": ' ~ arguments ~ '}' }}
                 {%- if loop.length > 1 and loop.index < loop.length %}

@@ -7,8 +7,8 @@ from mistral_common.exceptions import InvalidMessageStructureException
 from mistral_common.protocol.instruct.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
 from mistral_common.protocol.instruct.normalize import get_normalizer
 from mistral_common.protocol.instruct.tool_calls import FunctionCall, ToolCall
-from mistral_common.protocol.instruct.validator import ValidationMode, get_validator
-from mistral_common.tokens.tokenizers.base import TokenizerVersion
+from mistral_common.protocol.instruct.validator import MistralRequestValidator, ValidationMode, get_validator
+from mistral_common.tokens.tokenizers.base import SpecialTokens, TokenizerVersion
 from tests.integration.chat_recipes import (
     build_aggregated_tool_calls_request,
     build_conversation_request,
@@ -16,7 +16,7 @@ from tests.integration.chat_recipes import (
     build_tool_call_request,
     build_tool_results_request,
 )
-from tests.utils.chat_templates.configs import TestConfig
+from tests.utils.chat_templates.configs import ALL_CONFIGS, TestConfig, format_config_id
 from tests.utils.chat_templates.helpers import (
     build_render_args,
     build_template_config,
@@ -35,6 +35,16 @@ _WEATHER_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {"city": 
 
 def _tool_call(call_id: str) -> ToolCall:
     return ToolCall(id=call_id, function=FunctionCall(name="add", arguments="{}"))
+
+
+def _get_validator(version: TokenizerVersion, mode: ValidationMode) -> MistralRequestValidator:
+    return get_validator(
+        version=version,
+        mode=mode,
+        image_config=None,
+        audio_config=None,
+        special_tokens=frozenset(SpecialTokens),
+    )
 
 
 class TestToolRoleSupport:
@@ -136,7 +146,7 @@ class TestToolRoleSupport:
             tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
         )
 
-        get_validator(version, ValidationMode.test).validate_messages(request.messages)
+        _get_validator(version, ValidationMode.test).validate_messages(request.messages)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert output.index("result_second") < output.index("result_first")
 
@@ -503,6 +513,71 @@ class TestV7ToolCalls:
         assert "{}" in output
         assert "greet" in output
 
+    @pytest.mark.parametrize("config", [c for c in ALL_CONFIGS if c.version.has_tools], ids=format_config_id)
+    def test_tool_call_null_arguments_render_like_empty_object(self, config: TestConfig) -> None:
+        template = build_test_template(config=config)
+
+        def render(arguments: str | None) -> str:
+            tool_call = {
+                "id": "abc123def",
+                "type": "function",
+                "function": {"name": "greet", "arguments": arguments},
+            }
+            return render_template(
+                template=template,
+                messages=[
+                    {"role": "user", "content": "Say hi"},
+                    {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+                    {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+                ],
+            )
+
+        output = render(arguments=None)
+        assert "greet" in output
+        assert output == render(arguments="{}")
+
+    @pytest.mark.parametrize(
+        ("version", "spm"),
+        [
+            (TokenizerVersion.v2, False),
+            (TokenizerVersion.v2, True),
+            (TokenizerVersion.v3, False),
+            (TokenizerVersion.v3, True),
+            (TokenizerVersion.v7, False),
+            (TokenizerVersion.v7, True),
+            (TokenizerVersion.v11, False),
+            (TokenizerVersion.v13, False),
+            (TokenizerVersion.v15, False),
+        ],
+    )
+    @pytest.mark.parametrize("arguments", [None, "", {}])
+    def test_tool_call_null_and_empty_arguments_render_as_empty_object(
+        self,
+        version: TokenizerVersion,
+        spm: bool,
+        arguments: str | dict[str, object] | None,
+    ) -> None:
+        template = build_test_template(config=TestConfig(version=version, spm=spm))
+        tools = [{"type": "function", "function": {"name": "greet", "parameters": {"type": "object"}}}]
+
+        def _messages(args: str | dict[str, object] | None) -> list[dict[str, Any]]:
+            return [
+                {"role": "user", "content": "Say hi"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "abc123def", "type": "function", "function": {"name": "greet", "arguments": args}}
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "abc123def", "name": "greet", "content": "hi"},
+            ]
+
+        expected = render_template(template=template, messages=_messages(args="{}"), tools=tools)
+        actual = render_template(template=template, messages=_messages(args=arguments), tools=tools)
+        assert actual == expected
+        assert "null" not in actual
+
 
 class TestV11ToolCalls:
     def test_v11_tool_call_uses_call_id_token(self) -> None:
@@ -628,7 +703,7 @@ class TestV13PlusToolCalls:
         )
 
         with pytest.raises(InvalidMessageStructureException, match=error):
-            get_validator(version, ValidationMode.test).validate_messages(request.messages)
+            _get_validator(version, ValidationMode.test).validate_messages(request.messages)
         with pytest.raises(ValueError, match=error):
             render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
 
@@ -804,7 +879,7 @@ class TestV13PlusToolCalls:
         error = "Not the same number of function calls and responses"
 
         with pytest.raises(InvalidMessageStructureException, match=re.escape(error)):
-            get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+            _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         with pytest.raises(ValueError, match=re.escape(error)):
             render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
 
@@ -864,7 +939,7 @@ class TestV13PlusToolCalls:
         )
         normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
 
-        get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert "[TOOL_CALLS]" in output
 
@@ -889,7 +964,7 @@ class TestV13PlusToolCalls:
         )
         normalized = get_normalizer(version=version)._aggregate_messages(request.messages)
 
-        get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         output = render_template(build_test_template(TestConfig(version=version)), **build_render_args(request))
         assert output.index("r1[/TOOL_RESULTS]") < output.index("r2_first[/TOOL_RESULTS]")
         assert output.index("r2_first[/TOOL_RESULTS]") < output.index("r2_second[/TOOL_RESULTS]")
@@ -913,7 +988,7 @@ class TestV13PlusToolCalls:
             tools=[build_function_tool(name="add", description=None, parameters=_ADD_PARAMETERS)],
         )
         normalized = get_normalizer(version=version)._aggregate_messages(merged_ok.messages)
-        get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
+        _get_validator(version=version, mode=ValidationMode.agnostic).validate_messages(normalized)
         output = render_template(template, **build_render_args(merged_ok))
         assert output.index("first[/TOOL_RESULTS]") < output.index("second[/TOOL_RESULTS]")
 

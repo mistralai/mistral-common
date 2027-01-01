@@ -692,9 +692,7 @@ def _generate_macros(config: TemplateConfig) -> str:
         lines.extend(
             [
                 "            {%- elif support_thinking and block['type'] == 'thinking' -%}",
-                "                {{- '" + begin_tag + "' ~ block['thinking'] -}}",
-                "                {%- if (block['closed'] if 'closed' in block else true) -%}"
-                "{{- '" + end_tag + "' -}}{%- endif -%}",
+                "                {{- '" + begin_tag + "' ~ block['thinking'] ~ '" + end_tag + "' -}}",
             ]
         )
 
@@ -815,8 +813,8 @@ def _emit_call_id_resolution(indent: str) -> list[str]:
 def _emit_argument_normalization(indent: str) -> list[str]:
     r"""Generate the Jinja2 block for normalizing tool call `arguments`.
 
-    Converts non-string arguments to JSON via `tojson|safe`, and replaces
-    empty-string arguments with `'{}'`.
+    Replaces null and empty-string arguments with `'{}'`, like the tokenizer,
+    and converts other non-string arguments to JSON via `tojson|safe`.
 
     Args:
         indent: Whitespace prefix for each emitted line.
@@ -825,10 +823,10 @@ def _emit_argument_normalization(indent: str) -> list[str]:
         Lines of Jinja2 template code for argument normalization.
     """
     return [
-        f"{indent}{{%- if arguments is not string %}}",
-        f"{indent}    {{%- set arguments = arguments|tojson|safe %}}",
-        f"{indent}{{%- elif arguments == '' %}}",
+        f"{indent}{{%- if arguments is none or arguments == '' %}}",
         f"{indent}    {{%- set arguments = '{{}}' %}}",
+        f"{indent}{{%- elif arguments is not string %}}",
+        f"{indent}    {{%- set arguments = arguments|tojson|safe %}}",
         f"{indent}{{%- endif %}}",
     ]
 

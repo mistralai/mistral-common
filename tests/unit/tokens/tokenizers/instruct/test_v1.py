@@ -147,9 +147,7 @@ def test_encode_instruct(
             _TOOLS_NOT_IMPLEMENTED_MESSAGE,
             id="assistant-tool-calls",
         ),
-        pytest.param(
-            partial(build_empty_assistant_request, settings=None), TokenizerException, None, id="empty-assistant"
-        ),
+        pytest.param(partial(build_empty_assistant_request, settings=None), AssertionError, None, id="empty-assistant"),
         pytest.param(
             partial(build_system_message_request, settings=None),
             NotImplementedError,

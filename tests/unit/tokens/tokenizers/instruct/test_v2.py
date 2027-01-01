@@ -5,7 +5,7 @@ from functools import partial
 
 import pytest
 
-from mistral_common.exceptions import TokenizerException, UnsupportedTokenizerFeatureException
+from mistral_common.exceptions import UnsupportedTokenizerFeatureException
 from mistral_common.protocol.instruct.chunk import ContentChunk, TextChunk
 from mistral_common.protocol.instruct.messages import (
     AssistantMessage,
@@ -565,7 +565,7 @@ def test_encode_instruct(
         ),
         pytest.param(
             partial(build_empty_assistant_request, settings=None),
-            TokenizerException,
+            AssertionError,
             _INVALID_ASSISTANT_MESSAGE,
             id="empty-assistant",
         ),

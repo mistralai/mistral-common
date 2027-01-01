@@ -27,9 +27,10 @@ class TranscriptionRecipe:
 
 
 def multichannel_wav_bytes() -> bytes:
-    r"""Build a fresh two-channel 24 kHz float32 WAV of 2,400 zero frames."""
+    r"""Build a two-channel WAV with distinct non-silent channels."""
     buffer = io.BytesIO()
-    sf.write(file=buffer, data=np.zeros(shape=(2_400, 2), dtype=np.float32), samplerate=24_000, format="WAV")
+    samples = np.tile(np.array([[0.5, -0.25], [-0.5, 0.25]], dtype=np.float32), (1_200, 1))
+    sf.write(file=buffer, data=samples, samplerate=24_000, format="WAV")
     return buffer.getvalue()
 
 

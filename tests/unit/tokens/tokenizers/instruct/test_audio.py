@@ -21,7 +21,6 @@ from pydantic_extra_types.language_code import LanguageAlpha2
 
 from mistral_common.exceptions import (
     AudioDecodeException,
-    InvalidMessageStructureException,
     InvalidRequestException,
     TokenizerException,
     UnsupportedTokenizerFeatureException,
@@ -201,7 +200,13 @@ def build_synthetic_v7_audio_tokenizer(profile: SyntheticV7AudioProfile) -> Mist
         instruct_tokenizer = InstructTokenizerV7(tokenizer=tekkenizer, audio_encoder=audio_encoder)
     return MistralTokenizer(
         instruct_tokenizer=instruct_tokenizer,
-        validator=get_validator(version=TokenizerVersion.v7, mode=ValidationMode.test),
+        validator=get_validator(
+            version=TokenizerVersion.v7,
+            mode=ValidationMode.test,
+            image_config=None,
+            audio_config=audio_encoder.audio_config if audio_encoder is not None else None,
+            special_tokens=tekkenizer.special_tokens,
+        ),
         request_normalizer=get_normalizer(version=TokenizerVersion.v7),
     )
 
@@ -473,16 +478,14 @@ def test_tokenize_multi_turn(tekkenizer: InstructTokenizerV7) -> None:
 
 
 def test_tokenize_audio_raise(tekkenizer: InstructTokenizerV7) -> None:
-    # the request constructs fine; the encoder rejects system+audio at encode time
+    # the request constructs fine; direct encoder asserts the system+audio invariant
     request: InstructRequest = InstructRequest(
         messages=[
             SystemMessage(content="a b c d"),
             UserMessage(content=[TextChunk(text="a"), DUMMY_AUDIO]),
         ],
     )
-    with pytest.raises(
-        InvalidMessageStructureException, match="System messages are not yet allowed when audio is present"
-    ):
+    with pytest.raises(AssertionError, match="System messages are not yet allowed when audio is present"):
         tekkenizer.encode_instruct(request, media_encoding_policy=MediaEncodingPolicy.TOKENIZED)
 
 
@@ -713,7 +716,7 @@ TRANSCRIPTION_ERROR_CASES = (
         None,
         undecodable_transcription_request,
         UnsupportedTokenizerFeatureException,
-        r"Tokenizer v7 does not provide an audio encoder for transcription",
+        r"does not provide an audio encoder for transcription",
         id="audio-v7-transcription-no-encoder-test",
     ),
     pytest.param(
@@ -776,6 +779,8 @@ def test_direct_transcription_errors(
     request = request_factory()
 
     with pytest.raises(error_type, match=message):
+        tokenizer.encode_transcription(request)
+    with pytest.raises(AssertionError, match=message):
         tokenizer.instruct_tokenizer.encode_transcription(request)
 
 
@@ -994,6 +999,8 @@ def test_direct_streaming_transcription_errors(
     )
 
     with pytest.raises(error_type, match=message):
+        tokenizer.encode_transcription(request)
+    with pytest.raises(AssertionError, match=message):
         tokenizer.instruct_tokenizer.encode_transcription(request)
 
 
@@ -1049,6 +1056,8 @@ def test_online_base64_audio_is_rejected_by_the_tokenizer() -> None:
     )
 
     with pytest.raises(InvalidRequestException, match="Online streaming transcription requests must not contain audio"):
+        tokenizer.encode_transcription(request)
+    with pytest.raises(AssertionError, match="Online streaming transcription requests must not contain audio"):
         tokenizer.instruct_tokenizer.encode_transcription(request)
 
 
@@ -1213,7 +1222,7 @@ def test_encode_speech_request_no_audio_encoder_fails() -> None:
 
     request = SpeechRequest(input="Hello world", voice="female")
     with pytest.raises(
-        UnsupportedTokenizerFeatureException,
+        AssertionError,
         match=r"Tokenizer v7 does not provide an audio encoder for speech",
     ):
         tokenizer_no_encoder.encode_speech_request(request)
@@ -1339,41 +1348,47 @@ PUBLIC_SPEECH_ERROR_CASES = (
 
 
 @pytest.mark.parametrize(
-    ("profile", "request_factory", "message"),
+    ("profile", "request_factory", "direct_error_type", "message"),
     [
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_MARKER,
             reference_speech_request,
+            AssertionError,
             r"the text_to_audio marker required for speech",
             id="v7-speech-profile-without-required-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_AUDIO_TO_TEXT,
             reference_speech_request,
+            AssertionError,
             r"the audio_to_text marker required for speech",
             id="v7-speech-profile-without-audio-to-text-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_AUDIO,
             reference_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"the audio marker required for speech",
             id="v7-speech-profile-without-audio-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_BEGIN_AUDIO,
             reference_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"the begin_audio marker required for speech",
             id="v7-speech-profile-without-begin-audio-marker",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_VOICE_MAP,
             preset_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"(?i)preset voices.*not configured",
             id="v7-speech-profile-without-voice-map",
         ),
         pytest.param(
             SYNTHETIC_V7_SPEECH_NO_VOICE_MAP,
             unknown_voice_speech_request,
+            UnsupportedTokenizerFeatureException,
             r"(?i)preset voices.*not configured",
             id="v7-speech-absent-voice-map-precedes-unknown-voice",
         ),
@@ -1382,12 +1397,15 @@ PUBLIC_SPEECH_ERROR_CASES = (
 def test_direct_unsupported_speech_capability(
     profile: SyntheticV7AudioProfile | None,
     request_factory: Callable[[], SpeechRequest],
+    direct_error_type: type[Exception],
     message: str,
 ) -> None:
     tokenizer = load_v7_audio_error_tokenizer(profile=profile)
 
     request = request_factory()
     with pytest.raises(UnsupportedTokenizerFeatureException, match=message):
+        tokenizer.encode_speech_request(request)
+    with pytest.raises(direct_error_type, match=message):
         tokenizer.instruct_tokenizer.encode_speech_request(request)
 
 

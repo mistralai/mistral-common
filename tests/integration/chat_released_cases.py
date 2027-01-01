@@ -18,7 +18,7 @@ from mistral_common.protocol.instruct.request import (
     ResponseFormat,
     ResponseFormats,
 )
-from tests.fixtures.audio import get_dummy_audio_chunk, get_dummy_audio_url_chunk
+from tests.fixtures.audio import get_dummy_audio_url_chunk
 from tests.integration.chat_cases import PublicChatErrorCase, PublicChatSuccessCase
 from tests.integration.chat_recipes import (
     ASSISTANT_THINK,
@@ -30,6 +30,8 @@ from tests.integration.chat_recipes import (
     REVERSED_TOOL_RESULTS,
     SYSTEM_THEN_AUDIO_USER,
     SYSTEM_THINK,
+    USER_AUDIO,
+    USER_IMAGE,
     WEATHER_FULL,
     ChatRecipe,
     build_red_image,
@@ -70,22 +72,9 @@ def _patterned_downscale_image() -> Image.Image:
     return Image.fromarray(np.stack([r, g, b], axis=-1), mode="RGB")
 
 
-def _build_user_image() -> ChatCompletionRequest[ChatMessage]:
-    return build_user_content_request(
-        content=[TextChunk(text="Describe this image."), ImageChunk(image=build_red_image())]
-    )
-
-
 def _build_user_image_downscaled() -> ChatCompletionRequest[ChatMessage]:
     return build_user_content_request(
         content=[TextChunk(text="Describe this patterned image."), ImageChunk(image=_patterned_downscale_image())]
-    )
-
-
-def _build_user_audio() -> ChatCompletionRequest[ChatMessage]:
-    return build_user_media_request(
-        prompt="Transcribe this audio.",
-        content_chunk=get_dummy_audio_chunk(),
     )
 
 
@@ -184,9 +173,7 @@ def _build_effort_none() -> ChatCompletionRequest[ChatMessage]:
     return _build_settings_request(reasoning_effort=ReasoningEffort.none, response_format=ResponseFormat())
 
 
-_USER_IMAGE = ChatRecipe(recipe_id="released-user-image", build=_build_user_image)
 _USER_IMAGE_DOWNSCALED = ChatRecipe(recipe_id="released-user-image-downscaled", build=_build_user_image_downscaled)
-_USER_AUDIO = ChatRecipe(recipe_id="released-user-audio", build=_build_user_audio)
 _USER_AUDIO_URL = ChatRecipe(recipe_id="released-user-audio-url", build=_build_user_audio_url)
 _TWO_USER_IMAGES = ChatRecipe(recipe_id="released-two-user-images", build=_build_two_user_images)
 _JSON_SCHEMA_BY_EFFORT = {
@@ -231,12 +218,8 @@ RELEASED_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
         recipe=WEATHER_FULL,
         configuration=PINNED_V15_IMAGE_JSON_SCHEMA_TEST,
     ),
-    PublicChatSuccessCase(
-        case_id="chat-v7-released-user-image", recipe=_USER_IMAGE, configuration=PINNED_V7_IMAGE_TEST
-    ),
-    PublicChatSuccessCase(
-        case_id="chat-v7-released-user-audio", recipe=_USER_AUDIO, configuration=PINNED_V7_AUDIO_TEST
-    ),
+    PublicChatSuccessCase(case_id="chat-v7-released-user-image", recipe=USER_IMAGE, configuration=PINNED_V7_IMAGE_TEST),
+    PublicChatSuccessCase(case_id="chat-v7-released-user-audio", recipe=USER_AUDIO, configuration=PINNED_V7_AUDIO_TEST),
     RELEASED_USER_AUDIO_URL_CASE,
     PublicChatSuccessCase(
         case_id="chat-v11-released-image-order", recipe=_TWO_USER_IMAGES, configuration=PINNED_V11_IMAGE_TEST
@@ -255,7 +238,7 @@ RELEASED_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
         configuration=PINNED_V11_IMAGE_TEST,
     ),
     PublicChatSuccessCase(
-        case_id="chat-v13-released-user-image", recipe=_USER_IMAGE, configuration=PINNED_V13_IMAGE_TEST
+        case_id="chat-v13-released-user-image", recipe=USER_IMAGE, configuration=PINNED_V13_IMAGE_TEST
     ),
     PublicChatSuccessCase(
         case_id="chat-v13-released-system-think", recipe=SYSTEM_THINK, configuration=PINNED_V13_TEXT_TEST
@@ -267,7 +250,7 @@ RELEASED_SUCCESS_CASES: tuple[PublicChatSuccessCase, ...] = (
     ),
     PublicChatSuccessCase(
         case_id="chat-v15-released-user-image-p15j",
-        recipe=_USER_IMAGE,
+        recipe=USER_IMAGE,
         configuration=PINNED_V15_IMAGE_JSON_SCHEMA_TEST,
     ),
     PublicChatSuccessCase(
@@ -306,21 +289,21 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         recipe=SYSTEM_THINK,
         configuration=PINNED_V7_IMAGE_TEST,
         expected_exception=InvalidSystemPromptException,
-        message_pattern=r"Unexpected content chunk types in system message: \['ThinkChunk'\]",
+        message_pattern=r"Unexpected content chunk type in system message: ThinkChunk",
     ),
     PublicChatErrorCase(
         case_id="chat-v11-released-system-think-rejected",
         recipe=SYSTEM_THINK,
         configuration=PINNED_V11_IMAGE_TEST,
         expected_exception=InvalidSystemPromptException,
-        message_pattern=r"Unexpected content chunk types in system message: \['ThinkChunk'\]",
+        message_pattern=r"Unexpected content chunk type in system message: ThinkChunk",
     ),
     PublicChatErrorCase(
         case_id="chat-v15-released-system-think-rejected",
         recipe=SYSTEM_THINK,
         configuration=PINNED_V15_IMAGE_SETTINGS_TEST,
         expected_exception=InvalidSystemPromptException,
-        message_pattern=r"Unexpected content chunk types in system message: \['ThinkChunk'\]",
+        message_pattern=r"Unexpected content chunk type in system message: ThinkChunk",
     ),
     PublicChatErrorCase(
         case_id="chat-v15-released-effort-none-rejected-p15j",
@@ -390,14 +373,14 @@ RELEASED_ERROR_CASES: tuple[PublicChatErrorCase, ...] = (
         recipe=ASSISTANT_THINK,
         configuration=PINNED_V7_IMAGE_TEST,
         expected_exception=InvalidAssistantMessageException,
-        message_pattern=r"Unexpected content chunk types in assistant message: \['ThinkChunk'\]",
+        message_pattern=r"Unexpected content chunk type in assistant message: ThinkChunk",
     ),
     PublicChatErrorCase(
         case_id="chat-v11-released-assistant-think-rejected",
         recipe=ASSISTANT_THINK,
         configuration=PINNED_V11_IMAGE_TEST,
         expected_exception=InvalidAssistantMessageException,
-        message_pattern=r"Unexpected content chunk types in assistant message: \['ThinkChunk'\]",
+        message_pattern=r"Unexpected content chunk type in assistant message: ThinkChunk",
     ),
     PublicChatErrorCase(
         case_id="chat-v13-released-mismatched-tool-call-ids-rejected",
