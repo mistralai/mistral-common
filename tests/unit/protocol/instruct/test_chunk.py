@@ -387,11 +387,45 @@ def test_image_chunk_from_openai_does_not_mutate_input() -> None:
             "secret.example",
             id="non-mapping-image-url",
         ),
+        pytest.param(
+            "https://secret.example/img.png",
+            r"^Content chunk must be a mapping, got str\.$",
+            "secret.example",
+            id="non-mapping-chunk",
+        ),
+        pytest.param(
+            None,
+            r"^Content chunk must be a mapping, got NoneType\.$",
+            "secret",
+            id="none-chunk",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": {"url": None}},
+            r"^image_url 'url' must be a string, got NoneType\.$",
+            "secret",
+            id="none-url",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": {"url": 123}},
+            r"^image_url 'url' must be a string, got int\.$",
+            "123",
+            id="int-url",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": {"url": ["data:", "secret"]}},
+            r"^image_url 'url' must be a string, got list\.$",
+            "secret",
+            id="list-url",
+        ),
+        pytest.param(
+            {"type": "image_url", "image_url": {"url": b"data:image/png;base64,secret"}},
+            r"^image_url 'url' must be a string, got bytes\.$",
+            "secret",
+            id="bytes-url",
+        ),
     ],
 )
-def test_image_chunk_from_openai_rejects_malformed_chunks(
-    openai_chunk: dict[str, Any], match: str, secret: str
-) -> None:
+def test_image_chunk_from_openai_rejects_malformed_chunks(openai_chunk: Any, match: str, secret: str) -> None:
     with pytest.raises(InvalidContentChunkException, match=match) as exc_info:
         ImageChunk.from_openai(openai_chunk)
 
@@ -442,11 +476,41 @@ def test_image_url_chunk_conversion(
     assert ImageURLChunk.from_openai(OpenAIImageChunk(**openai_chunk)) == canonical_chunk  # type: ignore[typeddict-item]
 
 
-def test_image_url_chunk_from_openai_rejects_missing_image_url() -> None:
-    with pytest.raises(InvalidContentChunkException, match="image_url must be provided for image_url chunks.") as exc:
-        ImageURLChunk.from_openai({"type": "image_url"})
+@pytest.mark.parametrize(
+    ("openai_chunk", "match", "secret"),
+    [
+        pytest.param(
+            {"type": "image_url", "secret": "secret-payload"},
+            r"^image_url must be provided for image_url chunks\.$",
+            "secret-payload",
+            id="missing-image-url",
+        ),
+        pytest.param(
+            "image_url",
+            r"^Content chunk must be a mapping, got str\.$",
+            "image_url-secret",
+            id="str-chunk",
+        ),
+        pytest.param(
+            None,
+            r"^Content chunk must be a mapping, got NoneType\.$",
+            "secret",
+            id="none-chunk",
+        ),
+        pytest.param(
+            123,
+            r"^Content chunk must be a mapping, got int\.$",
+            "123",
+            id="int-chunk",
+        ),
+    ],
+)
+def test_image_url_chunk_from_openai_rejects_malformed_chunks(openai_chunk: Any, match: str, secret: str) -> None:
+    with pytest.raises(InvalidContentChunkException, match=match) as exc:
+        ImageURLChunk.from_openai(openai_chunk)
 
     assert not isinstance(exc.value, InvalidRequestException)
+    assert secret not in str(exc.value)
 
 
 @pytest.mark.parametrize(
