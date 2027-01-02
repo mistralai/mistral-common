@@ -42,6 +42,8 @@ hf_tokenizer.apply_chat_template(
 
 For a conversation that `mistral-common` rejects, such as a system message after an assistant message, the template calls `raise_exception` with an error message, here `Unexpected role 'system' after role 'assistant'`. Transformers provides `raise_exception`; with another Jinja engine, define it as a function that raises.
 
+The Mistral API returns the `thinking` field of a thinking chunk as a list of text chunks. `mistral-common` and the template only accept a string, so join the texts before you render such a message.
+
 The repository's tests check that Transformers' `apply_chat_template` produces the same tokens as `MistralTokenizer.encode_chat_completion`, and render every template variant with [minijinja](https://github.com/mitsuhiko/minijinja).
 
 ## Generation blocks

@@ -68,6 +68,9 @@
             {%- if block['type'] == 'text' -%}
                 {{- block['text'] -}}
             {%- elif support_thinking and block['type'] == 'thinking' -%}
+                {%- if block['thinking'] is not string -%}
+                    {{- raise_exception('Thinking content must be a string in ' ~ context_name ~ '.') -}}
+                {%- endif -%}
                 {{- '[THINK]' ~ block['thinking'] ~ '[/THINK]' -}}
             {%- elif support_images and block['type'] in ['image', 'image_url'] -%}
                 {{- '[IMG]' -}}
@@ -129,7 +132,7 @@
             {%- for msg in ns_agg.current_group %}
                 {#- Convert reasoning / reasoning_content to a leading thinking chunk. #}
                 {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg and msg['reasoning_content'] is not none else (msg['reasoning'] if 'reasoning' in msg else none) %}
-                {%- if reasoning is not none and reasoning != '' %}
+                {%- if reasoning %}
                     {%- if msg['content'] is not none and msg['content'] is not string %}
                         {%- for block in msg['content'] %}
                             {%- if block['type'] == 'thinking' %}
