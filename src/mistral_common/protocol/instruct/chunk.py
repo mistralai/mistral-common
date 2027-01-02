@@ -205,18 +205,24 @@ class ImageChunk(BaseContentChunk):
             An ImageChunk with the base64 prefix stripped if present.
 
         Raises:
-            InvalidContentChunkException: If the chunk type is not `image_url` or the
-                `image_url` entry is malformed.
+            InvalidContentChunkException: If the chunk is not a mapping, the chunk
+                type is not `image_url`, the `image_url` entry is malformed, or the
+                nested URL is not a string.
             ValueError: If the URL is a malformed data URL.
         """
-        if openai_chunk.get("type") != "image_url":
+        chunk = _ensure_chunk_mapping(openai_chunk=openai_chunk)
+        if chunk.get("type") != "image_url":
             raise InvalidContentChunkException("Expected chunk type 'image_url'.")
 
-        image_url_dict = openai_chunk.get("image_url")
+        image_url_dict = chunk.get("image_url")
         if not isinstance(image_url_dict, Mapping) or "url" not in image_url_dict:
             raise InvalidContentChunkException("image_url must be a mapping containing a 'url' key.")
 
-        url = maybe_strip_base64_data_url_prefix(image_url_dict["url"])
+        raw_url = image_url_dict["url"]
+        if not isinstance(raw_url, str):
+            raise InvalidContentChunkException(f"image_url 'url' must be a string, got {type(raw_url).__name__}.")
+
+        url = maybe_strip_base64_data_url_prefix(s=raw_url)
 
         return cls.model_validate({"image": url})
 
@@ -295,11 +301,12 @@ class ImageURLChunk(BaseContentChunk):
             An ImageURLChunk with the `image_url` parsed from the OpenAI format.
 
         Raises:
-            InvalidContentChunkException: If the `image_url` key is missing.
+            InvalidContentChunkException: If the chunk is not a mapping or the `image_url` key is missing.
         """
-        if "image_url" not in openai_chunk:
+        chunk = _ensure_chunk_mapping(openai_chunk=openai_chunk)
+        if "image_url" not in chunk:
             raise InvalidContentChunkException("image_url must be provided for image_url chunks.")
-        return cls.model_validate({"image_url": openai_chunk["image_url"]}, extra="ignore")
+        return cls.model_validate({"image_url": chunk["image_url"]}, extra="ignore")
 
 
 class AudioURL(MistralBase):
@@ -537,6 +544,23 @@ ContentChunk = Annotated[
 ]
 
 
+def _ensure_chunk_mapping(openai_chunk: object) -> Mapping[str, Any]:
+    r"""Verify that an OpenAI chunk payload is a mapping.
+
+    Args:
+        openai_chunk: Raw input passed to a chunk parser.
+
+    Returns:
+        The input verified to be a mapping.
+
+    Raises:
+        InvalidContentChunkException: If `openai_chunk` is not a `Mapping`.
+    """
+    if not isinstance(openai_chunk, Mapping):
+        raise InvalidContentChunkException(f"Content chunk must be a mapping, got {type(openai_chunk).__name__}.")
+    return openai_chunk
+
+
 def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> ContentChunk:
     r"""Convert an OpenAI content chunk dict to the matching ContentChunk subclass.
 
@@ -551,11 +575,8 @@ def _convert_openai_content_chunks(openai_content_chunks: dict[str, Any]) -> Con
         InvalidContentChunkException: If the chunk is not a mapping, has no
             "type" field, or has an unknown type.
     """
-    if not isinstance(openai_content_chunks, Mapping):
-        raise InvalidContentChunkException(
-            f"Content chunk must be a mapping, got {type(openai_content_chunks).__name__}."
-        )
-    content_type_str = openai_content_chunks.get("type")
+    chunk = _ensure_chunk_mapping(openai_chunk=openai_content_chunks)
+    content_type_str = chunk.get("type")
 
     if content_type_str is None:
         raise InvalidContentChunkException("Content chunk must have a type field.")
