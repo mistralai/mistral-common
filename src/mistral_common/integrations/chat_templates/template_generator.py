@@ -692,6 +692,10 @@ def _generate_macros(config: TemplateConfig) -> str:
         lines.extend(
             [
                 "            {%- elif support_thinking and block['type'] == 'thinking' -%}",
+                # `~` prints any value: the list of chunks that the Mistral API returns would become a Python repr.
+                "                {%- if block['thinking'] is not string -%}",
+                "                    {{- raise_exception('Thinking content must be a string in ' ~ context_name ~ '.') -}}",  # noqa: E501
+                "                {%- endif -%}",
                 "                {{- '" + begin_tag + "' ~ block['thinking'] ~ '" + end_tag + "' -}}",
             ]
         )
@@ -873,7 +877,7 @@ def _generate_reasoning_to_thinking_inline() -> list[str]:
         "                {#- Convert reasoning / reasoning_content to a leading thinking chunk. #}",
         "                {%- set reasoning = msg['reasoning_content'] if 'reasoning_content' in msg "
         "and msg['reasoning_content'] is not none else (msg['reasoning'] if 'reasoning' in msg else none) %}",
-        "                {%- if reasoning is not none and reasoning != '' %}",
+        "                {%- if reasoning %}",
         "                    {%- if msg['content'] is not none and msg['content'] is not string %}",
         "                        {%- for block in msg['content'] %}",
         "                            {%- if block['type'] == 'thinking' %}",
